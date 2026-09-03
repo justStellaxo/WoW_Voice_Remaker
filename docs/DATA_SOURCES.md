@@ -1,0 +1,131 @@
+# Corpus and data sources
+
+## Source policy
+
+The application imports explicit, pinned snapshots. A source update is a new revision, not an invisible overwrite. Every import stores the upstream location, commit/release, file hashes, locale, game build family, license notes, and import report.
+
+The repository does not bundle third-party game databases. Users obtain and import them according to their terms.
+
+## Initial sources
+
+### Original VoiceOver project
+
+`mrthinger/wow-voiceover` is the primary compatibility reference. Its dialogue records include source role, quest ID, text, display race/sex, speaker name/type/ID, derived voice name, cleaned text, and stable hashes. It also generates quest/gossip audio paths, lookup tables, and sound-length tables.
+
+The importer should accept its CSV/SQL-derived exports without requiring ElevenLabs or its Docker database.
+
+### TBC/WotLK VoiceOver expansion
+
+`carevass/wow-voiceover-tbc-wotlk` provides TBC/WotLK corpus and addon-generation experience. Its XTTS and RVC dependencies are not inherited by the canonical corpus layer.
+
+### CMaNGOS databases
+
+Classic DB and TBC DB provide versioned world data suitable for extraction into a canonical snapshot. Relevant data includes quests, request/reward text, creature templates, gossip, locale tables, quest relations, factions, zones, models, scripted text, and game objects.
+
+CMaNGOS notes that Blizzard-copyrighted material within its database is not granted under the database project's GPL. Import capability therefore does not imply permission to redistribute the resulting corpus or audio.
+
+### QuestieDB
+
+QuestieDB is a useful source of entity mappings and community corrections across Classic flavors. It must be reconciled with the dialogue source rather than assumed to contain every narrative field required for voice generation.
+
+### SavedVariables discovery
+
+A later addon component records dialogue observed in game but missing from the project. WoW writes this data on logout/reload. The desktop importer:
+
+1. Reads a copied or user-selected SavedVariables file.
+2. Shows new and conflicting records.
+3. Requires explicit import.
+4. Marks server/client/build provenance.
+5. Never uploads it automatically.
+
+## Canonical entities
+
+### NPC
+
+Required fields:
+
+- game flavor
+- entity type and entity ID
+- localized name
+- locale
+
+Optional factual fields:
+
+- title/subname
+- display/model IDs
+- race and sex
+- faction and rank
+- zones and settlements
+- profession/class/role facts
+- quest-chain associations
+
+Inferred casting fields remain separate from factual fields.
+
+### Utterance
+
+Required fields:
+
+- game flavor and locale
+- source type: accept, progress, complete, gossip, scripted speech, item, object, or narrator
+- source identifier
+- speaker key
+- original template text
+- source revision
+
+The original template is immutable. A revision contains speech-safe text and the transformation record.
+
+## Reconciliation rules
+
+- IDs are scoped by game flavor; the same numeric ID in different clients is not automatically the same entity.
+- Prefer exact locale data to translation.
+- Preserve all conflicting values and require a source-priority decision.
+- Deduplicate exact source records but not identical words spoken in different contexts.
+- Treat display-model-to-race/sex resolution as versioned data.
+- Do not infer a unique voice from race/sex alone; use it only as a fallback.
+
+## Character descriptions
+
+There is no reliable structured canonical biography for every questgiver. The application builds a concise casting brief from factual database fields and, optionally, a constrained LLM inference.
+
+Example structure:
+
+```json
+{
+  "age_band": "adult",
+  "pitch": "low",
+  "texture": "rough",
+  "pace": "measured",
+  "energy": "restrained",
+  "accent_family": "fantasy_highland",
+  "role": "military_commander",
+  "confidence": 0.72,
+  "evidence": ["npc.subname", "faction", "quest_topics"]
+}
+```
+
+Named lore characters may have manually authored overrides. Copying third-party wiki prose into the repository is not the default workflow.
+
+## Dynamic text
+
+WoW templates may contain player name, race, class, sex choices, line breaks, formatting codes, links, quantities, or server substitutions. Each export target defines a policy:
+
+- neutral substitution for strict one-file compatibility
+- finite pre-generated variants where the player addon can select them
+- omission from pre-generated coverage when rendering would be misleading
+
+The coverage report counts excluded dynamic lines explicitly.
+
+## Coverage reporting
+
+For each source/game flavor/locale, report:
+
+- total records by content type
+- records with resolved speakers
+- records with factual race/sex
+- records with a voice assignment
+- speech revisions approved
+- renders succeeded, failed, and approved
+- conflicts and exclusions
+- known unsupported dynamic variables
+
+Claims such as "complete Vanilla" must name the exact snapshot, locale, included content types, and exclusions.
