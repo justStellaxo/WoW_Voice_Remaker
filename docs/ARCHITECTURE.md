@@ -150,7 +150,8 @@ energy when the line uses their default values. Anchor instructions precede
 line instructions and tags are combined. A recording attached to the chosen
 anchor requires an approved profile and a matching local reference hash.
 It replaces the base prompt. The base transcript is only valid for the same
-recording. Portable batches omit lines that need a local recording.
+recording. Portable batches can include the recording of a generated voice, once
+per voice. They omit lines that need a recording of a person or of one delivery.
 
 ### Speech cultures
 

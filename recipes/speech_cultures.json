@@ -83,9 +83,20 @@
       "note": "Reads only these accent labels from a description and drops all others."
     },
     "voxcpm2": {
-      "reference": "untested",
+      "prompt": "works",
       "tag": "untested",
-      "prompt": "untested"
+      "reference": "untested",
+      "native": [
+        "american accent"
+      ],
+      "measured": [
+        "british accent"
+      ],
+      "ignored": [
+        "scottish accent",
+        "west country accent"
+      ],
+      "note": "Test with 18 designs: two public accent classifiers rated the British elf and Gilnean voices as British. A Scottish dwarf woman and a West Country sailor came out American, a Scottish dwarf man showed only a hint."
     },
     "ming-3.0-tts-0.5b": {
       "reference": "untested",

@@ -15,6 +15,7 @@ import base64
 import inspect
 import os
 import re
+import subprocess
 import tempfile
 import textwrap
 import uuid
@@ -56,6 +57,7 @@ BATCH_SCHEMA_VERSION: int = 1
 DEFAULT_PROJECT_SLUG: str = "wowvoice"
 DEFAULT_MAX_SCRIPT_BYTES: int = 950_000
 DEFAULT_MAX_ZIP_BYTES: int = 62_914_560  # 60 MiB
+DEFAULT_MAX_REFERENCE_BYTES: int = 560_000  # About 750 KB of the script once encoded
 DEFAULT_TIME_BUDGET_S: int = 900
 DEFAULT_SAVE_MARGIN_S: int = 120
 DEFAULT_HEARTBEAT_INTERVAL_S: int = 60
@@ -165,8 +167,6 @@ class BatchRenderItem:
     delivery: dict[str, Any] = field(default_factory=dict)
     seed: int = 0
     archetype_hints: dict[str, str] = field(default_factory=dict)
-    reference_transcript: str | None = None
-    reference_audio_b64: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "job_id", _validate_safe_id(self.job_id, "job_id"))
@@ -187,12 +187,9 @@ class BatchRenderItem:
         object.__setattr__(self, "archetype_hints", _checked_hints(self.archetype_hints))
         DeliveryPlan.from_dict(self.delivery)
         object.__setattr__(self, "delivery", dict(self.delivery))
-        for value in (self.reference_transcript, self.reference_audio_b64):
-            if value is not None and not isinstance(value, str):
-                raise ValueError("Batch reference values must be text")
 
     def to_dict(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
+        return {
             "job_id": self.job_id,
             "utterance_id": self.utterance_id,
             "cache_key": self.cache_key,
@@ -203,11 +200,6 @@ class BatchRenderItem:
             "seed": self.seed,
             "archetype_hints": dict(self.archetype_hints),
         }
-        if self.reference_transcript is not None:
-            payload["reference_transcript"] = self.reference_transcript
-        if self.reference_audio_b64 is not None:
-            payload["reference_audio_b64"] = self.reference_audio_b64
-        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BatchRenderItem:
@@ -221,8 +213,37 @@ class BatchRenderItem:
             delivery=data.get("delivery", {}),
             seed=data.get("seed", 0),
             archetype_hints=data.get("archetype_hints", {}),
-            reference_transcript=data.get("reference_transcript"),
-            reference_audio_b64=data.get("reference_audio_b64"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class BatchVoiceReference:
+    """Recording of a generated voice, sent once for all lines of that voice."""
+
+    voice_profile_id: str
+    transcript: str
+    audio: bytes = field(repr=False)
+
+    def __post_init__(self) -> None:
+        _validate_safe_id(self.voice_profile_id, "voice_profile_id")
+        if not isinstance(self.transcript, str) or not self.transcript.strip():
+            raise ValueError("A batch voice reference needs its exact transcript")
+        if not isinstance(self.audio, bytes) or not self.audio:
+            raise ValueError("A batch voice reference needs audio")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "voice_profile_id": self.voice_profile_id,
+            "transcript": self.transcript,
+            "audio_b64": base64.b64encode(self.audio).decode("ascii"),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BatchVoiceReference:
+        return cls(
+            voice_profile_id=data["voice_profile_id"],
+            transcript=data["transcript"],
+            audio=base64.b64decode(data["audio_b64"], validate=True),
         )
 
 
@@ -235,6 +256,7 @@ class BatchRequest:
     engine_id: str = "qwen3-tts-1.7b"
     items: tuple[BatchRenderItem, ...] = ()
     voice_designs: tuple[BatchVoiceDesignItem, ...] = ()
+    voice_references: tuple[BatchVoiceReference, ...] = ()
     project: str = DEFAULT_PROJECT_SLUG
     version: int = BATCH_SCHEMA_VERSION
     audio_codec: str = "flac"
@@ -293,11 +315,11 @@ class BatchRequest:
             )
         object.__setattr__(self, "items", tuple(self.items))
         object.__setattr__(self, "voice_designs", tuple(self.voice_designs))
+        object.__setattr__(self, "voice_references", tuple(self.voice_references))
         if len({item.job_id.lower() for item in self.items}) != len(self.items):
             raise ValueError("Duplicate batch job ID")
-        if len({vd.voice_profile_id.lower() for vd in self.voice_designs}) != len(
-            self.voice_designs
-        ):
+        voices = [*self.voice_designs, *self.voice_references]
+        if len({voice.voice_profile_id.lower() for voice in voices}) != len(voices):
             raise ValueError("Duplicate batch voice profile ID")
 
     def to_payload(self) -> dict[str, Any]:
@@ -305,6 +327,7 @@ class BatchRequest:
         input_obj: dict[str, Any] = {
             "items": [item.to_dict() for item in self.items],
             "voice_designs": [vd.to_dict() for vd in self.voice_designs],
+            "voice_references": [ref.to_dict() for ref in self.voice_references],
             "audio_codec": self.audio_codec,
             "max_zip_bytes": int(self.max_zip_bytes),
             "time_budget_s": int(self.time_budget_s),
@@ -331,6 +354,9 @@ class BatchRequest:
             raise ValueError("Batch request payload missing object 'input'")
         items = tuple(BatchRenderItem.from_dict(x) for x in inp.get("items", ()))
         designs = tuple(BatchVoiceDesignItem.from_dict(x) for x in inp.get("voice_designs", ()))
+        references = tuple(
+            BatchVoiceReference.from_dict(x) for x in inp.get("voice_references", ())
+        )
         return cls(
             version=data.get("version"),
             project=data.get("project"),
@@ -339,6 +365,7 @@ class BatchRequest:
             engine_id=str(data["engine_id"]),
             items=items,
             voice_designs=designs,
+            voice_references=references,
             audio_codec=str(inp.get("audio_codec", "flac")),
             max_zip_bytes=inp.get("max_zip_bytes", DEFAULT_MAX_ZIP_BYTES),
             time_budget_s=inp.get("time_budget_s", DEFAULT_TIME_BUDGET_S),
@@ -416,8 +443,8 @@ class BatchIngestReport:
         }
 
 
-# The standalone runner can design a fresh voice but does not have access to
-# local reference recordings. Never send a transcript or substitute another voice.
+# The standalone runner designs a fresh voice or clones the recording of a generated one.
+# Recordings of people and of single deliveries stay here, and no other voice replaces them.
 _BATCH_JOB_SQL = f"""
     SELECT rj.id AS job_id, rj.cache_key, rj.voice_profile_id, rj.generation_params_json,
            ur.utterance_id, ur.spoken_text, ur.delivery_plan_json, u.locale,
@@ -436,8 +463,10 @@ _BATCH_JOB_SQL = f"""
        AND ur.approval_status = 'approved' AND ur.dynamic_var_status != 'excluded_dynamic'
        AND trim(ur.spoken_text) != ''
        AND vp.status = 'approved' AND vp.creation_method = 'voice_design'
-       AND vp.reference_audio_sha256 IS NULL AND va.reference_audio_sha256 IS NULL
-       AND vp.reusable_prompt_sha256 IS NULL AND trim(vp.design_instruction) != ''
+       AND va.reference_audio_sha256 IS NULL AND vp.reusable_prompt_sha256 IS NULL
+       AND ((vp.reference_audio_sha256 IS NULL AND trim(vp.design_instruction) != '')
+            OR (vp.reference_audio_sha256 IS NOT NULL AND trim(vp.reference_transcript) != ''
+                AND lower(trim(vp.rights_status)) = 'original_design'))
 """
 
 
@@ -446,6 +475,35 @@ def _batch_job_params(project_id: str, engine_id: str) -> tuple[str, ...]:
         raise ValueError(f"Unknown batch engine {engine_id!r}")
     alias = "qwen3-tts-1.7b-base" if engine_id == "qwen3-tts-1.7b" else engine_id
     return project_id, engine_id, alias, _BATCH_MODELS[engine_id]
+
+
+def compress_reference(path: Path, tools: FFmpegTools | None = None) -> bytes:
+    """Encode a voice recording as Opus, which keeps many voices within one script."""
+    proc = subprocess.run(
+        [
+            *(tools or FFmpegTools()).audio_command(), "-v", "error", "-i", str(path),
+            "-map", "0:a:0", "-map_metadata", "-1", "-ac", "1", "-c:a", "libopus", "-b:a", "48k",
+            "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "ogg", "pipe:1",
+        ],
+        stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60,
+    )
+    if proc.returncode or not proc.stdout:
+        raise RemakerError("Cannot compress the voice recording for a batch")
+    return proc.stdout
+
+
+def _portable_reference(
+    db: ProjectDatabase, store: ArtifactStore, project_id: str, sha256: str,
+    tools: FFmpegTools | None,
+) -> bytes:
+    row = db.fetchone(
+        "SELECT rel_path FROM artifact WHERE project_id = ? AND kind = 'references' "
+        "AND sha256 = ? ORDER BY created_at DESC LIMIT 1",
+        (project_id, sha256),
+    )
+    if row is None or not store.verify(str(row["rel_path"]), sha256):
+        raise SecurityError("Voice reference is missing or has changed")
+    return compress_reference(store.resolve_path(str(row["rel_path"])), tools)
 
 
 def build_batch_request_from_queue(
@@ -461,9 +519,19 @@ def build_batch_request_from_queue(
     save_margin_s: int = DEFAULT_SAVE_MARGIN_S,
     run_asr_check: bool = False,
     project_slug: str = DEFAULT_PROJECT_SLUG,
+    store: ArtifactStore | None = None,
+    max_reference_bytes: int = DEFAULT_MAX_REFERENCE_BYTES,
+    tools: FFmpegTools | None = None,
 ) -> BatchRequest:
-    """Export pending SQLite `render_job` rows into a portable `BatchRequest`."""
-    sql = _BATCH_JOB_SQL + " ORDER BY rj.created_at ASC, rj.id ASC"
+    """Export pending SQLite `render_job` rows into a portable `BatchRequest`.
+
+    With `store`, voices that have a generated recording are included and grouped, so that
+    each recording is sent once. Voices beyond `max_reference_bytes` wait for the next batch.
+    """
+    order = "rj.created_at ASC, rj.id ASC"
+    if store is not None:
+        order = f"vp.reference_audio_sha256 IS NOT NULL, vp.slug, rj.voice_profile_id, {order}"
+    sql = f"{_BATCH_JOB_SQL} ORDER BY {order}"
     params: list[Any] = list(_batch_job_params(project_id, engine_id))
     if limit is not None:
         if type(limit) is not int or limit < 0:
@@ -472,6 +540,8 @@ def build_batch_request_from_queue(
     rows = db.execute(sql, params)
     items: list[BatchRenderItem] = []
     designs_by_profile: dict[str, BatchVoiceDesignItem] = {}
+    references: dict[str, BatchVoiceReference] = {}
+    reference_bytes = 0
 
     for row in rows:
         if limit is not None and len(items) >= limit:
@@ -483,6 +553,19 @@ def build_batch_request_from_queue(
         anchor = row["anchor_params"]
         plan = anchored_delivery(delivery, strict_json_object(anchor) if anchor is not None else {})
         vp_id = str(row["voice_profile_id"])
+        if row["reference_audio_sha256"]:
+            if store is None:
+                continue
+            if vp_id not in references:
+                audio = _portable_reference(
+                    db, store, project_id, str(row["reference_audio_sha256"]), tools
+                )
+                if references and reference_bytes + len(audio) > max_reference_bytes:
+                    break
+                reference_bytes += len(audio)
+                references[vp_id] = BatchVoiceReference(
+                    vp_id, str(row["reference_transcript"]), audio
+                )
         locale = str(row["locale"])
         hints: dict[str, str] = {}
         if row["archetype_id"]:
@@ -503,7 +586,7 @@ def build_batch_request_from_queue(
         )
 
         design_inst = str(row["design_instruction"] or "").strip()
-        if design_inst and vp_id not in designs_by_profile:
+        if design_inst and vp_id not in references and vp_id not in designs_by_profile:
             designs_by_profile[vp_id] = BatchVoiceDesignItem(
                 voice_profile_id=vp_id,
                 description=design_inst,
@@ -522,6 +605,7 @@ def build_batch_request_from_queue(
         model_revision=_BATCH_MODELS[engine_id],
         items=tuple(items),
         voice_designs=tuple(designs_by_profile.values()),
+        voice_references=tuple(references.values()),
         project=project_slug,
         audio_codec=audio_codec,
         max_zip_bytes=max_zip_bytes,
@@ -871,6 +955,21 @@ def encode_audio_from_wav(wav_path: Path, out_path: Path, codec: str) -> None:
         raise RuntimeError(f"FFmpeg FLAC encode failed: {proc.stderr.strip()}")
 
 
+def unpack_reference(voice: dict[str, Any], folder: Path) -> Path:
+    """Decode the recording of a voice to the WAV format that every engine reads."""
+    path = folder / f"{voice['voice_profile_id']}.wav"
+    proc = subprocess.run(
+        [
+            shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-i", "pipe:0",
+            "-ac", "1", "-c:a", "pcm_s16le", str(path),
+        ],
+        input=base64.b64decode(voice["audio_b64"]), capture_output=True, check=False,
+    )
+    if proc.returncode != 0 or not path.is_file():
+        raise RuntimeError("Cannot decode a voice reference")
+    return path
+
+
 def synthesize_synthetic_pcm(
     text: str,
     voice_key: str,
@@ -1043,7 +1142,6 @@ class QwenEngine:
         self.model = Qwen3TTSModel.from_pretrained(
             f"Qwen/Qwen3-TTS-12Hz-1.7B-{variant}", device_map="cuda:0", dtype=dtype,
         )
-        self.refs_dir = Path(spec["work_dir"]) / "refs"
         self.prompts: dict[str, Any] = {}
 
     def prepare(self, references: dict[str, list[str]]) -> None:
@@ -1066,15 +1164,9 @@ class QwenEngine:
             "language": map_qwen_lang(str(item.get("locale", "enUS"))),
         }
         voice_id = str(item.get("voice_profile_id", ""))
-        if voice_id in self.prompts:
-            args["voice_clone_prompt"] = self.prompts[voice_id]
-        elif item.get("reference_audio_b64"):
-            path = self.refs_dir / f"item_{item['job_id']}.wav"
-            path.write_bytes(base64.b64decode(item["reference_audio_b64"]))
-            text = str(item.get("reference_transcript") or "").strip()
-            args.update(ref_audio=str(path), ref_text=text or None, x_vector_only_mode=not text)
-        else:
-            raise RuntimeError(f"No clone prompt or reference audio for profile {voice_id!r}")
+        if voice_id not in self.prompts:
+            raise RuntimeError(f"No clone prompt for profile {voice_id!r}")
+        args["voice_clone_prompt"] = self.prompts[voice_id]
         wavs, rate = self.model.generate_voice_clone(**args)
         return wavs[0], int(rate or 24000)
 
@@ -1686,6 +1778,12 @@ def main(argv: list[str] | None = None) -> int:
     (work_dir / "refs").mkdir()
     runner = work_dir / "stage_runner.py"
     runner.write_bytes(zlib.decompress(base64.b64decode("".join(RUNNER_ZLIB_B64.split()))))
+
+    for voice in inp.get("voice_references") or []:
+        voice_id = str(voice["voice_profile_id"])
+        references[voice_id] = [
+            str(unpack_reference(voice, work_dir / "refs")), str(voice["transcript"])
+        ]
 
     def on_event(event: dict[str, Any]) -> None:
         nonlocal asr_failure
@@ -2330,6 +2428,7 @@ __all__ = [
     "BatchRenderItem",
     "BatchRequest",
     "BatchVoiceDesignItem",
+    "BatchVoiceReference",
     "DEFAULT_ASR_MODEL",
     "DEFAULT_HEARTBEAT_INTERVAL_S",
     "DEFAULT_MAX_SCRIPT_BYTES",

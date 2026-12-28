@@ -34,6 +34,7 @@ from wow_voice_remaker.domain import (
     JobState,
     ProfileStatus,
     ProjectConfig,
+    ProvenanceError,
     QCStatus,
     SecurityError,
     sha256_file,
@@ -43,6 +44,7 @@ from wow_voice_remaker.domain import (
 from wow_voice_remaker.queue import RenderQueueManager
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolver
+from wow_voice_remaker.voices.recordings import attach_recording
 from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.colab_batch import (
     BATCH_SCHEMA_VERSION,
@@ -59,6 +61,12 @@ from wow_voice_remaker.workers.colab_batch import (
 )
 
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+
+
+def write_silence(path: Path, *, seconds: float) -> None:
+    with wave.open(str(path), "wb") as stream:
+        stream.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        stream.writeframes(bytes(int(seconds * 24000) * 2))
 
 
 class BatchFixture(unittest.TestCase):
@@ -291,6 +299,69 @@ class TestSingleFileBatchRunnerAndIngest(BatchFixture):
         self.assertEqual(request.items[0].delivery["energy"], 0.9)
         self.assertNotIn("do not send", json.dumps(request.to_payload()))
         self.assertNotIn("Hello.", json.dumps(request.to_payload()))
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg is required")
+    def test_generated_recordings_are_sent_once_and_recordings_of_people_never(self) -> None:
+        for name in ("one", "two"):
+            self._add_utterance(name, f"Line {name}.")
+        clip = self.paths.root / "accent.wav"
+        write_silence(clip, seconds=4.0)
+
+        def attach(**origin: str) -> BatchRequest:
+            voice = attach_recording(
+                self.db, self.store, self.project_id, "osthaven_marshal", clip, "Aye, traveler.",
+                **origin,
+            )
+            self.assertEqual(voice["status"], ProfileStatus.DRAFT)
+            self.registry.approve_profile(voice["id"], "director")
+            self.queue.build_queue(
+                self.project_id, provider_id="synthetic", model_revision="synthetic-dry-run-v1",
+                mastering_preset_id=self.preset_id, mastering_preset_hash=self.preset_hash,
+            )
+            self.assertFalse(build_batch_request_from_queue(
+                self.db, self.project_id, request_id="local", engine_id="synthetic",
+            ).items)
+            return build_batch_request_from_queue(
+                self.db, self.project_id, request_id="accent", engine_id="synthetic",
+                store=self.store,
+            )
+
+        request = attach(generated_with="a test script")
+        self.assertEqual(len(request.items), 2)
+        self.assertFalse(request.voice_designs)
+        self.assertEqual([r.transcript for r in request.voice_references], ["Aye, traveler."])
+        self.assertEqual(BatchRequest.from_payload(request.to_payload()), request)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            replace(request, voice_references=request.voice_references * 2)
+
+        script, archive = self.paths.root / "accent.py", self.paths.root / "accent.zip"
+        build_single_file_batch_script(request, script)
+        proc = self._run_standalone_script(script, archive)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._ingest(archive, expected_request=request).ingested_count, 2)
+
+        self._add_utterance("three", "Line three.")
+        self.assertFalse(attach(consent="Recorded and agreed by the test author.").items)
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg is required")
+    def test_attached_recording_needs_its_origin_and_a_usable_length(self) -> None:
+        clip = self.paths.root / "clip.wav"
+        write_silence(clip, seconds=4.0)
+
+        def attach(words: str = "Aye.", **origin: str) -> None:
+            attach_recording(
+                self.db, self.store, self.project_id, "osthaven_marshal", clip, words, **origin
+            )
+
+        for origin in ({}, {"generated_with": "a", "consent": "b"}, {"consent": " "}):
+            with self.subTest(origin=origin), self.assertRaises(ProvenanceError):
+                attach(**origin)
+        with self.assertRaisesRegex(ValueError, "exact words"):
+            attach(" ", generated_with="a test script")
+        write_silence(clip, seconds=1.0)
+        with self.assertRaisesRegex(ValueError, "3 to 30 seconds"):
+            attach(generated_with="a test script")
+        self.assertEqual(len(self.registry.list_profiles(self.project_id)), 1)
 
     def test_batch_settings_match_local_checks(self) -> None:
         req, _ = self._render_fixture(1)

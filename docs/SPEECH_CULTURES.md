@@ -26,6 +26,9 @@ Each culture therefore names where its accent should come from:
 | `tag` | The engine takes a short label such as "British accent". |
 | `reference` | The engine copies the accent of a recording. The speaker must have agreed, or the licence must allow it. |
 
+VoxCPM2 did better with a British accent: both classifiers rated its elf and its Gilnean as
+British. Its Scottish and West Country designs stayed mostly American.
+
 The studio compares this with what is known about the selected engine. If the accent cannot
 work, you see "accent not achievable with this engine" next to the culture. "Untested" means
 exactly that. It is not a promise.
@@ -39,6 +42,40 @@ Every voice also has an accent status:
 | Confirmed by ear | A person listened and found it right. The studio never sets this by itself. |
 
 Approving a voice and confirming its accent are separate decisions.
+
+## Adding an accent to a designed voice
+
+[ZONOS3-Mini](https://github.com/Zyphra/ZONOS3-Mini) (code MIT, weights Apache-2.0) can move an accent
+onto an existing voice. It runs on a processor and needs 10 to 45 seconds per clip of 10 seconds. It is a
+separate program and not part of the studio.
+
+1. Design the character with Qwen3-TTS VoiceDesign or VoxCPM2.
+2. Send that clip to ZONOS3-Mini as speaker embedding, with an accent control.
+3. Give the new clip to the voice. Every line then copies it:
+
+```text
+wow-voice-remaker voices attach-recording --project ./projects/demo --voice culture.dwarf.male_1 --audio dwarf.wav --transcript "The exact words of the clip." --generated-with "VoxCPM2 and ZONOS3-Mini"
+```
+
+We made 44 clips of 22 combinations and rated them with the same two classifiers:
+
+| Voices | Accent control | Not rated as North American |
+| --- | --- | --- |
+| Elves, undead, Gilnean, sailors, Wildhammer dwarf | British 2 to 3, Welsh 3, or British 2 with Irish 2 | 16 of 16 by both |
+| Dwarves | Scottish 4 with British -1.2 | 5 of 8 by both, 8 of 8 by at least one |
+| Dwarves | Scottish 3 with British -1.2 | 2 of 8 by both, 6 of 8 by at least one |
+| Dwarf man, designed with VoxCPM2 | Scottish 2 with British -1.2 | 1 of 2 by both, 2 of 2 by at least one |
+| Miner, designed with VoxCPM2 | Irish 3 | 2 of 2 by both |
+| Miner, designed with Qwen3-TTS | Irish 3 to 4 | 1 of 4 by both |
+| Draenei | Polish 2 | 0 of 4 by both |
+
+The classifiers often confuse Scottish, Irish and English, so this shows that an accent is
+there, not that it is the right one. Listen before you confirm it. Speech recognition got
+every word right in 39 clips and missed one word in each of the other five. ZONOS3-Mini has no control for Caribbean, New York or West African accents, so
+trolls and goblins still need another way.
+
+A clip of a real person needs `--consent` instead of `--generated-with`. Such a clip never
+leaves your computer in a GPU batch.
 
 ## How to judge a voice
 

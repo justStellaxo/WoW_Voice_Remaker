@@ -703,6 +703,20 @@ def _cmd_voices_check_accent(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_voices_attach_recording(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        profile = svc.attach_voice_recording(
+            args.voice, args.audio, args.transcript,
+            generated_with=args.generated_with, consent=args.consent,
+        )
+    _emit(
+        profile, as_json=args.json,
+        text=f"{profile['slug']} v{profile['version']} uses this recording. Listen to it, "
+        f"then approve {profile['id']}.",
+    )
+    return 0
+
+
 def _cmd_voices_approve(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
         profile = svc.approve_voice_profile(args.voice_id, args.reviewer)
@@ -1438,6 +1452,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     v_check.add_argument("--note", default="")
     v_check.set_defaults(handler=_cmd_voices_check_accent)
+
+    v_attach = voices_sub.add_parser(
+        "attach-recording", help="Let a voice copy a recording, for example one with an accent.",
+    )
+    _add_project_and_json_args(v_attach)
+    v_attach.add_argument("--voice", required=True, help="Voice slug, e.g. culture.dwarf.male_1.")
+    v_attach.add_argument("--audio", required=True, type=Path, help="Clip of 3 to 30 seconds.")
+    v_attach.add_argument("--transcript", required=True, help="The exact words of the clip.")
+    v_origin = v_attach.add_mutually_exclusive_group(required=True)
+    v_origin.add_argument(
+        "--generated-with", default="", help="Models that generated the clip. Nobody recorded it.",
+    )
+    v_origin.add_argument(
+        "--consent", default="", help="Who speaks and how this person agreed to the use.",
+    )
+    v_attach.set_defaults(handler=_cmd_voices_attach_recording)
 
     v_approve = voices_sub.add_parser("approve", help="Approve one voice after listening to it.")
     _add_project_and_json_args(v_approve)

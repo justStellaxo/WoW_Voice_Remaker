@@ -39,7 +39,8 @@ class AccentEngine:
     results: Mapping[str, str]
     native: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
-    measured: tuple[str, ...] = ()
+    measured: tuple[str, ...] = ()  # The accents behind a "works" or "fails" for prompts and tags.
+    ignored: tuple[str, ...] = ()  # Accents that failed although others work.
     note: str = ""
 
 
@@ -68,7 +69,7 @@ def parse_engines(raw: Any) -> dict[str, AccentEngine]:
         raise RecipeValidationError("accent_engines: must be a JSON object")
     engines: dict[str, AccentEngine] = {}
     for engine_id, entry in raw.items():
-        lists = ("native", "tags", "measured")
+        lists = ("native", "tags", "measured", "ignored")
         if not isinstance(entry, dict) or set(entry) - {*ACCENT_SOURCES, *lists, "note"}:
             raise RecipeValidationError(f"accent_engines {engine_id}: unknown or invalid fields")
         results = {source: entry.get(source, "untested") for source in ACCENT_SOURCES}
@@ -115,6 +116,15 @@ def accent_support(
         return AccentSupport("native", source, f"{engine_id} speaks with a {tag} by default")
     elif source == "tag" and result != "unsupported" and engine.tags and tag not in engine.tags:
         return AccentSupport("not_achievable", source, f"{engine_id} has no tag for a {tag}")
+    elif tag in engine.ignored:
+        return AccentSupport(
+            "not_achievable", source, f"{engine_id} was measured to ignore a {tag} in a {source}"
+        )
+    elif result == "works" and engine.measured and tag not in engine.measured:
+        return AccentSupport(
+            "untested", source,
+            f"{engine_id} follows some accents in a {source}, but nobody has tested a {tag}",
+        )
     if result == "works":
         return AccentSupport("works", source, f"{engine_id} was measured to follow a {source}")
     if result == "untested":

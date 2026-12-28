@@ -128,6 +128,7 @@ from wow_voice_remaker.voices.culture_casting import CultureCasting
 from wow_voice_remaker.voices.cultures import CATALOG_FILE
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
+from wow_voice_remaker.voices.recordings import attach_recording
 from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.local_models import local_asr_session, local_tts_session, worker_spec
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
@@ -1223,6 +1224,16 @@ class StudioService:
             supported_languages=supported_languages,
             status=status,
             reviewed_by=reviewed_by,
+        )
+
+    def attach_voice_recording(
+        self, slug: str, audio_path: Path | str, transcript: str, *,
+        generated_with: str = "", consent: str = "",
+    ) -> dict[str, Any]:
+        """Create a draft version of a voice that clones a generated or consented recording."""
+        return attach_recording(
+            self.db, self._artifact_store, self.project_id, slug, audio_path, transcript,
+            generated_with=generated_with, consent=consent,
         )
 
     def _require_project_voice(self, profile_id: str) -> None:

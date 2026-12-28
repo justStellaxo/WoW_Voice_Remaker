@@ -44,7 +44,11 @@ class AccentSupportTests(unittest.TestCase):
 
     def test_no_engine_claims_an_accent_that_nobody_tested(self) -> None:
         for engine in self.engines.values():
-            self.assertNotIn("works", engine.results.values(), engine.engine_id)
+            if "works" in (engine.results["prompt"], engine.results["tag"]):
+                self.assertTrue(engine.measured, engine.engine_id)
+        self.assertEqual(self.state("voxcpm2", "british accent"), "works")
+        self.assertEqual(self.state("voxcpm2", "scottish accent"), "not_achievable")
+        self.assertEqual(self.state("voxcpm2", "jamaican accent"), "untested")
         self.assertEqual(self.state("some-new-engine", "scottish accent"), "untested")
 
     def test_tags_and_recordings_follow_the_engine(self) -> None:
