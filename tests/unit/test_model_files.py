@@ -20,7 +20,7 @@ from wow_voice_remaker.cookbook.downloader import (
     save_cookbook_state,
 )
 from wow_voice_remaker.cookbook.matcher import is_recipe_installed
-from wow_voice_remaker.cookbook.model_files import model_installation_lock
+from wow_voice_remaker.cookbook.model_files import OFFLINE_FILES, model_installation_lock
 from wow_voice_remaker.domain import (
     ConfigError,
     ProvenanceError,
@@ -79,6 +79,25 @@ class TestModelFiles(unittest.TestCase):
         data["total_bytes"] -= len(self.payload)
         receipt.write_text(json.dumps(data), "utf-8")
         self.assertFalse(is_recipe_installed(self.recipe, self.models))
+
+    def test_moss_and_omnivoice_need_their_code_templates_and_pinned_revision(self) -> None:
+        for recipe_id in ("moss-tts-8b-v1.5", "moss-audio-tokenizer-v2", "omnivoice"):
+            self.recipe = self.loader.registry.get(recipe_id)
+            consent = {"remote_code_acknowledged": self.recipe.requires_remote_code}
+            paths = sorted(OFFLINE_FILES[recipe_id])
+            with self.subTest(recipe=recipe_id):
+                self.tree = [dict(self.entry, path=path) for path in paths[1:]]
+                with self.assertRaisesRegex(SecurityError, paths[0]):
+                    self._provision(dry_run=True, **consent)
+                self.tree = [dict(self.entry, path=path) for path in paths]
+                if self.recipe.requires_remote_code:
+                    with self.assertRaises(ProvenanceError):
+                        self._provision()
+                result = self._provision(**consent)
+                self.assertEqual(result.target_dir.name, self.recipe.download_revision)
+                for path in paths:
+                    self.assertTrue((result.target_dir / path).is_file(), path)
+                self.assertTrue(is_recipe_installed(self.recipe, self.models))
 
     def test_receipt_rejects_duplicate_consent_and_boolean_file_sizes(self) -> None:
         self.payload = b"x"

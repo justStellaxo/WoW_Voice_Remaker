@@ -73,6 +73,7 @@ _SAFE_MODEL_EXTENSIONS: frozenset[str] = frozenset(
         ".tiktoken",
         ".vocab",
         ".merges",
+        ".jinja",
         ".yaml",
         ".yml",
         ".md",

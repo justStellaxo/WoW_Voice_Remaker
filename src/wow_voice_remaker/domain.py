@@ -89,6 +89,8 @@ class ModelTask(StrEnum):
     TTS = "tts"
     TEXT = "text"
     ASR = "asr"
+    # Companion weights that a speech engine loads. Never selectable as a voice.
+    CODEC = "codec"
 
 
 class ModelTier(StrEnum):

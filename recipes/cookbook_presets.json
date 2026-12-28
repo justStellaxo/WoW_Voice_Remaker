@@ -156,13 +156,13 @@
     {
       "id": "midrange-8gb-compact",
       "title": "Midrange 8 GB Compact Multilingual",
-      "tagline": "Ming-3.0-tts 0.5B paired with OmniVoice (600+ languages) sized cleanly for 8 GB VRAM GPUs.",
+      "tagline": "Ming-3.0-tts 0.5B voice cloning and voice design without extra models, for 8 GB VRAM GPUs.",
       "recommended_for": "8-12 GB VRAM GPUs (RTX 3060/3070/4060) or multilingual WoW realms needing lightweight local inference.",
       "min_vram_gb": 3.5,
       "recommended_vram_gb": 8.0,
-      "estimated_disk_gb": 4.5,
+      "estimated_disk_gb": 4.0,
       "tts_recipe_id": "ming-3.0-tts-0.5b",
-      "voice_design_recipe_id": "omnivoice",
+      "voice_design_recipe_id": null,
       "text_recipe_id": null,
       "asr_recipe_id": null,
       "mastering_preset_id": "classic_voiceover_mp3_64k",
@@ -176,8 +176,7 @@
       "tags": [
         "8gb-vram",
         "compact",
-        "multilingual",
-        "600-langs"
+        "multilingual"
       ],
       "one_click_ready": true
     },

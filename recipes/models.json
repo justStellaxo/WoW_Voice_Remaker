@@ -257,16 +257,16 @@
       "commercial_allowed": true,
       "recommended_dtype": "bf16",
       "recommended_runtime": "pytorch-worker-venv",
-      "vram_estimate_gb": 6.0,
-      "requires_remote_code": false,
+      "vram_estimate_gb": 14.0,
+      "requires_remote_code": true,
       "requires_auth": false,
-      "download_revision": null,
-      "expected_size_bytes": null,
+      "download_revision": "d6c6076c164060c822fbc6ef9fce409cb5f99cc6",
+      "expected_size_bytes": 9116896884,
       "capabilities": {
         "voice_cloning": true,
         "voice_design": false,
         "reusable_prompt_extraction": false,
-        "instruction_style_control": true,
+        "instruction_style_control": false,
         "multilingual_synthesis": true,
         "batch_generation": true,
         "streaming": false,
@@ -291,7 +291,7 @@
         "disclosures": []
       },
       "disclosure_requirements": [],
-      "notes": "Apache-2.0 48 kHz studio-quality local transformer via MOSS-Audio-Tokenizer-v2 across 31 languages. Supports zero-shot cloning, IPA/Pinyin pronunciation controls, token-level duration control, and inline pause markup."
+      "notes": "Apache-2.0 4.55B-parameter local transformer with a 48 kHz stereo codec, stored here as mono. Clones from reference audio and supports IPA/Pinyin and inline pause markup. Needs moss-audio-tokenizer-v2 and acknowledgement of the model code in the checkpoint. The model card documents no style instructions. Memory figures are calculated from the parameter counts, not measured."
     },
     {
       "id": "moss-tts-8b-v1.5",
@@ -307,15 +307,15 @@
       "recommended_dtype": "bf16",
       "recommended_runtime": "pytorch-worker-venv",
       "vram_estimate_gb": 18.0,
-      "requires_remote_code": false,
+      "requires_remote_code": true,
       "requires_auth": false,
-      "download_revision": null,
-      "expected_size_bytes": null,
+      "download_revision": "e67c3af90c539c7cd018ea9d11563b93126a5423",
+      "expected_size_bytes": 16995760381,
       "capabilities": {
         "voice_cloning": true,
         "voice_design": false,
         "reusable_prompt_extraction": false,
-        "instruction_style_control": true,
+        "instruction_style_control": false,
         "multilingual_synthesis": true,
         "batch_generation": true,
         "streaming": false,
@@ -340,7 +340,7 @@
         "disclosures": []
       },
       "disclosure_requirements": [],
-      "notes": "Heavy Apache-2.0 8B delay-pattern 24 kHz production narration engine (~18 GB BF16) with 31-language support, IPA/Pinyin pronunciation controls, token-level duration control, and inline pause markup."
+      "notes": "Apache-2.0 8B delay-pattern 24 kHz narration engine. Clones from reference audio and supports IPA/Pinyin and inline pause markup. Needs moss-audio-tokenizer, which the worker keeps in system memory by default so the model fits on a 24 GB card, and acknowledgement of the model code in the checkpoint. The model card documents no style instructions. Memory figures are calculated from the parameter counts, not measured."
     },
     {
       "id": "moss-voice-generator",
@@ -355,11 +355,11 @@
       "commercial_allowed": true,
       "recommended_dtype": "bf16",
       "recommended_runtime": "pytorch-worker-venv",
-      "vram_estimate_gb": 6.0,
-      "requires_remote_code": false,
+      "vram_estimate_gb": 12.0,
+      "requires_remote_code": true,
       "requires_auth": false,
-      "download_revision": null,
-      "expected_size_bytes": null,
+      "download_revision": "702ec467e43d4eb8c1ab48acc1de2f4c6455305c",
+      "expected_size_bytes": 4244247970,
       "capabilities": {
         "voice_cloning": false,
         "voice_design": true,
@@ -375,16 +375,93 @@
         "multi_speaker": false,
         "supported_languages": [
           "enUS",
-          "zhCN",
-          "deDE",
-          "frFR",
-          "esES"
+          "zhCN"
         ],
         "native_sample_rate_hz": 24000,
         "disclosures": []
       },
       "disclosure_requirements": [],
-      "notes": "Companion Apache-2.0 text-prompt voice design generator for authoring original fantasy references paired with MOSS-TTS v1.5 cloning engines."
+      "notes": "Apache-2.0 24 kHz voice design from a text description, in English and Chinese only and without cloning. Audition a voice here, then use the recording as reference audio for a cloning engine. Needs moss-audio-tokenizer and acknowledgement of the model code in the checkpoint. Memory figures are calculated from the parameter counts, not measured."
+    },
+    {
+      "id": "moss-audio-tokenizer-v2",
+      "display_name": "MOSS-Audio-Tokenizer-v2",
+      "task": "codec",
+      "default_tier": "alternative",
+      "upstream_project": "MOSS-Audio-Tokenizer (OpenMOSS)",
+      "upstream_repo": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-v2",
+      "model_identifier": "OpenMOSS-Team/MOSS-Audio-Tokenizer-v2",
+      "license_id": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "commercial_allowed": true,
+      "recommended_dtype": "bf16",
+      "recommended_runtime": "pytorch-worker-venv",
+      "vram_estimate_gb": 4.0,
+      "requires_remote_code": true,
+      "requires_auth": false,
+      "download_revision": "f6e20e543b33d2c252a7ef71bdf8aa71e5ff9169",
+      "expected_size_bytes": 8495654078,
+      "capabilities": {
+        "voice_cloning": false,
+        "voice_design": false,
+        "reusable_prompt_extraction": false,
+        "instruction_style_control": false,
+        "multilingual_synthesis": false,
+        "batch_generation": false,
+        "streaming": false,
+        "pronunciation_controls": false,
+        "deterministic_seed": false,
+        "inline_paralinguistic_tags": false,
+        "pause_markup": false,
+        "multi_speaker": false,
+        "supported_languages": [
+          "enUS"
+        ],
+        "native_sample_rate_hz": 48000,
+        "disclosures": []
+      },
+      "disclosure_requirements": [],
+      "notes": "Audio codec required by moss-tts-local-v1.5. Not a voice engine on its own. Its memory is already included in the engine estimates."
+    },
+    {
+      "id": "moss-audio-tokenizer",
+      "display_name": "MOSS-Audio-Tokenizer",
+      "task": "codec",
+      "default_tier": "alternative",
+      "upstream_project": "MOSS-Audio-Tokenizer (OpenMOSS)",
+      "upstream_repo": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer",
+      "model_identifier": "OpenMOSS-Team/MOSS-Audio-Tokenizer",
+      "license_id": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "commercial_allowed": true,
+      "recommended_dtype": "fp32",
+      "recommended_runtime": "pytorch-worker-venv",
+      "vram_estimate_gb": 7.0,
+      "requires_remote_code": true,
+      "requires_auth": false,
+      "download_revision": "3cd226ba2947efa357ef453bcad111b6eafba782",
+      "expected_size_bytes": 7098711111,
+      "capabilities": {
+        "voice_cloning": false,
+        "voice_design": false,
+        "reusable_prompt_extraction": false,
+        "instruction_style_control": false,
+        "multilingual_synthesis": false,
+        "batch_generation": false,
+        "streaming": false,
+        "pronunciation_controls": false,
+        "deterministic_seed": false,
+        "inline_paralinguistic_tags": false,
+        "pause_markup": false,
+        "multi_speaker": false,
+        "supported_languages": [
+          "enUS"
+        ],
+        "native_sample_rate_hz": 24000,
+        "disclosures": []
+      },
+      "disclosure_requirements": [],
+      "notes": "Audio codec required by moss-tts-8b-v1.5 and moss-voice-generator. Not a voice engine on its own. Its memory is already included in the engine estimates."
     },
     {
       "id": "omnivoice",
@@ -394,21 +471,21 @@
       "upstream_project": "OmniVoice (k2-fsa)",
       "upstream_repo": "https://huggingface.co/k2-fsa/OmniVoice",
       "model_identifier": "k2-fsa/OmniVoice",
-      "license_id": "Apache-2.0 (verify weight/dataset terms)",
-      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
-      "commercial_allowed": true,
-      "recommended_dtype": "bf16",
+      "license_id": "CC-BY-NC",
+      "license_url": "https://huggingface.co/k2-fsa/OmniVoice#license",
+      "commercial_allowed": false,
+      "recommended_dtype": "fp16",
       "recommended_runtime": "pytorch-worker-venv",
       "vram_estimate_gb": 2.5,
       "requires_remote_code": false,
       "requires_auth": false,
-      "download_revision": null,
-      "expected_size_bytes": null,
+      "download_revision": "3fc979d1cd72492cd679c5ac2611e0d7ac047ba1",
+      "expected_size_bytes": 3267462731,
       "capabilities": {
         "voice_cloning": true,
         "voice_design": true,
         "reusable_prompt_extraction": false,
-        "instruction_style_control": true,
+        "instruction_style_control": false,
         "multilingual_synthesis": true,
         "batch_generation": true,
         "streaming": false,
@@ -433,13 +510,15 @@
         ],
         "native_sample_rate_hz": 24000,
         "disclosures": [
-          "verify_weight_and_dataset_terms"
+          "non_commercial_weights",
+          "higgs_audio_tokenizer_terms"
         ]
       },
       "disclosure_requirements": [
-        "verify_weight_and_dataset_terms"
+        "non_commercial_weights",
+        "higgs_audio_tokenizer_terms"
       ],
-      "notes": "Compact 0.6B engine supporting 600+ languages with voice design, zero-shot cloning, speed controls, and inline pronunciation/non-verbal controls. Source code is Apache-2.0; verify exact weight and dataset license terms before redistribution."
+      "notes": "Compact 0.6B 24 kHz engine for 600+ languages. The source code is Apache-2.0, but the weights are CC-BY-NC and the bundled audio tokenizer has its own Boson Higgs Audio 2 Community License. Clones from reference audio with its transcript and supports speed, pronunciation and non-verbal tags. Voice design accepts a fixed list of attributes, not free prose."
     },
     {
       "id": "fish-audio-drama-3",

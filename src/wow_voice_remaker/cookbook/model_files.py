@@ -28,13 +28,50 @@ WHISPER_FILES = frozenset({
     "config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"
 })
 
+_MOSS_FILES = frozenset({
+    "chat_template.jinja", "config.json", "configuration_moss_tts.py", "merges.txt",
+    "modeling_moss_tts.py", "processing_moss_tts.py", "processor_config.json", "tokenizer.json",
+    "tokenizer_config.json", "vocab.json",
+})
+_MOSS_CODEC_FILES = frozenset({
+    "config.json", "configuration_moss_audio_tokenizer.py", "model.safetensors.index.json",
+    "modeling_moss_audio_tokenizer.py",
+})
+
+
+def _shards(count: int) -> frozenset[str]:
+    return frozenset(
+        f"model-{number:05d}-of-{count:05d}.safetensors" for number in range(1, count + 1)
+    )
+
+
+# Files whose absence would make an engine fail or look for a hosted copy.
+OFFLINE_FILES: dict[str, frozenset[str]] = {
+    WHISPER_RECIPE_ID: WHISPER_FILES,
+    "moss-tts-local-v1.5": _MOSS_FILES
+    | {"gpt2_decoder.py", "model.safetensors", "qwen3_decoder.py"},
+    "moss-tts-8b-v1.5": _MOSS_FILES | _shards(4) | {
+        "inference_utils.py", "model.safetensors.index.json",
+        "tts_robust_normalizer_single_script.py",
+    },
+    "moss-voice-generator": _MOSS_FILES | {"inference_utils.py", "model.safetensors"},
+    "moss-audio-tokenizer-v2": _MOSS_CODEC_FILES | _shards(3),
+    "moss-audio-tokenizer": _MOSS_CODEC_FILES | _shards(2),
+    "omnivoice": frozenset({
+        "audio_tokenizer/config.json", "audio_tokenizer/model.safetensors",
+        "audio_tokenizer/preprocessor_config.json", "chat_template.jinja", "config.json",
+        "model.safetensors", "tokenizer.json", "tokenizer_config.json",
+    }),
+}
+
 
 def require_offline_files(recipe: ModelRecipe, paths: set[str]) -> None:
-    """Keep the bundled recognizer from falling back to a hosted tokenizer."""
-    if recipe.id == WHISPER_RECIPE_ID:
-        missing = WHISPER_FILES - paths
-        if missing:
-            raise SecurityError(f"Missing files for offline ASR: {', '.join(sorted(missing))}")
+    """Keep bundled workers from falling back to hosted files."""
+    missing = OFFLINE_FILES.get(recipe.id, frozenset()) - paths
+    if missing:
+        raise SecurityError(
+            f"Missing files for offline use of {recipe.id}: {', '.join(sorted(missing))}"
+        )
 
 
 def model_file_path(root: Path, relative: str) -> Path:

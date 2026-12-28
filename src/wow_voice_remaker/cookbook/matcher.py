@@ -51,6 +51,14 @@ _DISCLOSURE_EXPLANATIONS: dict[str, str] = {
         "Verify weight/dataset terms: source code is Apache-2.0; confirm exact weight "
         "and dataset license terms before redistribution."
     ),
+    "non_commercial_weights": (
+        "Non-commercial weights: the source code is Apache-2.0, but the model weights are "
+        "CC-BY-NC. Do not use the generated audio commercially."
+    ),
+    "higgs_audio_tokenizer_terms": (
+        "Bundled audio tokenizer: the Boson Higgs Audio 2 Community License adds attribution "
+        "and usage limits. Read audio_tokenizer/LICENSE before redistribution."
+    ),
     "synthetic_test_audio": (
         "Synthetic test audio: produces deterministic CPU test waveforms only, not neural speech."
     ),

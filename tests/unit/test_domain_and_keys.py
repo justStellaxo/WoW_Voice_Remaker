@@ -98,7 +98,7 @@ class TestDomainEnums(unittest.TestCase):
             [s.value for s in AssignmentScope],
             ["exact_npc", "named_override", "archetype", "race_sex_baseline", "narrator"],
         )
-        self.assertEqual([t.value for t in ModelTask], ["tts", "text", "asr"])
+        self.assertEqual([t.value for t in ModelTask], ["tts", "text", "asr", "codec"])
         self.assertEqual(
             [t.value for t in ModelTier],
             [

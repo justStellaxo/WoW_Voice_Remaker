@@ -24,6 +24,8 @@ EXPECTED_MODEL_IDS = {
     "moss-tts-local-v1.5",
     "moss-tts-8b-v1.5",
     "moss-voice-generator",
+    "moss-audio-tokenizer-v2",
+    "moss-audio-tokenizer",
     "omnivoice",
     "fish-audio-drama-3",
     "chatterbox-multilingual-v3",
