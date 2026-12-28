@@ -547,6 +547,39 @@ def _cmd_qc_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_qc_acoustics(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.acoustic_report(voice_profile_id=args.profile, max_workers=args.workers)
+    if args.out is not None:
+        args.out.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+    lines = [
+        f"Acoustic review of {report['analyzed_clips']} master(s): "
+        f"{report['finding_count']} advisory hint(s), {len(report['unreadable'])} unreadable. "
+        "Uncalibrated estimates, QC and approval are unchanged."
+    ]
+    for profile in report["profiles"]:
+        comparison = profile["consistency"]
+        lines.append(
+            f"  {profile['slug']} v{profile['version']}: {comparison['clips']} clip(s), "
+            f"{comparison['status']}"
+        )
+        for hint in comparison["findings"]:
+            lines.append(f"    {hint['code']} {hint['metric']}: {hint['message']}")
+        for clip in profile["clips"]:
+            own = clip["acoustics"]["findings"]
+            for hint in (*own, *comparison["outliers"].get(clip["job_id"], ())):
+                lines.append(
+                    f"    {clip['job_id']} {hint['code']}: {hint['measured']} "
+                    f"(reference {hint['reference']})"
+                )
+    for item in report["unreadable"]:
+        lines.append(f"  {item['job_id']}: {item['error']}")
+    _emit(report, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
 def _cmd_qc_approve_passing(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
         result = svc.approve_passing_artifacts(
@@ -1026,6 +1059,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     qc_run.add_argument("--recheck", action="store_true")
     qc_run.set_defaults(handler=_cmd_qc_run)
+
+    qc_acoustics = qc_sub.add_parser(
+        "acoustics", help="Advisory noise, reverb and voice consistency report on WAV masters."
+    )
+    _add_project_and_json_args(qc_acoustics)
+    _add_workers_arg(qc_acoustics)
+    qc_acoustics.add_argument("--profile", default=None, help="Only this voice profile ID.")
+    qc_acoustics.add_argument("--out", type=Path, default=None, help="Also write a JSON report.")
+    qc_acoustics.set_defaults(handler=_cmd_qc_acoustics)
 
     qc_approve = qc_sub.add_parser("approve-passing", help="Approve QC-passing delivery artifacts.")
     _add_project_and_json_args(qc_approve)

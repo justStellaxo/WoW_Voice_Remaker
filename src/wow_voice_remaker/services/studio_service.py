@@ -88,6 +88,7 @@ from wow_voice_remaker.providers.contracts import (
 )
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.providers.text_openai import local_glimmer_provider
+from wow_voice_remaker.qc.acoustic_report import build_acoustic_report
 from wow_voice_remaker.qc.pipeline import QCPipeline
 from wow_voice_remaker.qc.signal_qc import (
     QC_DECODE_FAILED,
@@ -1711,6 +1712,15 @@ class StudioService:
             "failed": sum(r["qc_status"] == QCStatus.FAILED.value for r in reports_out),
             "reports": reports_out,
         }
+
+    def acoustic_report(
+        self, *, voice_profile_id: str | None = None, max_workers: int | None = None
+    ) -> dict[str, Any]:
+        """Estimate noise, decay and voice consistency of masters without changing any state."""
+        return build_acoustic_report(
+            self.db, self.project_id, self._artifact_store.resolve_path,
+            voice_profile_id=voice_profile_id, workers=cpu_worker_count(max_workers),
+        )
 
     def _require_delivery(self, artifact_id: str, *, verify: bool = False) -> None:
         row = self.db.fetchone(
