@@ -472,6 +472,16 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         ):
             main(["--output-zip", str(self.paths.root / "no-gpu.zip")])
 
+    def test_qwen_uses_native_bfloat16_only_on_supported_cards(self) -> None:
+        request, _ = self._render_fixture(1, real_engine=True)
+        script = self.paths.root / "fixture.py"
+        build_single_file_batch_script(request, script)
+        pick = runpy.run_path(str(script))["qwen_cuda_dtype"]
+        for major, minor, expected in [(7, 5, "fp32"), (8, 0, "bf16"), (8, 9, "bf16")]:
+            cuda = SimpleNamespace(get_device_capability=lambda index, cap=(major, minor): cap)
+            torch = SimpleNamespace(bfloat16="bf16", float32="fp32", cuda=cuda)
+            self.assertEqual(pick(torch), expected)
+
     def test_real_qwen_batch_hands_off_to_asr_without_overlapping_models(self) -> None:
         request, archive = self._render_fixture(1, real_engine=True)
         script = self.paths.root / "fixture.py"
@@ -510,7 +520,10 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         modules = {
             "torch": SimpleNamespace(
                 bfloat16="bfloat16",
-                cuda=SimpleNamespace(is_available=lambda: True),
+                float32="float32",
+                cuda=SimpleNamespace(
+                    is_available=lambda: True, get_device_capability=lambda index: (7, 5)
+                ),
                 manual_seed=seeds.append,
             ),
             "qwen_tts": SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=FakeModel)),
@@ -531,6 +544,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             request.asr_model,
         ])
         self.assertEqual(loads[0][1]["device_map"], "cuda:0")
+        self.assertEqual([x[1]["dtype"] for x in loads[:2]], ["float32", "float32"])
         self.assertEqual(loads[2][1]["device"], "cuda")
         with zipfile.ZipFile(archive) as result:
             payload = json.loads(result.read("result.json"))

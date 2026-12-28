@@ -736,6 +736,13 @@ def require_cuda() -> Any:
     return torch
 
 
+def qwen_cuda_dtype(torch: Any) -> Any:
+    # Turing GPUs can emulate BF16 storage but lack native BF16 arithmetic.
+    # Keep the exponent range for both checkpoints on those cards.
+    major, _minor = torch.cuda.get_device_capability(0)
+    return torch.bfloat16 if major >= 8 else torch.float32
+
+
 def ensure_packages(specs: list[tuple[str, str]]) -> None:
     missing: list[str] = []
     for mod_name, pip_pkg in specs:
@@ -1200,7 +1207,9 @@ def main(argv: list[str] | None = None) -> int:
                     heartbeat.emit("synthesis_progress")
 
         elif engine_id == "qwen3-tts-1.7b":
-            ensure_packages([("soundfile", "soundfile"), ("qwen_tts", "qwen-tts")])
+            dtype = qwen_cuda_dtype(torch)
+            print(f"Qwen CUDA precision: {dtype}", flush=True)
+            ensure_packages([("soundfile", "soundfile"), ("qwen_tts", "qwen-tts==0.1.1")])
             from qwen_tts import Qwen3TTSModel  # type: ignore[import-not-found]
 
             if voice_designs and _can_continue(0):
@@ -1208,7 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
                 design_model = Qwen3TTSModel.from_pretrained(
                     "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
                     device_map=device_label,
-                    dtype=torch.bfloat16,
+                    dtype=dtype,
                 )
                 try:
                     _record_vram()
@@ -1250,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_model = Qwen3TTSModel.from_pretrained(
                     "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
                     device_map=device_label,
-                    dtype=torch.bfloat16,
+                    dtype=dtype,
                 )
                 clone_prompts: dict[str, Any] = {}
                 try:
