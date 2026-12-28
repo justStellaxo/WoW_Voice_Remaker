@@ -25,7 +25,12 @@ npm start
 From the repository root, `node --test tests/desktop/main.test.cjs` checks
 the main process without installing Electron. It exercises lifecycle events
 with simulated windows and starts a real Python service in a temporary
-directory matching the packaged layout.
+directory matching the packaged layout. To run the renderer tests too,
+install their isolated test dependencies with
+`npm ci --prefix tests/desktop --ignore-scripts` and run
+`node --test tests/desktop/*.test.cjs`. These tests use jsdom and the
+real Python loopback service. They write to temporary workspaces and
+simulate the AddOns folder.
 
 ## Building Cross-Platform Installers
 

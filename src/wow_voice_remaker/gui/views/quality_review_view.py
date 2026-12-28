@@ -187,6 +187,7 @@ class QualityReviewPresenter:
 
 if pyside6_available():
     from PySide6.QtWidgets import (
+        QCheckBox,
         QComboBox,
         QHBoxLayout,
         QLabel,
@@ -220,6 +221,9 @@ if pyside6_available():
             self.run_qc_button = QPushButton("Run Automated QC", self)
             self.run_qc_button.clicked.connect(self._on_run_qc_clicked)
             top_row.addWidget(self.run_qc_button)
+
+            self.allow_warnings = QCheckBox("Include warnings", self)
+            top_row.addWidget(self.allow_warnings)
 
             self.approve_passing_button = QPushButton("Approve All Passing", self)
             self.approve_passing_button.clicked.connect(self._on_approve_passing_clicked)
@@ -346,8 +350,11 @@ if pyside6_available():
 
         def _on_approve_passing_clicked(self, _checked: bool = False) -> None:
             try:
+                allow_warning = self.allow_warnings.isChecked()
+                self.allow_warnings.setChecked(False)
                 res = self.presenter.approve_passing_artifacts(
-                    reviewed_by=self.reviewer_input.text().strip() or "studio-user"
+                    reviewed_by=self.reviewer_input.text().strip() or "studio-user",
+                    allow_warning=allow_warning,
                 )
             except Exception as exc:
                 self.presenter.last_error = str(exc)

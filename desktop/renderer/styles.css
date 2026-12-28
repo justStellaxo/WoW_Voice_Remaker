@@ -599,6 +599,17 @@ h3 {
   background: rgba(0, 0, 0, 0.22);
 }
 
+#utterances-tbody td {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  vertical-align: top;
+}
+
+#utterances-tbody td:nth-child(3),
+#utterances-tbody td:nth-child(4) {
+  width: 32%;
+}
+
 .data-table tbody tr:hover {
   background: rgba(255, 255, 255, 0.03);
 }

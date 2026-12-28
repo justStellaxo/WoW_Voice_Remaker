@@ -324,9 +324,15 @@
           <div class="header-actions">
             <label><input id="use-local-glimmer" type="checkbox"> Local Glimmer drafts</label>
             <button class="btn btn-secondary" id="btn-prepare-text">Prepare Spoken Text</button>
-            <button class="btn btn-primary" id="btn-approve-scripts">Approve Prepared</button>
+            <button class="btn btn-primary" id="btn-approve-scripts" disabled>Approve drafts on this page</button>
           </div>
         </header>
+
+        <div class="button-row">
+          <button class="btn btn-secondary btn-sm" id="btn-scripts-prev" disabled>Previous</button>
+          <span id="script-page" aria-live="polite"></span>
+          <button class="btn btn-secondary btn-sm" id="btn-scripts-next" disabled>Next</button>
+        </div>
 
         <div class="table-card">
           <table class="data-table">
@@ -397,6 +403,7 @@
           <div class="header-actions">
             <button class="btn btn-secondary" id="btn-master-audio">Master Audio (FFmpeg)</button>
             <button class="btn btn-secondary" id="btn-run-qc">Run Automated QC</button>
+            <label><input id="allow-warning-qc" type="checkbox"> Include warnings</label>
             <button class="btn btn-primary" id="btn-approve-qc">Approve Passing</button>
           </div>
         </header>

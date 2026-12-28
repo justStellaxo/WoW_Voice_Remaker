@@ -315,3 +315,22 @@ the CLI module twice. A ninth test starts a real Python process with
 warnings treated as errors, checks authenticated catalog loading using the
 packaged directory layout, and observes a clean shutdown. The window and OS
 events are simulated. Native app tests still need platform runners.
+
+## Desktop review and workspace changes
+
+The Electron script table originally displayed the first 90 characters of
+100 rows and approved drafts across the entire project. Review now shows
+complete text on numbered ranges of 100 lines. A bulk action sends only the
+visible draft revision IDs. A flagged row requires an individual action.
+The server skips superseded revisions and treats an empty selection as empty.
+The API tests cover stale and malformed selections and two independent lines.
+
+Switching workspaces clears old paths, partial-export permission, QC warning
+permission, script selection and pending view replies. Opening a workspace
+during a write is disabled. The Electron and Qt bulk QC buttons now include
+warnings only when requested. An offscreen Qt test checks the one-use choice.
+
+The desktop test suite includes a full two-line workflow from import through
+synthetic rendering, mastering, QC, ZIP and installation in a temporary AddOns
+folder. It uses the actual HTML, scripts, IPC handlers, Python service and FFmpeg.
+jsdom and the simulated Electron shell are isolated in the test directory.

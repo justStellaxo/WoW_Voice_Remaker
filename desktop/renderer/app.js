@@ -2,12 +2,18 @@
 
 (function () {
   const api = window.wvrApi;
+  const scriptPageSize = 100;
+  const workspaceRoutes = new Set(["/api/project/open", "/api/project/init"]);
 
   const state = {
     currentView: "cookbook",
     cookbook: null,
     catalogFilter: "all",
     activeProject: null,
+    reads: new Map(),
+    writes: new Set(),
+    scriptOffset: 0,
+    draftIds: [],
     activeJobId: null,
     jobPollTimer: null,
     pendingInstall: null,
@@ -46,12 +52,42 @@
     return res.data;
   }
 
-  async function apiPost(endpoint, body = {}) {
-    const res = await api.post(endpoint, body);
-    if (!res.ok) {
-      throw new Error((res.data && res.data.error) || `Request failed (${res.status})`);
+  async function readView(endpoint) {
+    // Drop obsolete replies after a workspace change or a more recent page request.
+    const key = endpoint.split("?")[0];
+    const request = apiGet(endpoint);
+    state.reads.set(key, request);
+    try {
+      const result = await request;
+      return state.reads.get(key) === request ? result : null;
+    } catch (err) {
+      if (state.reads.get(key) === request) throw err;
+      return null;
+    } finally {
+      if (state.reads.get(key) === request) state.reads.delete(key);
     }
-    return res.data;
+  }
+
+  async function apiPost(endpoint, body = {}) {
+    if (
+      state.writes.has(endpoint) ||
+      (state.writes.size && workspaceRoutes.has(endpoint)) ||
+      [...state.writes].some((route) => workspaceRoutes.has(route))
+    ) {
+      throw new Error("Wait for the current operation to finish.");
+    }
+    state.writes.add(endpoint);
+    $("btn-init-project").disabled = $("btn-open-project").disabled = true;
+    try {
+      const res = await api.post(endpoint, body);
+      if (!res.ok) {
+        throw new Error((res.data && res.data.error) || `Request failed (${res.status})`);
+      }
+      return res.data;
+    } finally {
+      state.writes.delete(endpoint);
+      $("btn-init-project").disabled = $("btn-open-project").disabled = state.writes.size > 0;
+    }
   }
 
   function fitBadgeClass(fitStatus) {
@@ -99,8 +135,29 @@
   }
 
   function updateWorkspaceBanner(project, paths) {
-    if (state.activeProject?.project_id !== project?.project_id) {
-      $("use-local-glimmer").checked = false;
+    if (paths || state.activeProject?.project_id !== project?.project_id) {
+      state.reads.clear();
+      state.scriptOffset = 0;
+      state.draftIds = [];
+      for (const id of ["use-local-glimmer", "allow-partial-export", "allow-warning-qc"]) {
+        $(id).checked = false;
+      }
+      for (const id of ["export-build-id", "export-addons-dir", "corpus-source-path"]) {
+        $(id).value = "";
+      }
+      for (const id of [
+        "corpus-report-box", "voices-tbody", "utterances-tbody", "queue-kpi-grid",
+        "queue-log-box", "qc-tbody", "exports-box", "script-page", "toast-container"
+      ]) {
+        $(id).replaceChildren();
+      }
+      for (const id of ["btn-approve-scripts", "btn-scripts-prev", "btn-scripts-next"]) {
+        $(id).disabled = true;
+      }
+      state.cookbook = null;
+      $("preset-grid").replaceChildren();
+      $("model-catalog-tbody").replaceChildren();
+      refreshCookbook();
     }
     state.activeProject = project || null;
     if (!project) {
@@ -121,7 +178,8 @@
 
   async function refreshCookbook() {
     try {
-      const data = await apiGet("/api/cookbook");
+      const data = await readView("/api/cookbook");
+      if (!data) return;
       state.cookbook = data;
       renderHardwareStrip(data);
       renderPresetCards(data);
@@ -488,7 +546,8 @@
 
   async function refreshDoctor() {
     try {
-      const res = await apiGet("/api/doctor");
+      const res = await readView("/api/doctor");
+      if (!res) return;
       $("doctor-report-box").textContent = JSON.stringify(res.doctor, null, 2);
       const list = $("wow-candidates-list");
       const candidates = (res.doctor && res.doctor.wow_install_candidates) || [];
@@ -540,7 +599,8 @@
 
   async function refreshCorpus() {
     try {
-      const res = await apiGet("/api/corpus/coverage");
+      const res = await readView("/api/corpus/coverage");
+      if (!res) return;
       $("corpus-report-box").textContent = JSON.stringify(res, null, 2);
     } catch (err) {
       $("corpus-report-box").textContent = err.message;
@@ -567,7 +627,8 @@
 
   async function refreshVoices() {
     try {
-      const res = await apiGet("/api/voices/profiles");
+      const res = await readView("/api/voices/profiles");
+      if (!res) return;
       const tbody = $("voices-tbody");
       const profiles = res.profiles || [];
       if (!profiles.length) {
@@ -593,30 +654,66 @@
     }
   }
 
-  async function refreshUtterances() {
+  async function refreshUtterances(offset = state.scriptOffset) {
+    state.draftIds = [];
+    $("btn-approve-scripts").disabled = true;
+    const tbody = $("utterances-tbody");
+    tbody.replaceChildren();
     try {
-      const res = await apiGet("/api/utterances?limit=100");
-      const tbody = $("utterances-tbody");
-      const rows = res.utterances || [];
+      const res = await readView(`/api/utterances?limit=${scriptPageSize + 1}&offset=${offset}`);
+      if (!res) return;
+      const rows = res.utterances.slice(0, scriptPageSize);
+      if (!rows.length && offset) return refreshUtterances(0);
+      state.scriptOffset = offset;
+      $("btn-scripts-prev").disabled = offset === 0;
+      $("btn-scripts-next").disabled = res.utterances.length <= scriptPageSize;
+      $("script-page").textContent = rows.length ? `${offset + 1}–${offset + rows.length}` : "0";
       if (!rows.length) {
         tbody.innerHTML = '<tr><td colspan="5" class="muted">No utterances imported yet.</td></tr>';
         return;
       }
+      state.draftIds = rows.filter((u) =>
+        u.latest_revision_id && u.revision_approval_status === "draft" &&
+        u.dynamic_var_status !== "excluded_dynamic"
+      ).map((u) => u.latest_revision_id);
+      $("btn-approve-scripts").disabled = !state.draftIds.length;
       tbody.innerHTML = rows
-        .map(
-          (u) => `
+        .map((u) => {
+          const canReview = u.latest_revision_id && u.revision_approval_status === "needs_review"
+            && u.dynamic_var_status !== "excluded_dynamic";
+          const button = canReview
+            ? `<button class="btn btn-secondary btn-sm" data-review="${escapeHtml(u.latest_revision_id)}">Approve this revision</button>`
+            : "";
+          return `
           <tr>
             <td>${escapeHtml(u.npc_name || u.speaker_key)}</td>
             <td><span class="pill pill-muted">${escapeHtml(u.content_type)}</span></td>
-            <td>${escapeHtml((u.effective_source_text || u.source_text || "").slice(0, 90))}</td>
-            <td>${escapeHtml((u.latest_spoken_text || "—").slice(0, 90))}</td>
-            <td><span class="pill pill-blue">${escapeHtml(u.revision_approval_status || "unprepared")}</span></td>
-          </tr>
-        `
-        )
+            <td>${escapeHtml(u.effective_source_text || u.source_text || "")}</td>
+            <td>${escapeHtml(u.latest_spoken_text || "—")}</td>
+            <td><span class="pill pill-blue">${escapeHtml(u.revision_approval_status || "unprepared")}</span>${button}</td>
+          </tr>`;
+        })
         .join("");
     } catch (err) {
       showToast(`Load utterances failed: ${err.message}`, "error");
+    }
+  }
+
+  async function approveScripts(ids, includeNeedsReview = false) {
+    if (!ids.length) return;
+    try {
+      const res = await apiPost("/api/utterances/approve", {
+        reviewed_by: "studio-user", revision_ids: ids, include_needs_review: includeNeedsReview,
+      });
+      const stale = res.approved_count !== ids.length;
+      showToast(
+        stale ? "The selection changed. Review the refreshed revisions."
+          : `Approved ${res.approved_count} revisions.`,
+        stale ? "warning" : "success"
+      );
+      refreshUtterances();
+    } catch (err) {
+      showToast(`Approve failed: ${err.message}`, "error");
     }
   }
 
@@ -627,7 +724,8 @@
 
   async function refreshQueue() {
     try {
-      const res = await apiGet("/api/queue/status");
+      const res = await readView("/api/queue/status");
+      if (!res) return;
       const st = res.status || {};
       const byState = st.counts_by_state || {};
       const keys = ["total", "pending", "running", "succeeded", "approved", "failed", "cancelled"];
@@ -650,7 +748,8 @@
 
   async function refreshQcResults() {
     try {
-      const res = await apiGet("/api/qc/results");
+      const res = await readView("/api/qc/results");
+      if (!res) return;
       const tbody = $("qc-tbody");
       const rows = res.results || [];
       if (!rows.length) {
@@ -677,7 +776,8 @@
 
   async function refreshExports() {
     try {
-      const res = await apiGet("/api/exports");
+      const res = await readView("/api/exports");
+      if (!res) return;
       $("exports-box").textContent = JSON.stringify(res.exports || [], null, 2);
       if (res.exports && res.exports.length && !$("export-build-id").value) {
         $("export-build-id").value = res.exports[0].id;
@@ -837,14 +937,14 @@
         button.disabled = false;
       }
     });
-    $("btn-approve-scripts").addEventListener("click", async () => {
-      try {
-        const res = await apiPost("/api/utterances/approve", { reviewed_by: "studio-user" });
-        showToast(`Approved ${res.approved_count} revisions.`, "success");
-        refreshUtterances();
-      } catch (err) {
-        showToast(`Approve failed: ${err.message}`, "error");
-      }
+    $("btn-scripts-prev").addEventListener("click", () =>
+      refreshUtterances(Math.max(0, state.scriptOffset - scriptPageSize)));
+    $("btn-scripts-next").addEventListener("click", () =>
+      refreshUtterances(state.scriptOffset + scriptPageSize));
+    $("btn-approve-scripts").addEventListener("click", () => approveScripts(state.draftIds));
+    $("utterances-tbody").addEventListener("click", (event) => {
+      const id = event.target.closest("button[data-review]")?.dataset.review;
+      if (id) approveScripts([id], true);
     });
 
     // Queue
@@ -902,7 +1002,11 @@
     });
     $("btn-approve-qc").addEventListener("click", async () => {
       try {
-        const res = await apiPost("/api/qc/approve-passing", { reviewed_by: "studio-user" });
+        const allowWarning = $("allow-warning-qc").checked;
+        $("allow-warning-qc").checked = false;
+        const res = await apiPost("/api/qc/approve-passing", {
+          reviewed_by: "studio-user", allow_warning: allowWarning,
+        });
         showToast(`Approved ${res.result.approved_count} passing artifacts.`, "success");
         refreshQcResults();
       } catch (err) {

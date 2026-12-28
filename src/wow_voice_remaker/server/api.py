@@ -78,6 +78,15 @@ def _boolean(body: Mapping[str, Any], key: str, default: bool = False) -> bool:
     return value
 
 
+def _selected_ids(body: Mapping[str, Any], key: str) -> list[str] | None:
+    if key not in body:
+        return None
+    ids = body[key]
+    if not isinstance(ids, list) or not all(isinstance(i, str) and i.strip() for i in ids):
+        raise ConfigError(f"Field {key!r} must be an array of non-empty IDs")
+    return ids
+
+
 def _is_allowed_origin(origin: str | None) -> bool:
     """Allow Electron (`null`, `file://`) and loopback HTTP origins only."""
     if not origin:
@@ -663,7 +672,8 @@ class StudioAPIServer:
                 lambda svc: svc.approve_revisions(
                     str(body.get("reviewed_by", "studio-user")),
                     include_needs_review=_boolean(body, "include_needs_review"),
-                    utterance_ids=body.get("utterance_ids"),
+                    utterance_ids=_selected_ids(body, "utterance_ids"),
+                    revision_ids=_selected_ids(body, "revision_ids"),
                 )
             )
             return 200, {"ok": True, "approved_count": approved}

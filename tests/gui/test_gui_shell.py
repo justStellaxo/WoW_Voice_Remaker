@@ -907,6 +907,23 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
 
         cls._app = QApplication.instance() or QApplication([])
 
+    def test_bulk_qc_warning_opt_in_is_single_use(self) -> None:
+        from unittest.mock import patch
+
+        assert MainWindow is not None
+        with temp_dir("wvr_qt_qc_") as tmp, StudioService.init_project(tmp / "proj") as svc:
+            window = MainWindow(service=svc)
+            try:
+                view = window.quality_review_view
+                with patch.object(svc, "approve_passing_artifacts", return_value={}) as approve:
+                    for allow in (False, True):
+                        view.allow_warnings.setChecked(allow)
+                        view.approve_passing_button.click()
+                        self.assertEqual(approve.call_args.kwargs["allow_warning"], allow)
+                        self.assertFalse(view.allow_warnings.isChecked())
+            finally:
+                window.close()
+
     def test_local_glimmer_only_revises_selected_line_and_reports_fallback(self) -> None:
         from unittest.mock import patch
 

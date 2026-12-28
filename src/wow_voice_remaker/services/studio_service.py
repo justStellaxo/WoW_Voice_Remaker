@@ -659,8 +659,9 @@ class StudioService:
         *,
         include_needs_review: bool = False,
         utterance_ids: Sequence[str] | None = None,
+        revision_ids: Sequence[str] | None = None,
     ) -> int:
-        """Approve latest prepared utterance revisions for this project."""
+        """Approve current drafts, optionally limited to explicitly reviewed revisions."""
         reviewer = reviewed_by.strip()
         if not reviewer:
             raise ValueError("reviewed_by must be non-empty")
@@ -687,10 +688,13 @@ class StudioService:
                 [self.project_id, *allowed_statuses],
             )
             allowed_utt_set = set(utterance_ids) if utterance_ids is not None else None
+            allowed_rev_set = set(revision_ids) if revision_ids is not None else None
             now = utc_now_iso()
             approved = 0
             for row in rows:
                 if allowed_utt_set is not None and str(row["utterance_id"]) not in allowed_utt_set:
+                    continue
+                if allowed_rev_set is not None and str(row["id"]) not in allowed_rev_set:
                     continue
                 self.db.execute(
                     """

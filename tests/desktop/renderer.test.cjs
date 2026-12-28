@@ -1,0 +1,211 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { once } = require("node:events");
+const { test } = require("node:test");
+const { setImmediate: nextTurn } = require("node:timers/promises");
+const vm = require("node:vm");
+const { JSDOM } = require("jsdom");
+const { packagedStudio, desktop, page } = require("./studio.cjs");
+
+// Exercise the actual preload bridge and renderer without starting a native display.
+async function render(t, invoke) {
+  const renderer = path.join(desktop, "renderer");
+  const dom = new JSDOM(fs.readFileSync(path.join(renderer, "index.html"), "utf8"), {
+    url: page, runScripts: "outside-only",
+  });
+  const { window } = dom;
+  const { document } = window;
+  t.after(() => window.close());
+  const pending = new Set();
+  const calls = [];
+  const electron = {
+    contextBridge: { exposeInMainWorld(key, value) { window[key] = value; } },
+    ipcRenderer: {
+      invoke(name, params) {
+        calls.push({ name, ...params });
+        const task = Promise.resolve(invoke(name, params));
+        pending.add(task);
+        task.then(() => pending.delete(task), () => pending.delete(task));
+        return task;
+      },
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(desktop, "preload.js"), "utf8"), {
+    require(id) { assert.equal(id, "electron"); return electron; },
+  });
+  window.eval(fs.readFileSync(path.join(renderer, "app.js"), "utf8"));
+  const get = (id) => document.getElementById(id);
+  async function idle() {
+    do {
+      await Promise.allSettled([...pending]);
+      await nextTurn();
+    } while (pending.size);
+  }
+  async function click(id) {
+    assert.ok(!get(id).disabled, id);
+    get(id).click();
+    await idle();
+    const errors = Array.from(document.querySelectorAll(".toast-error"), (el) => el.textContent);
+    assert.deepEqual(errors, [], id + ": " + errors.join(", "));
+    assert.doesNotMatch(get("toast-container").textContent, /undefined|NaN/);
+  }
+  await idle();
+  return { document, get, click, idle, calls };
+}
+
+test("package, synthetic render and install via the actual UI and Python API", { timeout: 60000 }, async (t) => {
+  const { s, win, temp } = await packagedStudio(t);
+  const { get, click, calls } = await render(t, (name, args) => s.invoke(win, name, args));
+  assert.ok(get("preset-grid").children.length > 0);
+  assert.ok(get("model-catalog-tbody").children.length > 0);
+  const csv = path.join(temp, "speech.csv");
+  const workspace = path.join(temp, "studio");
+  const addons = path.join(temp, "Interface", "AddOns");
+  fs.mkdirSync(addons, { recursive: true });
+  fs.writeFileSync(csv, [
+    "source,quest,text,display_id,race,sex,name,type,id",
+    "accept,123,The crown is in the castle.,90,human,male,Greg,creature,12",
+    "complete,123,Thank you for your service.,90,human,male,Greg,creature,12",
+  ].join("\n"));
+  get("init-project-root").value = workspace;
+  await click("btn-init-project");
+  get("corpus-source-path").value = csv;
+  await click("btn-corpus-inspect");
+  await click("btn-corpus-apply");
+  await click("btn-seed-voices");
+  await click("btn-assign-voices");
+  await click("btn-prepare-text");
+  assert.equal(get("utterances-tbody").children.length, 2);
+  assert.match(get("utterances-tbody").textContent, /approved/);
+  get("cpu-workers").value = "4";
+  await click("btn-build-queue");
+  await click("btn-run-queue");
+  assert.equal(JSON.parse(get("queue-log-box").textContent).status.counts_by_state.succeeded, 2);
+  await click("btn-master-audio");
+  await click("btn-run-qc");
+  await click("btn-approve-qc");
+  assert.match(get("qc-tbody").textContent, /approved/);
+  for (const endpoint of ["/api/queue/run", "/api/audio/master", "/api/qc/run"]) {
+    assert.equal(calls.find((c) => c.endpoint === endpoint).body.max_workers, 4);
+  }
+  await click("btn-build-export");
+  assert.ok(get("export-build-id").value);
+  await click("btn-package-export");
+  get("export-addons-dir").value = addons;
+  await click("btn-install-export");
+  assert.ok(fs.readdirSync(addons).some((name) => name.startsWith("AI_VoiceOver")));
+  const quit = once(s.app, "quit");
+  s.app.quit();
+  await quit;
+});
+
+function fakeApi(custom) {
+  return async (_name, req) => {
+    const payload = await custom(req);
+    return { ok: true, status: 200, data: payload ?? {} };
+  };
+}
+
+function loaded(projectId) {
+  return { project: { project_id: projectId, name: projectId }, paths: { root: projectId } };
+}
+
+test("a workspace switch clears the old selection, consents and late responses", async (t) => {
+  let resume;
+  const delayed = new Promise((resolve) => { resume = resolve; });
+  const { get, document, click, idle } = await render(t, fakeApi((req) => {
+    if (req.endpoint === "/api/project/open") return loaded(req.body.project_root);
+    if (req.endpoint === "/api/exports") return delayed;
+  }));
+  get("open-project-root").value = "first";
+  await click("btn-open-project");
+  get("use-local-glimmer").checked = true;
+  get("allow-partial-export").checked = true;
+  get("corpus-source-path").value = "first.csv";
+  get("export-addons-dir").value = "game-one";
+  get("export-build-id").value = "old";
+  get("utterances-tbody").textContent = "first project";
+  document.querySelector('[data-view="export"]').click();
+  get("open-project-root").value = "second";
+  get("btn-open-project").click();
+  await nextTurn();
+  assert.equal(get("workspace-name").textContent, "second");
+  resume({ exports: [{ id: "late" }] });
+  await idle();
+  assert.equal(get("use-local-glimmer").checked, false);
+  assert.equal(get("allow-partial-export").checked, false);
+  assert.equal(get("corpus-source-path").value, "");
+  assert.equal(get("export-addons-dir").value, "");
+  assert.equal(get("export-build-id").value, "");
+  assert.doesNotMatch(get("exports-box").textContent, /late/);
+  assert.doesNotMatch(get("utterances-tbody").textContent, /first project/);
+});
+
+test("cannot switch workspace during a pending mutation", async (t) => {
+  let resume;
+  const delayed = new Promise((resolve) => { resume = resolve; });
+  const { get, click, idle } = await render(t, fakeApi((req) => {
+    if (req.endpoint === "/api/project/open") return loaded(req.body.project_root);
+    if (req.endpoint === "/api/queue/build") return delayed;
+  }));
+  get("open-project-root").value = "first";
+  await click("btn-open-project");
+  get("btn-build-queue").click();
+  await nextTurn();
+  assert.equal(get("btn-open-project").disabled, true);
+  assert.equal(get("btn-init-project").disabled, true);
+  resume({ report: { created: 1 } });
+  await idle();
+  assert.equal(get("btn-open-project").disabled, false);
+});
+
+test("review shows full scripts and approves only draft revisions on this page", async (t) => {
+  const full = "Stars shine across the lake. ".repeat(9) + "The last word.";
+  const rows = Array.from({ length: 102 }, (_, i) => ({
+    id: String(i), latest_revision_id: "r" + i, latest_spoken_text: full,
+    revision_approval_status: i === 100 ? "needs_review" : "draft",
+  }));
+  const { get, document, click, idle, calls } = await render(t, fakeApi((req) => {
+    const url = new URL(req.endpoint, "http://localhost");
+    if (url.pathname === "/api/project/open") return loaded("first");
+    if (url.pathname === "/api/utterances") {
+      const first = Number(url.searchParams.get("offset") || 0);
+      return { utterances: rows.slice(first, first + Number(url.searchParams.get("limit"))) };
+    }
+    if (url.pathname === "/api/utterances/approve") return { approved_count: 1 };
+  }));
+  get("open-project-root").value = "first";
+  await click("btn-open-project");
+  document.querySelector('[data-view="scripts"]').click();
+  await idle();
+  assert.equal(get("utterances-tbody").children.length, 100);
+  assert.ok(get("utterances-tbody").textContent.includes(full));
+  await click("btn-scripts-next");
+  assert.equal(get("utterances-tbody").children.length, 2);
+  assert.ok(get("btn-scripts-next").disabled);
+  await click("btn-approve-scripts");
+  const approve = calls.find((c) => c.endpoint === "/api/utterances/approve");
+  assert.deepEqual(Array.from(approve.body.revision_ids), ["r101"]);
+  assert.ok(!approve.body.include_needs_review);
+  document.querySelector('button[data-review="r100"]').click();
+  await idle();
+  const review = calls.filter((c) => c.endpoint === "/api/utterances/approve")[1];
+  assert.deepEqual(Array.from(review.body.revision_ids), ["r100"]);
+  assert.equal(review.body.include_needs_review, true);
+  await click("btn-scripts-prev");
+  assert.equal(get("utterances-tbody").children.length, 100);
+});
+
+test("Approve Passing requires an explicit choice to include warnings", async (t) => {
+  const { get, click, calls } = await render(t, fakeApi(() => ({ result: { approved_count: 0 } })));
+  await click("btn-approve-qc");
+  const approvals = () => calls.filter((c) => c.endpoint === "/api/qc/approve-passing");
+  assert.equal(approvals()[0].body.allow_warning, false);
+  get("allow-warning-qc").checked = true;
+  await click("btn-approve-qc");
+  assert.equal(approvals()[1].body.allow_warning, true);
+  assert.equal(get("allow-warning-qc").checked, false);
+});
