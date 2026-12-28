@@ -40,6 +40,20 @@ class TestProjectAPI(unittest.TestCase):
         self.assertFalse(job.thread.is_alive())
         self.assertEqual(job.status, "completed", job.error)
 
+    def test_catalog_approval_requires_explicit_opt_in(self) -> None:
+        _, seeded = self.server._dispatch("POST", "/api/voices/seed", {})
+        self.assertGreater(seeded["seeded_count"], 0)
+        self.assertEqual({row["status"] for row in seeded["profiles"]}, {"draft"})
+        _, approved = self.server._dispatch(
+            "POST", "/api/voices/seed", {"auto_approve": True, "reviewed_by": "reviewer"}
+        )
+        self.assertEqual(
+            {row["id"] for row in approved["profiles"]},
+            {row["id"] for row in seeded["profiles"]},
+        )
+        self.assertEqual({row["status"] for row in approved["profiles"]}, {"approved"})
+        self.assertEqual({row["reviewed_by"] for row in approved["profiles"]}, {"reviewer"})
+
     def test_preset_is_scoped_to_workspace(self) -> None:
         self.server._dispatch("POST", "/api/cookbook/activate", self.cpu)
         self._create("second")

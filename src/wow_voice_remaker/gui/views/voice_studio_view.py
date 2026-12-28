@@ -333,7 +333,10 @@ if pyside6_available():
             layout.addLayout(form)
 
             actions_row = QHBoxLayout()
-            self.seed_button = QPushButton("Seed Archetypes", self)
+            self.seed_button = QPushButton("Add and approve archetypes", self)
+            self.seed_button.setToolTip(
+                "Approve original catalog voices. Edited drafts still need individual review."
+            )
             self.seed_button.clicked.connect(self._on_seed_clicked)
             actions_row.addWidget(self.seed_button)
 

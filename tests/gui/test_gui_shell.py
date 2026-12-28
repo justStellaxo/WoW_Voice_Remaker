@@ -893,6 +893,7 @@ class TestMainWindowInMemoryQtHarness(unittest.TestCase):
                     # Voice Studio CapabilityControlPanel updates on recipe change
                     window.navigate_to("Voice Studio")
                     vs_view = window.voice_studio_view
+                    self.assertIn("approve", vs_view.seed_button.text().lower())
                     vs_view.recipe_combo.setCurrentText("ming-3.0-tts-0.5b")
                     self.assertTrue(vs_view.capability_panel.is_control_enabled("voice_design"))
                     vs_view.recipe_combo.setCurrentText("moss-tts-local-v1.5")

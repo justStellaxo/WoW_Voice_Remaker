@@ -78,6 +78,7 @@ test("package, synthetic render and install via the actual UI and Python API", {
   get("corpus-source-path").value = csv;
   await click("btn-corpus-inspect");
   await click("btn-corpus-apply");
+  assert.match(get("btn-seed-voices").textContent, /approve/i);
   await click("btn-seed-voices");
   await click("btn-assign-voices");
   await click("btn-prepare-text");

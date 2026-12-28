@@ -726,7 +726,7 @@ class StudioAPIServer:
                 lambda svc: svc.seed_archetypes(
                     provider_id=body.get("provider_id"),
                     model_revision=body.get("model_revision"),
-                    auto_approve=_boolean(body, "auto_approve", True),
+                    auto_approve=_boolean(body, "auto_approve"),
                     reviewed_by=_text(body, "reviewed_by", "studio-user"),
                 )
             )

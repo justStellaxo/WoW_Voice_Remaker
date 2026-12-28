@@ -257,6 +257,12 @@ regression assertions failed before the fix. Approval now depends on current
 documented rights. Metadata edits and approval use transactions, revoked or
 retired profiles lose unfinished jobs, and a delayed worker or batch result
 cannot restore them. Catalog seeding cannot approve an edited draft.
+The Studio API used to approve original voices when a request omitted the
+approval field. The default now matches the CLI and service. Calling
+`POST /api/voices/seed` creates drafts unless the caller passes
+`"auto_approve": true`. The two desktop buttons explicitly say that they add
+and approve the catalog voices. Regression tests check both labels, draft
+creation, the reviewer and reuse of the same profiles on explicit approval.
 A second check before a lease also covers older workspaces and cached audio.
 
 Staged packages previously survived later rejection of a take. The manifest
