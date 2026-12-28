@@ -1,5 +1,12 @@
 """Automated signal and ASR/text quality control pipeline."""
 
+from wow_voice_remaker.qc.acoustics import AcousticFinding, AcousticReport, analyze_acoustics
+from wow_voice_remaker.qc.consistency import (
+    ProfileClip,
+    ProfileConsistency,
+    SpeakerEmbedder,
+    compare_profile_clips,
+)
 from wow_voice_remaker.qc.pipeline import QCPipeline, QCReport
 from wow_voice_remaker.qc.signal_qc import (
     QC_CLIPPING_EXCEEDED,
@@ -32,6 +39,10 @@ from wow_voice_remaker.qc.text_qc import (
 )
 
 __all__ = [
+    "AcousticFinding",
+    "AcousticReport",
+    "ProfileClip",
+    "ProfileConsistency",
     "QCCheckItem",
     "QCPipeline",
     "QCReport",
@@ -52,9 +63,12 @@ __all__ = [
     "SignalQCAnalyzer",
     "SignalQCReport",
     "SignalQCThresholds",
+    "SpeakerEmbedder",
     "TextQCAnalyzer",
     "TextQCReport",
+    "analyze_acoustics",
     "check_entity_watchlist",
+    "compare_profile_clips",
     "compute_cer",
     "compute_wer",
     "detect_repetitions",

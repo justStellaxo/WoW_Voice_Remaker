@@ -352,6 +352,7 @@ data/exports/                 Packaged ZIPs
 - [Implementation plan and model-free test concept](docs/IMPLEMENTATION_PLAN.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Model cookbook and evaluation](docs/MODELS.md)
+- [Acoustic review of rendered speech](docs/AUDIO_REVIEW.md)
 - [Corpus and data sources](docs/DATA_SOURCES.md)
 - [Addon export contract](docs/ADDON_EXPORT.md)
 - [Content, licensing, and provenance policy](docs/CONTENT_POLICY.md)

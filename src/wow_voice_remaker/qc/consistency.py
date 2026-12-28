@@ -94,7 +94,7 @@ _METRICS = (
 
 @dataclass(frozen=True, slots=True)
 class MetricSummary:
-    """Distribution of one measure. `spread` and `tolerance` use `unit`."""
+    """Distribution of one measure. Only `spread` and `tolerance` use `unit`."""
 
     status: str
     clips: int
@@ -109,7 +109,7 @@ class MetricSummary:
         return {
             "status": self.status,
             "clips": self.clips,
-            "unit": self.unit,
+            "spread_unit": self.unit,
             "median": self.median,
             "lowest": self.lowest,
             "highest": self.highest,
@@ -282,3 +282,16 @@ def compare_profile_clips(
         findings=tuple(findings),
         outliers={clip_id: tuple(found) for clip_id, found in outliers.items()},
     )
+
+
+__all__ = [
+    "ACOUSTIC_PROFILE_SPREAD",
+    "COMPARED",
+    "MIN_PROFILE_CLIPS",
+    "MetricSummary",
+    "NOT_ENOUGH_DATA",
+    "ProfileClip",
+    "ProfileConsistency",
+    "SpeakerEmbedder",
+    "compare_profile_clips",
+]

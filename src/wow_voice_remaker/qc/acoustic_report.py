@@ -157,3 +157,8 @@ def build_acoustic_report(
         "unreadable": unreadable,
         "profiles": list(profiles.values()),
     }
+
+
+__all__ = [
+    "build_acoustic_report",
+]

@@ -450,3 +450,12 @@ def analyze_acoustics(path: Path | str, spoken_text: str = "") -> AcousticReport
         speaking_rate_chars_per_s=pace,
         spectrum_db=spectrum,
     )
+
+
+__all__ = [
+    "ACOUSTIC_LOW_SNR",
+    "ACOUSTIC_SLOW_DECAY",
+    "AcousticFinding",
+    "AcousticReport",
+    "analyze_acoustics",
+]
