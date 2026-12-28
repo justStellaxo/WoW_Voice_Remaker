@@ -93,6 +93,20 @@ class ForeverSliceTests(unittest.TestCase):
         self.assertIsNone(rows[96203]["race"])
         self.assertEqual(json.loads(rows[96203]["zones_json"]), ["Cloudmere"])
 
+    def test_captured_speakers_receive_their_speech_culture(self) -> None:
+        with StudioService.init_project(self.tmp / "p", game_flavor="wow_forever") as svc:
+            svc.apply_corpus("savedvariables_lua", CAPTURE)
+            svc.seed_cultures(used_only=True)
+            found = {
+                entity_id: svc.explain_culture(f"wow_forever:creature:{entity_id}")["culture_id"]
+                for entity_id in (96101, 96201, 96202, 96203, 96211)
+            }
+        self.assertEqual(found, {
+            96101: None,  # The game states no race for many people. A display model map can.
+            96201: "skyborne.high_order", 96202: "skyborne.windshaper",
+            96203: "elemental", 96211: "orc",
+        })
+
     def test_places_of_several_captures_are_combined(self) -> None:
         later = self.tmp / "later.lua"
         later.write_text(CAPTURE.read_text("utf-8").replace('"Old Well"', '"Rain Steps"'), "utf-8")

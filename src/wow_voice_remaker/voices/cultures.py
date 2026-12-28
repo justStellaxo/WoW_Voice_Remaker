@@ -179,6 +179,9 @@ class CultureCatalog:
         group = self.role_groups.get(role)
         return (role,) if group is None or group == role else (role, group)
 
+    def covers_race(self, race: str | None) -> bool:
+        return ("races", race or "") in self._index
+
     def _common_ancestor(self, culture_ids: Iterable[str]) -> str:
         chains = [self.chain(culture_id) for culture_id in culture_ids]
         return next(c for c in chains[0] if all(c in chain for chain in chains))

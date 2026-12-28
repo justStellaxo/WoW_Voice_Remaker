@@ -117,6 +117,9 @@ The first rule that fits decides:
   A human in both Westfall and Elwynn Forest gets the general human voice.
 - If the race is missing, there is no culture. The studio lists these speakers and does not guess.
   The exception is a group that belongs to a single race, such as the Bloodscalp trolls.
+- Two more facts from a Forever capture help. The variant of a Skyborne names the order, also in
+  neutral places. Dragons, demons, elementals, giants, undead monsters and machines are known by
+  their creature type.
 
 Speakers of one culture spread over its voices by sex, age and role. The choice stays the same
 when you build again. A new voice only takes over some speakers and leaves the others alone.

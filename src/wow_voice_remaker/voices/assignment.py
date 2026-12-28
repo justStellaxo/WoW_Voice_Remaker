@@ -168,6 +168,12 @@ def _normalize_scope_key(scope_type: AssignmentScope, scope_key: str) -> str:
     return stripped.lower()
 
 
+# The game's creature types by number, for speakers without a race. Types that say nothing
+# about the way of speaking, such as beasts and humanoids, are left out.
+_RACE_BY_CREATURE_TYPE = {
+    2: "dragonkin", 3: "demon", 4: "elemental", 5: "giant", 6: "scourge", 9: "mechanical",
+}
+
 # The catalog with its rules by culture and sex: (age band, role, rule).
 _CultureIndex = tuple[CultureCatalog, dict[tuple[str, str], list[tuple[str, str, dict[str, Any]]]]]
 
@@ -200,8 +206,15 @@ def identify_culture(catalog: CultureCatalog, npc: Mapping[str, Any]) -> Culture
     if str(npc["entity_type"]) != "creature":
         return CultureMatch(None, "not_a_creature", "objects and items are read by the narrator")
     zones, subzones = npc_places(npc)
+    meta = _parse_json_dict(npc.get("factual_meta_json"))
+    race = normalize_race(npc.get("race"))
+    variant = normalize_race(meta.get("race_variant"))
+    if catalog.covers_race(variant):
+        race = variant
+    elif race is None:
+        race = _RACE_BY_CREATURE_TYPE.get(meta.get("creature_type_id"))
     return catalog.identify(
-        race=normalize_race(npc.get("race")),
+        race=race,
         faction=npc.get("faction"),
         zones=zones,
         subzones=subzones,
