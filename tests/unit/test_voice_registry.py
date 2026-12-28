@@ -289,7 +289,10 @@ class TestVoiceRegistry(unittest.TestCase):
             )
 
         # Missing/unverified rights_status blocks approval
-        for bad_rights in ("", "unverified", "pending", "unknown", "rejected"):
+        for bad_rights in (
+            "", "unverified", "pending", "unknown", "rejected", "revoked", "denied",
+            "expired", "withdrawn", "unlicensed", "unrecognized",
+        ):
             draft = self.registry.create_profile(
                 self.project_id,
                 slug=f"rights_{bad_rights or 'empty'}",
@@ -502,6 +505,36 @@ class TestVoiceRegistry(unittest.TestCase):
         self.registry.retire_profile(profile["id"])
         with self.assertRaises(ValueError):
             self.registry.set_delivery_anchor(profile["id"], "neutral")
+
+    def test_consent_update_requires_review_and_seed_cannot_approve_an_edited_voice(self) -> None:
+        seeded = self.registry.seed_archetype_profiles(
+            self.project_id, auto_approve=True, reviewed_by="director"
+        )
+        original = seeded[0]
+        renamed = self.registry.update_profile_metadata(original["id"], display_name="Renamed")
+        self.assertEqual(renamed["status"], "approved")
+        edited = self.registry.update_profile_metadata(original["id"], consent_notes="")
+        self.assertEqual(edited["status"], "draft")
+        self.assertIsNone(edited["approved_at"])
+        self.assertIsNone(edited["reviewed_by"])
+        with self.assertRaises(ProvenanceError):
+            self.registry.approve_profile(edited["id"], reviewed_by="director")
+        self.registry.update_profile_metadata(edited["id"], consent_notes="Changed use scope")
+        self.registry.seed_archetype_profiles(
+            self.project_id, auto_approve=True, reviewed_by="operator"
+        )
+        self.assertEqual(self.registry.require_profile(edited["id"])["status"], "draft")
+
+    def test_reference_checks_reject_malformed_hash_or_falsely_declared_clone(self) -> None:
+        for digest, rights in (("bad", "licensed"), (sha256_text("test"), "original_design")):
+            with self.subTest(rights=rights), self.assertRaises(ProvenanceError):
+                self.registry.create_profile(
+                    self.project_id, slug=f"clone_{rights}", display_name="Test",
+                    creation_method=CreationMethod.CONTRIBUTOR_SELF,
+                    rights_status=rights, consent_notes="Test fixture",
+                    reference_audio_sha256=digest, reference_transcript="Test.",
+                    status=ProfileStatus.APPROVED, reviewed_by="director",
+                )
 
     def test_seed_archetype_profiles_draft_approve_and_idempotency(self) -> None:
         catalog_path = recipe_path("archetypes.json")

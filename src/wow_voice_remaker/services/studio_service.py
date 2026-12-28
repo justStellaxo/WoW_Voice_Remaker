@@ -74,7 +74,9 @@ from wow_voice_remaker.export import (
     get_export_adapter,
     install_addon_module,
     package_export_zip,
+    query_approved_export_records,
 )
+from wow_voice_remaker.export.manifest import approvals_still_current
 from wow_voice_remaker.providers.contracts import (
     ASRProvider,
     DesignVoiceRequest,
@@ -1803,8 +1805,8 @@ class StudioService:
         build = dict(row)
         if build["validation_status"] != "passed" or not build["output_path"]:
             raise ExportValidationError("Export build has not passed staging validation")
-        module = get_export_adapter(str(build["adapter_id"])).spec.module_name
-        expected = self._paths.staging_dir / build_id / module
+        spec = get_export_adapter(str(build["adapter_id"])).spec
+        expected = self._paths.staging_dir / build_id / spec.module_name
         manifest = expected / "generated" / "manifest.json"
         if (
             Path(str(build["output_path"])).resolve() != expected
@@ -1815,6 +1817,20 @@ class StudioService:
             raise ExportValidationError(
                 "Staged export differs from the recorded build. Create a fresh export.",
                 error_codes=("VAL_MANIFEST_MISMATCH",),
+            )
+        records, *_ = query_approved_export_records(
+            db=self.db,
+            artifact_store=self._artifact_store,
+            project_id=self.project_id,
+            spec=spec,
+            locale=str(build["locale"]),
+        )
+        if not approvals_still_current(
+            json.loads(manifest.read_text(encoding="utf-8")), self.db, self.project_id, records
+        ):
+            raise ExportValidationError(
+                "Export approvals have changed. Review the current takes and rebuild.",
+                error_codes=("VAL_APPROVAL_CHANGED",),
             )
         return build
 

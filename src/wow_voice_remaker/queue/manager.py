@@ -32,7 +32,7 @@ from wow_voice_remaker.queue.cache_key import (
 )
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
-from wow_voice_remaker.voices.registry import VoiceRegistry
+from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
 
 _EXCLUDED_DYNAMIC_STATUS = "excluded_dynamic"
 _CANCELLABLE_STATES: frozenset[str] = frozenset(
@@ -376,6 +376,14 @@ class RenderQueueManager:
                     profile = self.registry.require_profile(profile_id)
                     profile_cache[profile_id] = profile
 
+                if (
+                    resolution.needs_reassignment
+                    or profile["project_id"] != project_id
+                    or not voice_is_eligible(profile, allow_preview=True)
+                ):
+                    skipped_excluded += 1
+                    continue
+
                 revision_id = str(row["revision_id"])
                 revision_hash = str(row["spoken_text_sha256"])
                 delivery = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
@@ -592,6 +600,33 @@ class RenderQueueManager:
         expires_iso = _format_utc_iso(now_dt + timedelta(seconds=lease_ttl_seconds))
 
         with self.db.transaction():
+            # Recheck before spending an attempt, including cache-only jobs.
+            ctx = self.db.fetchone(
+                """
+                SELECT vp.*, ur.approval_status AS text_status, ur.dynamic_var_status
+                FROM render_job j
+                JOIN voice_profile vp ON vp.id = j.voice_profile_id AND vp.project_id = j.project_id
+                JOIN utterance_revision ur ON ur.id = j.utterance_revision_id
+                JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = j.project_id
+                WHERE j.id = ? AND j.state = 'pending'
+                """,
+                (job_id,),
+            )
+            if (
+                ctx is None or not voice_is_eligible(dict(ctx), allow_preview=True)
+                or ctx["text_status"] == ApprovalStatus.REJECTED
+                or ctx["dynamic_var_status"] == _EXCLUDED_DYNAMIC_STATUS
+            ):
+                self.db.execute(
+                    """
+                    UPDATE render_job
+                    SET state = 'cancelled', error_code = 'E_SOURCE_INVALIDATED',
+                        error_message = 'Text or voice is no longer eligible', updated_at = ?
+                    WHERE id = ? AND state = 'pending'
+                    """,
+                    (now_iso, job_id),
+                )
+                return None
             cur = self.db.execute(
                 """
                 UPDATE render_job

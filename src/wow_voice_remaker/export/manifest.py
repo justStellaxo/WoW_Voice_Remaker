@@ -9,7 +9,7 @@ from typing import Any
 
 from wow_voice_remaker import __version__
 from wow_voice_remaker.database import ProjectDatabase
-from wow_voice_remaker.domain import sha256_file, utc_now_iso
+from wow_voice_remaker.domain import canonical_json, sha256_file, sha256_text, utc_now_iso
 from wow_voice_remaker.export.base import ExportAdapterSpec, ExportRecord, ValidationIssue
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 
@@ -258,6 +258,42 @@ def collect_staged_file_hashes(
     return entries
 
 
+def _approval_digest(records: Sequence[ExportRecord]) -> str:
+    """Bind the staged files to the exact approved takes without publishing local paths."""
+    return sha256_text(canonical_json(sorted(
+        (
+            record.staged_rel_path, record.utterance_revision_id, record.voice_profile_id,
+            record.artifact_id, record.artifact_sha256,
+        )
+        for record in records
+    )))
+
+
+def approvals_still_current(
+    manifest: Mapping[str, Any],
+    db: ProjectDatabase,
+    project_id: str,
+    approved_records: Sequence[ExportRecord],
+) -> bool:
+    """Allow later unrelated approvals, while rechecking every take in this build."""
+    files = manifest["files"]
+    current = [rec for rec in approved_records if rec.staged_rel_path in files]
+    if not current or len(current) != manifest["coverage"]["exported_count"]:
+        return False
+    if any(files[rec.staged_rel_path]["sha256"] != rec.artifact_sha256 for rec in current):
+        return False
+    # Builds predating the digest can still be checked by path, SHA and provenance.
+    if "approvals_sha256" in manifest and _approval_digest(current) != manifest["approvals_sha256"]:
+        return False
+    original = {item["profile_id"]: item for item in manifest["voice_profiles"]}
+    profiles = _collect_voice_profiles(db, project_id, current)
+    return len(profiles) == len(original) and all(
+        all(original.get(row["profile_id"], {}).get(key) == value
+            for key, value in row.items() if key != "display_name")
+        for row in profiles
+    )
+
+
 def build_export_manifest(
     *,
     db: ProjectDatabase,
@@ -336,6 +372,7 @@ def build_export_manifest(
         "models": models,
         "corpus_snapshots": corpus_snapshots,
         "voice_profiles": voice_profiles,
+        "approvals_sha256": _approval_digest(records),
         "coverage": {
             "total_utterances": total_utterances,
             "eligible_utterances": eligible_total,

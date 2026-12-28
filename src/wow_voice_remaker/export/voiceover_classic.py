@@ -17,7 +17,6 @@ from wow_voice_remaker.domain import (
     ExportValidationError,
     GameFlavor,
     JobState,
-    ProfileStatus,
     SecurityError,
     SpeakerKey,
     sha256_file,
@@ -40,7 +39,7 @@ from wow_voice_remaker.voices.assignment import (
     AssignmentResolutionError,
     AssignmentResolver,
 )
-from wow_voice_remaker.voices.registry import VoiceRegistry
+from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
 
 _QUEST_CONTENT_TYPES: frozenset[str] = frozenset(
     {
@@ -206,7 +205,7 @@ def query_approved_export_records(
             continue
 
         profile = registry.get_profile(resolution.voice_profile_id)
-        if profile is None or str(profile["status"]) != ProfileStatus.APPROVED.value:
+        if profile is None or profile["project_id"] != project_id or not voice_is_eligible(profile):
             missing_utterance_ids.append(utt_id)
             continue
 
@@ -223,7 +222,7 @@ def query_approved_export_records(
                 a.format AS format,
                 a.duration_ms AS duration_ms
             FROM render_job rj
-            JOIN artifact a ON a.id = rj.delivery_artifact_id
+            JOIN artifact a ON a.id = rj.delivery_artifact_id AND a.project_id = rj.project_id
             WHERE rj.project_id = ?
               AND rj.utterance_revision_id = ?
               AND rj.voice_profile_id = ?

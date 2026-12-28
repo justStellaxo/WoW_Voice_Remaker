@@ -89,3 +89,23 @@ Every exported pack includes a machine-readable manifest linking its artifacts t
 ## Generated-audio disclosure
 
 Release notes and manifests identify the pack as AI-generated. If a selected provider/model requires watermarking, attribution, or specific disclosure, the exporter includes it and prevents release when required metadata is missing.
+
+## Voice review in Studio
+
+Studio recognizes the affirmative rights labels `original_design`,
+`contributor_consented`, `licensed`, `provider_authorized`, `verified`,
+`authorized`, `consented`, `cleared` and `public_domain`. The label describes
+the rights established by the reviewer. It does not grant permission.
+Existing profiles with other labels need a rights review. Only a designed
+voice may declare `original_design`. Approval requires consent notes and a
+named reviewer. Contributor and dataset references also require an audio
+SHA-256 and transcript.
+
+A change to the rights statement or consent notes clears the approval and
+stops unfinished jobs. A local preview of a documented original design may
+use a draft without reference audio or a prompt. Reference-based synthesis,
+batch transfer and export require a valid approval. Only original, approved
+designs are eligible for the standalone batch, and transfer requires a
+separate authorization. Studio checks the recorded approvals again when
+packaging or installing a staged build. Rebuild if a take or its authorization
+has changed.

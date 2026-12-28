@@ -224,6 +224,54 @@ class TestRenderQueue(unittest.TestCase):
         params.update(overrides)
         return self.queue.build_queue(self.project_id, **params)
 
+    def test_revocation_aborts_pending_and_inflight_jobs(self) -> None:
+        for i in range(2):
+            self._add_utterance(f"u{i}", f"An original line {i}.")
+        self.assertEqual(self._build_default().created, 2)
+
+        def revoke(request: SynthesisRequest, number: int) -> None:
+            self.registry.update_profile_metadata(self.profile["id"], rights_status="withdrawn")
+
+        provider = _ScriptedTTSProvider(revoke)
+        self.queue.run_batch(self.project_id, provider)
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(len(self.queue.list_jobs(self.project_id, state=JobState.CANCELLED)), 2)
+        self.assertFalse(self.db.fetchall("SELECT * FROM artifact"))
+        self.assertEqual(self._build_default().created, 0)
+        updated = self.registry.require_profile(self.profile["id"])
+        self.assertEqual(updated["status"], "draft")
+        self.assertIsNone(updated["approved_at"])
+        self.assertIsNone(updated["reviewed_by"])
+
+    def test_retired_or_unapproved_reference_is_never_leased(self) -> None:
+        self._add_utterance("u1", "Count the lanterns.")
+        self._build_default()
+        self.db.execute(
+            "UPDATE voice_profile SET status='draft', reference_audio_sha256=? WHERE id=?",
+            (sha256_text("invented reference"), self.profile["id"]),
+        )
+        provider = _ScriptedTTSProvider()
+        self.queue.run_batch(self.project_id, provider)
+        job, = self.queue.list_jobs(self.project_id)
+        self.assertEqual((job["state"], job["attempt_count"]), ("cancelled", 0))
+        self.assertEqual(self._build_default().created, 0)
+        self.registry.retire_profile(self.profile["id"])
+        self.assertEqual(self._build_default().created, 0)
+        self.assertFalse(provider.calls)
+
+    def test_legacy_approval_without_consent_cannot_reuse_cache(self) -> None:
+        self._add_utterance("u1", "Hold the line.")
+        self._build_default()
+        provider = _ScriptedTTSProvider()
+        self.queue.run_batch(self.project_id, provider)
+        self._add_utterance("u2", "Hold the line.")
+        self._build_default()
+        self.db.execute("UPDATE voice_profile SET consent_notes=' '")
+        result = self.queue.run_batch(self.project_id, provider)
+        self.assertEqual((result.succeeded, result.cache_hits), (0, 0))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(self._build_default().cache_hits, 0)
+
     def test_worker_must_supply_an_intact_master_with_matching_metadata(self) -> None:
         for i in range(3):
             self._add_utterance(f"u{i}", f"Spoken line {i}.")

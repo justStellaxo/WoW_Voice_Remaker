@@ -41,6 +41,7 @@ from wow_voice_remaker.domain import (
 from wow_voice_remaker.security.archives import extract_zip_safely
 from wow_voice_remaker.security.paths import portable_name
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.voices.registry import voice_is_eligible
 from wow_voice_remaker.workers.real_worker_templates.ming_runtime import MingRuntime
 
 BATCH_SCHEMA_VERSION: int = 1
@@ -405,7 +406,9 @@ class BatchIngestReport:
 _BATCH_JOB_SQL = """
     SELECT rj.id AS job_id, rj.cache_key, rj.voice_profile_id, rj.generation_params_json,
            ur.utterance_id, ur.spoken_text, ur.delivery_plan_json, u.locale,
-           vp.design_instruction, vp.archetype_id
+           vp.design_instruction, vp.archetype_id, vp.status, vp.creation_method,
+           vp.rights_status, vp.consent_notes, vp.reviewed_by, vp.approved_at,
+           vp.reference_audio_sha256, vp.reusable_prompt_sha256, vp.reference_transcript
       FROM render_job rj
       JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
       JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = rj.project_id
@@ -414,7 +417,8 @@ _BATCH_JOB_SQL = """
        AND rj.master_artifact_id IS NULL AND rj.delivery_artifact_id IS NULL
        AND rj.provider_id IN (?, ?) AND rj.model_revision = ?
        AND ur.approval_status = 'approved' AND ur.dynamic_var_status != 'excluded_dynamic'
-       AND vp.status = 'approved' AND vp.reference_audio_sha256 IS NULL
+       AND vp.status = 'approved' AND vp.creation_method = 'voice_design'
+       AND vp.reference_audio_sha256 IS NULL
        AND vp.reusable_prompt_sha256 IS NULL AND trim(vp.design_instruction) != ''
 """
 
@@ -446,14 +450,16 @@ def build_batch_request_from_queue(
     if limit is not None:
         if type(limit) is not int or limit < 0:
             raise ValueError("limit must be a non-negative integer")
-        sql += " LIMIT ?"
-        params.append(limit)
 
-    rows = db.fetchall(sql, params)
+    rows = db.execute(sql, params)
     items: list[BatchRenderItem] = []
     designs_by_profile: dict[str, BatchVoiceDesignItem] = {}
 
     for row in rows:
+        if limit is not None and len(items) >= limit:
+            break
+        if not voice_is_eligible(dict(row)):
+            continue
         try:
             gen_params = json.loads(str(row["generation_params_json"] or "{}"))
         except json.JSONDecodeError:
@@ -1835,10 +1841,11 @@ def ingest_batch_result_zip(
             raise BatchIntegrityError("Successful batch is missing requested jobs")
 
         def eligible(entry: dict[str, Any]) -> bool:
-            return db.fetchone(
+            row = db.fetchone(
                 _BATCH_JOB_SQL + " AND rj.id = ? AND rj.cache_key = ?",
                 (*params, entry["job_id"], entry["cache_key"]),
-            ) is not None
+            )
+            return row is not None and voice_is_eligible(dict(row))
 
         staged_records = []
         skipped_count = 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -34,8 +35,11 @@ _ALLOWED_PITCHES: frozenset[str] = frozenset({"low", "mid", "high"})
 _ALLOWED_TEXTURES: frozenset[str] = frozenset({"smooth", "rough", "breathy", "resonant"})
 _ALLOWED_PACES: frozenset[str] = frozenset({"slow", "measured", "brisk"})
 
-_UNVERIFIED_RIGHTS_STATUSES: frozenset[str] = frozenset(
-    {"", "unverified", "pending", "unknown", "rejected", "missing", "none", "unset"}
+_VERIFIED_RIGHTS_STATUSES: frozenset[str] = frozenset(
+    {
+        "original_design", "contributor_consented", "licensed", "provider_authorized",
+        "verified", "authorized", "consented", "cleared", "public_domain",
+    }
 )
 
 _CLONING_METHODS: frozenset[CreationMethod] = frozenset(
@@ -196,12 +200,13 @@ def _validate_approval_provenance(
     reference_transcript: str | None,
     design_instruction: str | None,
     reviewed_by: str | None,
+    reusable_prompt_sha256: str | None,
 ) -> None:
-    if not reviewed_by or not reviewed_by.strip():
+    if not isinstance(reviewed_by, str) or not reviewed_by.strip():
         raise ProvenanceError("Approval requires a non-empty reviewed_by identifier")
 
     normalized_rights = rights_status.strip().lower() if isinstance(rights_status, str) else ""
-    if normalized_rights in _UNVERIFIED_RIGHTS_STATUSES:
+    if normalized_rights not in _VERIFIED_RIGHTS_STATUSES:
         raise ProvenanceError(
             "Cannot approve voice profile with missing or unverified rights_status "
             f"({rights_status!r})"
@@ -211,6 +216,12 @@ def _validate_approval_provenance(
         raise ProvenanceError(
             "Cannot approve voice profile without non-empty consent_notes provenance"
         )
+
+    for digest in (reference_audio_sha256, reusable_prompt_sha256):
+        if digest is not None and not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            raise ProvenanceError("Voice reference and prompt hashes must be SHA-256 digests")
+    if normalized_rights == "original_design" and creation_method != CreationMethod.VOICE_DESIGN:
+        raise ProvenanceError("Only a designed voice may declare original_design rights")
 
     if creation_method in _CLONING_METHODS:
         if not _normalize_optional_text(reference_audio_sha256):
@@ -232,6 +243,33 @@ def _validate_approval_provenance(
                 "Voice design profile requires design_instruction or reference_audio_sha256 "
                 "before approval"
             )
+
+
+def voice_is_eligible(profile: Mapping[str, Any], *, allow_preview: bool = False) -> bool:
+    """Check current provenance even for approvals made by earlier versions."""
+    preview = (
+        allow_preview
+        and profile["status"] == ProfileStatus.DRAFT
+        and profile["creation_method"] == CreationMethod.VOICE_DESIGN
+        and not profile["reference_audio_sha256"]
+        and not profile["reusable_prompt_sha256"]
+    )
+    if not preview and (profile["status"] != ProfileStatus.APPROVED or not profile["approved_at"]):
+        return False
+    try:
+        _validate_approval_provenance(
+            creation_method=CreationMethod(profile["creation_method"]),
+            rights_status=profile["rights_status"],
+            consent_notes=profile["consent_notes"],
+            reference_audio_sha256=profile["reference_audio_sha256"],
+            reusable_prompt_sha256=profile["reusable_prompt_sha256"],
+            reference_transcript=profile["reference_transcript"],
+            design_instruction=profile["design_instruction"],
+            reviewed_by="preview" if preview else profile["reviewed_by"],
+        )
+    except (ValueError, TypeError, ProvenanceError):
+        return False
+    return True
 
 
 class VoiceRegistry:
@@ -387,6 +425,7 @@ class VoiceRegistry:
                 rights_status=rights_status,
                 consent_notes=consent_notes,
                 reference_audio_sha256=norm_ref_sha,
+                reusable_prompt_sha256=norm_prompt_sha,
                 reference_transcript=norm_ref_tx,
                 design_instruction=norm_design,
                 reviewed_by=reviewed_by,
@@ -457,6 +496,18 @@ class VoiceRegistry:
 
         return self.require_profile(new_id)
 
+    def _cancel_unfinished(self, profile_id: str) -> None:
+        self.db.execute(
+            """
+            UPDATE render_job
+            SET state = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
+                error_code = 'E_VOICE_PROFILE_INVALIDATED',
+                error_message = 'Voice authorization or status changed', updated_at = ?
+            WHERE voice_profile_id = ? AND state IN ('pending', 'running', 'failed')
+            """,
+            (utc_now_iso(), profile_id),
+        )
+
     def update_profile_metadata(
         self,
         profile_id: str,
@@ -467,23 +518,27 @@ class VoiceRegistry:
         consent_notes: str | None = None,
     ) -> dict[str, Any]:
         """Update non-acoustic metadata fields without changing `profile_revision_hash`."""
-        existing = self.require_profile(profile_id)
-        new_display = (
-            display_name.strip() if display_name is not None else str(existing["display_name"])
-        )
-        if not new_display:
-            raise ValueError("display_name must be non-empty")
-        new_desc = (
-            description.strip() if description is not None else str(existing["description"])
-        )
-        new_rights = (
-            rights_status.strip() if rights_status is not None else str(existing["rights_status"])
-        )
-        new_consent = (
-            consent_notes.strip() if consent_notes is not None else str(existing["consent_notes"])
-        )
-
         with self.db.transaction():
+            existing = self.require_profile(profile_id)
+            new_display = (
+                display_name.strip() if display_name is not None else str(existing["display_name"])
+            )
+            if not new_display:
+                raise ValueError("display_name must be non-empty")
+            new_desc = (
+                description.strip() if description is not None else str(existing["description"])
+            )
+            new_rights = (
+                rights_status.strip()
+                if rights_status is not None
+                else str(existing["rights_status"])
+            )
+            new_consent = (
+                consent_notes.strip()
+                if consent_notes is not None
+                else str(existing["consent_notes"])
+            )
+
             self.db.execute(
                 """
                 UPDATE voice_profile
@@ -492,27 +547,38 @@ class VoiceRegistry:
                 """,
                 (new_display, new_desc, new_rights, new_consent, profile_id),
             )
+            if new_rights != existing["rights_status"] or new_consent != existing["consent_notes"]:
+                self.db.execute(
+                    """
+                    UPDATE voice_profile
+                    SET status = 'draft', reviewed_by = NULL, approved_at = NULL
+                    WHERE id = ? AND status = 'approved'
+                    """,
+                    (profile_id,),
+                )
+                self._cancel_unfinished(profile_id)
         return self.require_profile(profile_id)
 
     def approve_profile(self, profile_id: str, reviewed_by: str) -> dict[str, Any]:
         """Enforce provenance & consent rules and promote a profile to `approved`."""
-        profile = self.require_profile(profile_id)
-        if profile["status"] == ProfileStatus.RETIRED.value:
-            raise ProvenanceError(f"Cannot approve retired voice profile {profile_id!r}")
-
-        method = _coerce_creation_method(profile["creation_method"])
-        _validate_approval_provenance(
-            creation_method=method,
-            rights_status=str(profile["rights_status"]),
-            consent_notes=str(profile["consent_notes"]),
-            reference_audio_sha256=profile["reference_audio_sha256"],
-            reference_transcript=profile["reference_transcript"],
-            design_instruction=profile["design_instruction"],
-            reviewed_by=reviewed_by,
-        )
-
-        now = utc_now_iso()
         with self.db.transaction():
+            profile = self.require_profile(profile_id)
+            if profile["status"] == ProfileStatus.RETIRED.value:
+                raise ProvenanceError(f"Cannot approve retired voice profile {profile_id!r}")
+
+            method = _coerce_creation_method(profile["creation_method"])
+            _validate_approval_provenance(
+                creation_method=method,
+                rights_status=str(profile["rights_status"]),
+                consent_notes=str(profile["consent_notes"]),
+                reference_audio_sha256=profile["reference_audio_sha256"],
+                reference_transcript=profile["reference_transcript"],
+                design_instruction=profile["design_instruction"],
+                reusable_prompt_sha256=profile["reusable_prompt_sha256"],
+                reviewed_by=reviewed_by,
+            )
+
+            now = utc_now_iso()
             self.db.execute(
                 """
                 UPDATE voice_profile
@@ -530,40 +596,40 @@ class VoiceRegistry:
         replaced_by_profile_id: str | None = None,
     ) -> dict[str, Any]:
         """Mark a voice profile as retired and optionally link its replacement."""
-        profile = self.require_profile(profile_id)
-        target_id = _normalize_optional_text(replaced_by_profile_id)
-
-        if target_id is not None:
-            if target_id == profile_id:
-                raise VoiceLineageError(
-                    f"Voice profile {profile_id!r} cannot replace itself"
-                )
-            target = self.require_profile(target_id)
-            if target["project_id"] != profile["project_id"]:
-                raise VoiceLineageError(
-                    f"Replacement profile {target_id!r} belongs to a different project"
-                )
-            # Check that linking profile_id -> target_id does not create a cycle.
-            visited: set[str] = {profile_id}
-            cursor_id: str | None = target_id
-            while cursor_id is not None:
-                if cursor_id in visited:
-                    raise VoiceLineageError(
-                        f"Linking {profile_id!r} -> {target_id!r} "
-                        "would introduce a replacement cycle"
-                    )
-                visited.add(cursor_id)
-                row = self.db.fetchone(
-                    "SELECT replaced_by_profile_id FROM voice_profile WHERE id = ?",
-                    (cursor_id,),
-                )
-                cursor_id = (
-                    str(row["replaced_by_profile_id"])
-                    if row and row["replaced_by_profile_id"]
-                    else None
-                )
-
         with self.db.transaction():
+            profile = self.require_profile(profile_id)
+            target_id = _normalize_optional_text(replaced_by_profile_id)
+
+            if target_id is not None:
+                if target_id == profile_id:
+                    raise VoiceLineageError(
+                        f"Voice profile {profile_id!r} cannot replace itself"
+                    )
+                target = self.require_profile(target_id)
+                if target["project_id"] != profile["project_id"]:
+                    raise VoiceLineageError(
+                        f"Replacement profile {target_id!r} belongs to a different project"
+                    )
+                # Check that linking profile_id -> target_id does not create a cycle.
+                visited: set[str] = {profile_id}
+                cursor_id: str | None = target_id
+                while cursor_id is not None:
+                    if cursor_id in visited:
+                        raise VoiceLineageError(
+                            f"Linking {profile_id!r} -> {target_id!r} "
+                            "would introduce a replacement cycle"
+                        )
+                    visited.add(cursor_id)
+                    row = self.db.fetchone(
+                        "SELECT replaced_by_profile_id FROM voice_profile WHERE id = ?",
+                        (cursor_id,),
+                    )
+                    cursor_id = (
+                        str(row["replaced_by_profile_id"])
+                        if row and row["replaced_by_profile_id"]
+                        else None
+                    )
+
             self.db.execute(
                 """
                 UPDATE voice_profile
@@ -572,6 +638,7 @@ class VoiceRegistry:
                 """,
                 (ProfileStatus.RETIRED.value, target_id, profile_id),
             )
+            self._cancel_unfinished(profile_id)
         return self.require_profile(profile_id)
 
     def bump_profile(
@@ -604,11 +671,11 @@ class VoiceRegistry:
         if unknown_keys:
             raise TypeError(f"Unknown bump_profile update fields: {sorted(unknown_keys)}")
 
-        prev = self.require_profile(profile_id)
-        project_id = str(prev["project_id"])
-        slug = str(prev["slug"])
-
         with self.db.transaction():
+            prev = self.require_profile(profile_id)
+            project_id = str(prev["project_id"])
+            slug = str(prev["slug"])
+
             row = self.db.fetchone(
                 """
                 SELECT COALESCE(MAX(version), 0) AS max_ver
@@ -678,23 +745,25 @@ class VoiceRegistry:
         style_params: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Set or update a named delivery anchor on a profile and refresh its revision hash."""
-        profile = self.require_profile(profile_id)
-        if profile["status"] == ProfileStatus.RETIRED.value:
-            raise ValueError(f"Cannot modify delivery anchors on retired profile {profile_id!r}")
-
-        norm_label = label.strip().lower()
-        if norm_label not in DELIVERY_ANCHOR_LABELS:
-            allowed = ", ".join(sorted(DELIVERY_ANCHOR_LABELS))
-            raise ValueError(
-                f"Invalid delivery anchor label {label!r}; expected one of: {allowed}"
-            )
-
-        norm_ref_sha = _normalize_optional_text(reference_audio_sha256)
-        params_dict = dict(style_params or {})
-        params_json = canonical_json(params_dict)
-        anchor_id = f"vda-{uuid.uuid4().hex[:16]}"
-
         with self.db.transaction():
+            profile = self.require_profile(profile_id)
+            if profile["status"] == ProfileStatus.RETIRED.value:
+                raise ValueError(
+                    f"Cannot modify delivery anchors on retired profile {profile_id!r}"
+                )
+
+            norm_label = label.strip().lower()
+            if norm_label not in DELIVERY_ANCHOR_LABELS:
+                allowed = ", ".join(sorted(DELIVERY_ANCHOR_LABELS))
+                raise ValueError(
+                    f"Invalid delivery anchor label {label!r}; expected one of: {allowed}"
+                )
+
+            norm_ref_sha = _normalize_optional_text(reference_audio_sha256)
+            params_dict = dict(style_params or {})
+            params_json = canonical_json(params_dict)
+            anchor_id = f"vda-{uuid.uuid4().hex[:16]}"
+
             self.db.execute(
                 """
                 INSERT INTO voice_delivery_anchor (
@@ -860,7 +929,19 @@ class VoiceRegistry:
                 existing = self.get_profile_by_slug(project_id, archetype.id)
                 if existing is not None:
                     profile = existing
-                    if auto_approve and profile["status"] == ProfileStatus.DRAFT.value:
+                    if (
+                        auto_approve
+                        and profile["status"] == ProfileStatus.DRAFT
+                        and profile["version"] == 1
+                        and profile["creation_method"] == CreationMethod.VOICE_DESIGN
+                        and profile["archetype_id"] == archetype.id
+                        and profile["design_instruction"] == archetype.design_prompt
+                        and profile["rights_status"] == "original_design"
+                        and profile["consent_notes"] == _DEFAULT_CATALOG_CONSENT_NOTE
+                        and not profile["reference_audio_sha256"]
+                        and not profile["reusable_prompt_sha256"]
+                        and not profile["delivery_anchors"]
+                    ):
                         profile = self.approve_profile(profile["id"], reviewed_by=reviewed_by)
                 else:
                     desc = (

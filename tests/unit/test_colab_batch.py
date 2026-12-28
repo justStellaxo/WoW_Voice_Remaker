@@ -365,8 +365,21 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             "UPDATE render_job SET state='pending', lease_owner=NULL WHERE state='running'"
         )
         self.registry.retire_profile(self.profile["id"])
+        stopped = self.queue.list_jobs(self.project_id, state="cancelled")
+        self.assertEqual({job["id"] for job in stopped}, {first, third})
         self.assertEqual(self._ingest(mixed).skipped_count, 3)
-        self.assertEqual(len(self.queue.list_jobs(self.project_id, state="pending")), 2)
+        self.assertEqual(self.queue.list_jobs(self.project_id, state="cancelled"), stopped)
+
+    def test_incomplete_legacy_consent_prevents_batch_export_and_import(self) -> None:
+        request, archive = self._render_fixture(1)
+        self.db.execute("UPDATE voice_profile SET rights_status='withdrawn'")
+        empty = build_batch_request_from_queue(
+            self.db, self.project_id, request_id="later", engine_id="synthetic", audio_codec="wav"
+        )
+        self.assertFalse(empty.items)
+        self.assertEqual(self._ingest(archive, expected_request=request).skipped_count, 1)
+        self.assertFalse(self.db.fetchall("SELECT * FROM artifact"))
+        self.assertEqual(len(self.queue.list_jobs(self.project_id, state="pending")), 1)
 
     def test_time_and_item_limits_stop_before_synthesis(self) -> None:
         req, _ = self._render_fixture(1)

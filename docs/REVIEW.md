@@ -236,3 +236,19 @@ and cancellation remain available during that inference.
 The IPC regressions include an unread 1 MB request, invalid JSON, duplicate
 job IDs, three failed startup paths and 144 concurrent control calls across
 restarts. The local model integration fixture now prints a startup message.
+
+## Voice rights and approvals
+
+An approved voice could lose its consent statement, retain approval and still
+be exported. Even a withdrawn rights label passed the original checks. Eight
+regression assertions failed before the fix. Approval now depends on current
+documented rights. Metadata edits and approval use transactions, revoked or
+retired profiles lose unfinished jobs, and a delayed worker or batch result
+cannot restore them. Catalog seeding cannot approve an edited draft.
+A second check before a lease also covers older workspaces and cached audio.
+
+Staged packages previously survived later rejection of a take. The manifest
+now includes a digest of approved text, voice, delivery and file identities.
+The studio compares the staged records to current approvals at packaging and
+installation. Older manifests are checked using their paths, file digests
+and voice provenance. Existing project audio remains available for review.

@@ -8,6 +8,7 @@ from pathlib import Path
 from tests.helpers import fixture_path, temp_dir
 from wow_voice_remaker.domain import ExportValidationError, RemakerError
 from wow_voice_remaker.services import StudioService
+from wow_voice_remaker.voices.registry import VoiceRegistry
 
 
 class TestReviewState(unittest.TestCase):
@@ -38,6 +39,29 @@ class TestReviewState(unittest.TestCase):
         row = self.svc.db.fetchone("SELECT rel_path FROM artifact WHERE id=?", (artifact_id,))
         assert row
         return self.svc.artifact_store.resolve_path(row["rel_path"])
+
+    def test_staged_build_honors_later_rejection_and_voice_withdrawal(self) -> None:
+        aid = self._checked_delivery()
+        self.svc.approve_artifact(aid, "reviewer")
+        build = self.svc.build_export()
+        bid = build["build_id"]
+        target = self.svc.paths.root / "blocked.zip"
+        self.svc.reject_artifact(aid, "director", "Change this take")
+        with self.assertRaises(ExportValidationError):
+            self.svc.package_export(bid, target)
+        self.assertFalse(target.exists())
+        self.svc.approve_artifact(aid, "reviewer")
+        job, = self.svc.list_render_jobs()
+        VoiceRegistry(self.svc.db).update_profile_metadata(
+            job["voice_profile_id"], rights_status="revoked"
+        )
+        with self.assertRaises(ExportValidationError):
+            self.svc.build_export()
+        with self.assertRaises(ExportValidationError):
+            self.svc.package_export(bid, target)
+        with self.assertRaises(ExportValidationError):
+            self.svc.install_export(bid, self.svc.paths.root / "AddOns")
+        self.assertFalse(target.exists())
 
     def test_bulk_approval_respects_human_rejection_and_preserves_audit(self) -> None:
         aid = self._checked_delivery()
