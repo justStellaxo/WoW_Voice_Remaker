@@ -959,6 +959,14 @@ class TestDesktopAndReleaseConfig(unittest.TestCase):
             self.assertIn("publish-release", jobs)
             self.assertIn("verify-core", jobs["build-python"]["needs"])
             self.assertIn("verify-core", jobs["build-electron"]["needs"])
+            self.assertEqual(parsed["permissions"]["contents"], "read")
+            publish = jobs["publish-release"]
+            self.assertEqual(publish["permissions"]["contents"], "write")
+            self.assertEqual(publish["if"], "needs.verify-core.outputs.tag != ''")
+            self.assertIn("tests/packaging/check_wheel.py", wf_text)
+            for name in ("build-python", "build-electron"):
+                checkout = jobs[name]["steps"][0]
+                self.assertIn("needs.verify-core.outputs.revision", checkout["with"]["ref"])
             self.assertIn("build-python", jobs["publish-release"]["needs"])
             self.assertIn("build-electron", jobs["publish-release"]["needs"])
 

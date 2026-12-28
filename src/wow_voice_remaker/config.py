@@ -239,23 +239,17 @@ def load_project_config(paths: ProjectPaths) -> ProjectConfig:
 
 
 def find_repo_root(start: Path | str | None = None) -> Path:
-    """Locate the repository root containing `pyproject.toml` or `recipes/models.json`."""
-    origin = Path(start).expanduser().resolve() if start is not None else Path(__file__).resolve()
-    candidates = (origin, *origin.parents)
-    for directory in candidates:
+    """Find the installed catalogs, or the source root in editable and Electron builds."""
+    package = Path(__file__).resolve().parent
+    if start is not None:
+        origin = Path(start).expanduser().resolve()
+        for directory in (origin, *origin.parents):
+            if (directory / "recipes" / "models.json").is_file():
+                return directory
+    for directory in (package / "_data", package.parent.parent):
         if (directory / "recipes" / "models.json").is_file():
             return directory
-        if (directory / "pyproject.toml").is_file():
-            return directory
-
-    cwd = Path.cwd().resolve()
-    for directory in (cwd, *cwd.parents):
-        if (directory / "recipes" / "models.json").is_file():
-            return directory
-
-    if len(Path(__file__).resolve().parents) >= 3:
-        return Path(__file__).resolve().parents[2]
-    return cwd
+    raise ConfigError("Missing studio assets. Reinstall the package or restore the recipes.")
 
 
 def default_recipes_dir() -> Path:

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "wow-voice-remaker"
 version = "0.1.0"
 description = "Local-first production studio for WoW Classic AI voice packs"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "WOW Voice Remaker contributors" }]
 dependencies = []
@@ -22,12 +23,6 @@ dev = [
 [project.scripts]
 wow-voice-remaker = "wow_voice_remaker.cli:main"
 wow-voice-remaker-gui = "wow_voice_remaker.gui.app:main"
-
-[tool.setuptools]
-package-dir = { "" = "src" }
-
-[tool.setuptools.packages.find]
-where = ["src"]
 
 [tool.ruff]
 line-length = 100

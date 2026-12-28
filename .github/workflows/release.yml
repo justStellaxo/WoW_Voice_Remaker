@@ -7,17 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.1.0)"
+        description: "Existing version tag to publish. Leave blank for a build without publishing."
         required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify-core:
     name: Verify Model-Free Python Test Suite
     runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+      tag: ${{ steps.source.outputs.tag }}
     env:
       PYTHONUTF8: "1"
       PYTHONPATH: src
@@ -25,11 +28,29 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Check release version and pin the tested revision
+        id: source
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, tomllib
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          desktop = json.loads(pathlib.Path("desktop/package.json").read_text())["version"]
+          tag = os.environ["REQUESTED_TAG"]
+          if version != desktop or (tag and tag != "v" + version):
+              raise SystemExit("Package versions and release tag must agree")
+          PY
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Install FFmpeg
         run: |
@@ -61,6 +82,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify-core.outputs.revision }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -71,6 +94,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip build
           python -m build
+
+      - name: Test installed wheel without source paths
+        run: |
+          python -m pip install --no-deps dist/*.whl
+          python -I tests/packaging/check_wheel.py
 
       - name: Upload Python distribution artifacts
         uses: actions/upload-artifact@v4
@@ -105,6 +133,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify-core.outputs.revision }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -137,7 +167,10 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release with SHA256SUMS
-    needs: [build-python, build-electron]
+    needs: [verify-core, build-python, build-electron]
+    if: needs.verify-core.outputs.tag != ''
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
@@ -157,7 +190,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
+          tag_name: ${{ needs.verify-core.outputs.tag }}
           generate_release_notes: true
           files: |
             release-artifacts/*

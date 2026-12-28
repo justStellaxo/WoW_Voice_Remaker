@@ -32,7 +32,7 @@ npm run dist:linux # Linux AppImage + .deb packages
 npm run dist:mac   # macOS disk image (.dmg)
 ```
 
-Installers are written to `desktop/dist/`. Official tagged releases (`v*`) automatically build all three platforms and publish installers + `SHA256SUMS.txt` via `.github/workflows/release.yml`.
+Installers are written to `desktop/dist/`. The release workflow verifies matching Python, desktop and tag versions. It publishes only after all platform builds succeed. For a manual build, leave the tag empty to skip publication or specify an existing version tag to build that exact revision.
 
 ## Security & Licensing Guarantees
 

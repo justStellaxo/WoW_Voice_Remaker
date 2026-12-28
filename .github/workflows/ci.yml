@@ -61,6 +61,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
+      - name: Test installed wheel without checkout paths
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build
+          python -m venv "$RUNNER_TEMP/wheel-smoke"
+          "$RUNNER_TEMP/wheel-smoke/bin/python" -m pip install --no-deps dist/*.whl
+          "$RUNNER_TEMP/wheel-smoke/bin/python" -I tests/packaging/check_wheel.py
+
       - name: Verify zero PyTorch / AI packages are installed
         shell: bash
         run: |
@@ -68,7 +78,7 @@ jobs:
 
       - name: Lint with Ruff
         shell: bash
-        run: ruff check src tests
+        run: ruff check src tests setup.py
 
       - name: Run Layer 1-5 model-free unittest suites and GUI boundary checks
         shell: bash
