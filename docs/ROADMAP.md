@@ -71,11 +71,22 @@ Exit condition: complete reviewed enUS quest accept/progress/completion and supp
 
 Exit condition: a versioned TBC module passes automated validation and the in-game test matrix.
 
+## Phase 4b: World of Warcraft: Forever
+
+- Test `WVR_Capture`, the exported module and the chosen player in the real client.
+- Capture the texts. No source with licensed texts is known.
+- Choose the player. VoiceOver 1.4.5 does not run on Forever, see the [player contract](PLAYER_CONTRACT.md).
+- Decide what happens to quest progress lines, which the player never plays.
+
+An original synthetic fixture passes from capture and carry-over to a checked export and bundle.
+
+Exit condition: a captured zone plays in the real Forever client.
+
 ## Phase 5: broader content and localization
 
 - Items, books, game objects, plaques, and narrator policy.
 - Monster say/yell/whisper and scripted scene coverage.
-- SavedVariables round-trip for missing dialogue.
+- Capture addon for the other clients. The one for Forever exists.
 - Locale-specific corpus and pronunciation revisions.
 - Optional translation workflow kept separate from canonical localized sources.
 - Optional remote GPU workers and API providers.

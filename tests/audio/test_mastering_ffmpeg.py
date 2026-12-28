@@ -48,6 +48,7 @@ class TestMasteringPresets(unittest.TestCase):
         expected_ids = {
             "classic_voiceover_mp3_64k",
             "tbc_voiceover_mp3_64k",
+            "forever_voiceover_mp3_64k",
             "legacy_112_mp3_cbr",
             "legacy_243_mp3_cbr",
             "archive_ogg_q4",

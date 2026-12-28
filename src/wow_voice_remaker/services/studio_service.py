@@ -117,6 +117,7 @@ from wow_voice_remaker.queue.manager import (
     RenderQueueManager,
 )
 from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.services.carry_over import carry_over
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.text.llm_reviser import LLMReviser
 from wow_voice_remaker.text.normalizer import TextPreparationService
@@ -542,6 +543,24 @@ class StudioService:
             source_id=source_id,
         )
 
+    def carry_over(
+        self,
+        source_flavor: GameFlavor | str,
+        target_flavor: GameFlavor | str | None = None,
+        *,
+        locale: str | None = None,
+        apply: bool = False,
+    ) -> dict[str, Any]:
+        """Reuse reviewed lines of another game version in this project. A preview by default."""
+        target = GameFlavor(target_flavor or self.config.game_flavor)
+        spec = get_export_adapter(default_adapter_id_for_flavor(target)).spec
+        return carry_over(
+            self.db, self.project_id,
+            source_flavor=GameFlavor(source_flavor), target_flavor=target,
+            locale=locale or self.config.locale,
+            target_preset=get_preset(spec.required_preset_id), apply=apply,
+        )
+
     def import_display_model_map(
         self,
         map_path: Path | str,
@@ -598,11 +617,13 @@ class StudioService:
         auto_approve_deterministic: bool = False,
         reviewed_by: str = "system",
         max_chunk_chars: int = 280,
+        skip_approved: bool = False,
     ) -> dict[str, Any]:
         """Run deterministic 6-stage text preparation (plus optional LLM revision hook).
 
         The wording stays as it is on screen. `dialect_wording` lets the text model suggest
         light dialect for speakers with a known culture; every such line needs a review.
+        With `skip_approved`, lines whose current script is approved keep it.
         """
         eff_policy = (
             self.config.dynamic_var_policy
@@ -622,6 +643,14 @@ class StudioService:
             raise ValueError("dialect_wording must be a boolean")
         if dialect_wording and not use_llm:
             raise ValueError("Dialect wording needs the text model. Enable use_llm as well.")
+        if skip_approved:
+            utterance_ids = [
+                utterance_id for utterance_id in prep_service.select_utterances(
+                    self.project_id, locale=eff_locale, utterance_ids=utterance_ids
+                )
+                if (latest := prep_service.get_latest_revision(utterance_id)) is None
+                or latest["approval_status"] != ApprovalStatus.APPROVED.value
+            ]
         if use_llm:
             speech_context = self._culture_casting().text_context(dialect_wording=dialect_wording)
             if dialect_wording and speech_context is None:
@@ -1334,6 +1363,7 @@ class StudioService:
         generation_params: Mapping[str, Any] | None = None,
         max_attempts: int = 3,
         only_approved_revisions: bool = False,
+        game_flavor: GameFlavor | str | None = None,
     ) -> QueueBuildReport:
         """Enqueue pending render jobs with canonical content-addressed cache deduplication."""
         provider_id, model_revision = self._tts_identity(provider_id, model_revision)
@@ -1348,6 +1378,7 @@ class StudioService:
             generation_params=generation_params,
             max_attempts=max_attempts,
             only_approved_revisions=only_approved_revisions,
+            game_flavor=GameFlavor(game_flavor).value if game_flavor is not None else None,
         )
 
     def run_render_queue(

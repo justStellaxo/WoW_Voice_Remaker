@@ -378,6 +378,32 @@ def _cmd_corpus_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_corpus_carry_over(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.carry_over(
+            args.source_flavor, args.flavor, locale=args.locale, apply=args.apply
+        )
+    carried = report["carried"]
+    lines = [
+        f"{report['source_flavor']} -> {report['target_flavor']} ({report['locale']}): "
+        f"{report['identical']} identical, {len(report['changed'])} changed, "
+        f"{report['new']} new line(s)",
+        f"  {'Carried over' if report['applied'] else 'Can be carried over'}: "
+        f"scripts={carried['scripts']}, audio={carried['audio']}, "
+        f"audio to encode again={carried['audio_to_master']}, "
+        f"speakers completed={carried['npc_facts']}",
+        f"  Not carried over: already reviewed={carried['kept']}, "
+        f"source not approved={carried['source_not_approved']}, "
+        f"audio of another voice={carried['audio_other_voice']}",
+        *(
+            f"  Changed: {line['content_type']} {line['source_identifier']} {line['speaker_key']}"
+            for line in report["changed"][:20]
+        ),
+    ]
+    _emit(report, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
 def _cmd_corpus_gaps(args: argparse.Namespace) -> int:
     filters = {
         "game_flavor": args.flavor, "locale": args.locale, "missing": args.missing,
@@ -431,6 +457,7 @@ def _cmd_text_prepare(args: argparse.Namespace) -> int:
             llm_base_url=args.llm_base_url,
             auto_approve_deterministic=args.auto_approve,
             reviewed_by=args.reviewer,
+            skip_approved=args.skip_approved,
         )
     text = (
         f"Prepared {result['prepared_count']} utterance revision(s) "
@@ -695,6 +722,7 @@ def _cmd_queue_build(args: argparse.Namespace) -> int:
             model_revision=args.model_revision,
             mastering_preset_id=args.preset,
             only_approved_revisions=args.only_approved_revisions,
+            game_flavor=args.flavor,
         )
     payload = report.to_dict()
     text = (
@@ -1253,6 +1281,21 @@ def build_parser() -> argparse.ArgumentParser:
     c_res.add_argument("--note", default=None)
     c_res.set_defaults(handler=_cmd_corpus_resolve)
 
+    c_carry = corpus_sub.add_parser(
+        "carry-over", help="Reuse reviewed lines of another game version. Preview by default."
+    )
+    _add_project_and_json_args(c_carry)
+    c_carry.add_argument(
+        "--from", dest="source_flavor", choices=[f.value for f in GameFlavor], required=True
+    )
+    c_carry.add_argument(
+        "--flavor", choices=[f.value for f in GameFlavor], default=None,
+        help="Game version that receives the lines. The project's own by default.",
+    )
+    c_carry.add_argument("--locale", default=None)
+    c_carry.add_argument("--apply", action="store_true", help="Write the result.")
+    c_carry.set_defaults(handler=_cmd_corpus_carry_over)
+
     c_gaps = corpus_sub.add_parser(
         "gaps", help="Count lines without a speaker, voice, approved script or approved audio."
     )
@@ -1293,6 +1336,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Loopback base URL for --use-llm (default WOW_VR_GLIMMER_BASE_URL or localhost:8000).",
     )
     t_prep.add_argument("--auto-approve", action="store_true")
+    t_prep.add_argument(
+        "--skip-approved", action="store_true", help="Leave lines with an approved script alone."
+    )
     t_prep.add_argument("--reviewer", default="cli")
     t_prep.set_defaults(handler=_cmd_text_prepare)
 
@@ -1418,6 +1464,10 @@ def build_parser() -> argparse.ArgumentParser:
     q_build.add_argument("--model-revision", default=None)
     q_build.add_argument("--preset", default=None)
     q_build.add_argument("--only-approved-revisions", action="store_true")
+    q_build.add_argument(
+        "--flavor", choices=[f.value for f in GameFlavor], default=None,
+        help="Only this game version, if the project holds several.",
+    )
     q_build.set_defaults(handler=_cmd_queue_build)
 
     q_run = queue_sub.add_parser("run", help="Run pending render queue jobs.")

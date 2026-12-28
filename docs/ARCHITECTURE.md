@@ -178,6 +178,14 @@ Automated checks include:
 
 Prominent NPCs and randomly sampled bulk work receive human review.
 
+## Several game versions in one project
+
+IDs belong to a game version, so each version has its own speakers and lines, even in
+one project. `services/carry_over.py` compares two versions and copies approved work
+to lines with the same event, speaker and words. The copy is a new script revision that
+names its origin, and a finished render job that points to the same master. It needs no
+extra tables.
+
 ## Export adapters
 
 Export is a pure build from approved database records and artifacts into a staging directory. The adapter creates lookup data, duration data, audio paths, TOC/XML/Lua files, and a provenance manifest. It validates the complete staging tree before atomically publishing a ZIP or installation directory.
@@ -186,8 +194,12 @@ Initial adapters:
 
 - modern Blizzard Classic/Classic Era VoiceOver player
 - TBC Anniversary data module
+- World of Warcraft: Forever data module
 - legacy 1.12.1
 - legacy 2.4.3
+
+The [player contract](PLAYER_CONTRACT.md) lists what the VoiceOver player reads and which
+version it was taken from. Every build is checked against it.
 
 Legacy clients have audio-control differences, so adapters must not share untested playback assumptions.
 

@@ -22,7 +22,7 @@ plays the packaged files locally.
 - Preserve original game text and provenance while maintaining a separate speech-safe revision.
 - Give every NPC a stable voice through explicit profiles and deterministic fallbacks.
 - Resume large generation runs after interruption without regenerating approved work.
-- Export versioned Classic and TBC sound modules compatible with the VoiceOver player.
+- Export versioned Classic, TBC and Forever sound modules compatible with the VoiceOver player.
 - Keep model weights, Blizzard assets, API keys, and generated packs outside Git.
 
 ## Non-goals
@@ -95,9 +95,21 @@ selecting a file. The following projects inform the adapters and mappings.
 - [carevass/wow-voiceover-tbc-wotlk](https://github.com/carevass/wow-voiceover-tbc-wotlk) for TBC/WotLK mappings and generation experience.
 - [QuestieDB](https://github.com/Questie/QuestieDB) for quest, NPC, item, object, and correction data.
 - [CMaNGOS Classic DB](https://github.com/cmangos/classic-db) and [CMaNGOS TBC DB](https://github.com/cmangos/tbc-db) as versioned world-data sources.
-- SavedVariables captured by an addon, for dialogue missing from static sources.
+- SavedVariables captured by an addon, for dialogue missing from static sources. For World of Warcraft: Forever, use [WVR_Capture](docs/DATA_SOURCES.md#savedvariables-discovery).
 
 Use a pinned snapshot and record the source and revision when importing it.
+
+## World of Warcraft: Forever
+
+Forever is a separate game version in the studio, `wow_forever`. Its quest and
+gossip texts come from the server and no source with licensed texts is known, so
+[capture them while you play](docs/DATA_SOURCES.md#savedvariables-discovery).
+Lines that Classic Era already has can
+[keep their script, approval and audio](docs/DATA_SOURCES.md#reuse-lines-of-another-game-version).
+
+Export with the adapter `forever_voiceover`. VoiceOver 1.4.5 does not run on
+Forever, so read [which player to use](docs/PLAYER_CONTRACT.md) first. Neither the
+capture addon nor an exported module has been tested in the real Forever client.
 
 ## Voice strategy
 
@@ -313,6 +325,7 @@ failures. Simulated transcripts are labeled in the review screen.
 .github/workflows/release.yml Cross-platform Electron installer + Python wheel GitHub Releases
 desktop/                      Electron desktop app with Model Cookbook and seven studio views
 docs/                         Architecture, model cookbook, roadmap, implementation & test plan
+addons/                       In-game capture addon for Forever and a player fix for TBC Anniversary
 fixtures/                     100% original synthetic vertical-slice & bake-off fixtures (no Blizzard IP)
 recipes/                      Reviewed model catalog, one-click cookbook presets, 40 archetypes, speech cultures, pronunciations
 src/wow_voice_remaker/
@@ -334,7 +347,7 @@ src/wow_voice_remaker/
   queue/                      Persistent render queue, canonical cache keys, crash recovery
   audio/                      Mastering presets, pure-Python PCM stats, real FFmpeg/ffprobe pipeline
   qc/                         Signal QC, WER/CER/watch-list/repetition QC, approval gating
-  export/                     VoiceOver Classic/TBC/legacy adapters, strict validator, backup installer
+  export/                     VoiceOver adapters for each client, player checks, validator, installer, bundle
   eval/                       Multi-seed bake-off runner and blind A/B review bundler
   services/                   Shared GUI-free StudioService facade
   gui/                        Optional PySide6 7-view desktop shell

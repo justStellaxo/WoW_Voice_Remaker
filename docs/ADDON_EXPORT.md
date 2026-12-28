@@ -193,7 +193,7 @@ Potential reasons to add an enhanced player adapter:
 - player race/class/name variants
 - richer delivery selection
 - additional content such as books, items, and scripted NPC speech
-- SavedVariables discovery export
+- capturing missing lines in the player itself, as `WVR_Capture` does for Forever
 - modular on-demand data loading
 
 Backward-compatible data export remains available even if an enhanced player is introduced.

@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: AI VoiceOver Data - Forever (enUS)
+## Notes: AI-generated VoiceOver data module built by WOW Voice Remaker.
+## Author: WOW Voice Remaker
+## Version: 0.1.0
+## LoadOnDemand: 1
+## RequiredDeps: AI_VoiceOver
+## X-VoiceOver-DataModule-Version: 1
+## X-VoiceOver-DataModule-Priority: 101
+## X-WVR-Adapter: forever_voiceover
+## X-WVR-Flavor: wow_forever
+## X-WVR-Locale: enUS
+## X-WVR-AI-Generated: true
+
+generated/lookup-data.lua
+generated/sound-length-data.lua
+Module.lua

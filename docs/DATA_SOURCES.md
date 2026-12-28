@@ -77,6 +77,33 @@ The desktop importer:
 4. Marks server/client/build provenance.
 5. Never uploads it automatically.
 
+## Reuse lines of another game version
+
+Many lines are the same in two game versions. If both are in one project, work that is
+already approved can be reused. For example, import Classic Era into a Forever project:
+
+```bash
+wow-voice-remaker corpus apply --project <folder> --adapter voiceover_csv --path <file> --flavor classic_era
+wow-voice-remaker corpus carry-over --project <folder> --from classic_era
+wow-voice-remaker corpus carry-over --project <folder> --from classic_era --apply
+```
+
+The first `carry-over` only shows what would happen. `--json` lists the old and new
+text of every changed line.
+
+- A quest line matches by event, quest ID and speaker ID, a gossip line by speaker ID.
+  The words must be the same too. Line breaks do not count, and a captured text may
+  show either wording of `$g`.
+- Approved scripts are copied with their reviewer. Lines that someone has already
+  reviewed in the target version stay as they are.
+- Empty race, sex, faction, rank and title fields are filled from the speaker with the
+  same ID and name.
+- Audio is reused if the speaker has the same approved voice in both versions. Assign
+  the voices, then run the command again.
+
+Afterwards, use `text prepare --skip-approved` so that the copied scripts stay, and
+`queue build --flavor wow_forever` to render only the lines of one version.
+
 ## Canonical entities
 
 ### NPC

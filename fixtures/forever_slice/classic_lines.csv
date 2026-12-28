@@ -1,0 +1,6 @@
+source,quest,title,text,race,sex,name,type,id,subname,faction,zone
+accept,96001,The Unlit Beacon,"The beacon above Farrow Cove is dark, $N.$B$BClimb up and light it, $gbrother:sister;.",Dwarf,Female,Hilda Brasswick,creature,96101,Beacon Keeper,Cove Wardens,Farrow Cove
+progress,96001,The Unlit Beacon,"Still dark. Did the wind stop you, $c?",Dwarf,Female,Hilda Brasswick,creature,96101,Beacon Keeper,Cove Wardens,Farrow Cove
+complete,96001,The Unlit Beacon,"There it is. Every boat in the cove will see that light.",Dwarf,Female,Hilda Brasswick,creature,96101,Beacon Keeper,Cove Wardens,Farrow Cove
+gossip,,,"Mind the third step. It was built by my cousin.",Dwarf,Female,Hilda Brasswick,creature,96101,Beacon Keeper,Cove Wardens,Farrow Cove
+gossip,,,"Fish today, or stories?",Human,Male,Tobin Reed,creature,96102,Fisherman,Cove Wardens,Farrow Cove

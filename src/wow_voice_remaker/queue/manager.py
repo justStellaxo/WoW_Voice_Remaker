@@ -277,8 +277,12 @@ class RenderQueueManager:
         generation_params: Mapping[str, Any] | None = None,
         max_attempts: int = 3,
         only_approved_revisions: bool = False,
+        game_flavor: str | None = None,
     ) -> QueueBuildReport:
-        """Enqueue render jobs for latest active utterance revisions with cache deduplication."""
+        """Enqueue render jobs for latest active utterance revisions with cache deduplication.
+
+        With `game_flavor`, lines of the project's other game versions are left alone.
+        """
         if self.db.get_project(project_id) is None:
             raise KeyError(f"Project not found: {project_id!r}")
 
@@ -329,10 +333,10 @@ class RenderQueueManager:
                 ORDER BY ur2.revision_number DESC
                 LIMIT 1
             )
-            WHERE u.project_id = ?
+            WHERE u.project_id = ? AND (? IS NULL OR u.game_flavor = ?)
             ORDER BY u.created_at ASC, u.id ASC
             """,
-            query_params,
+            (*query_params, game_flavor, game_flavor),
         )
 
         created = 0
