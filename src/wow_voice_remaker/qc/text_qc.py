@@ -22,6 +22,20 @@ QC_REPETITION_DETECTED = "QC_REPETITION_DETECTED"
 
 _NON_WORD_RE = re.compile(r"[^\w\s']+", re.UNICODE)
 _APOSTROPHE_RE = re.compile(r"[’‘`]")
+_SMALL_INTEGER_RE = re.compile(r"(?<!\w)(?<!\d[.,:])(?:0|[1-9][0-9]?)(?!\w|[.,:]\d)")
+_BELOW_TWENTY = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen "
+    "fourteen fifteen sixteen seventeen eighteen nineteen"
+).split()
+_TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+
+def _spoken_integer(match: re.Match[str]) -> str:
+    value = int(match.group())
+    if value < 20:
+        return _BELOW_TWENTY[value]
+    tens, units = divmod(value, 10)
+    return _TENS[tens] + (" " + _BELOW_TWENTY[units] if units else "")
 
 
 def recognition_mode(provider: ASRProvider | None) -> str:
@@ -307,6 +321,7 @@ class TextQCAnalyzer:
         watchlist: Sequence[str] = (),
         transcript: ASRTranscript | None = None,
         pronunciations: PronunciationWatchlist | None = None,
+        locale: str = "enUS",
     ) -> TextQCReport:
         """Evaluate a transcript hypothesis against expected spoken text."""
         ref, hyp = reference_text, hypothesis_text
@@ -314,8 +329,14 @@ class TextQCAnalyzer:
             ref = pronunciations.for_scoring(ref)
             hyp = pronunciations.for_scoring(hyp)
             watchlist = (*watchlist, *pronunciations.terms)
-        wer = compute_wer(ref, hyp)
-        cer = compute_cer(ref, hyp)
+        # Whisper can return "12" for spoken "twelve". Keep the original
+        # transcript, named-entity checks and raw WER/CER utilities unchanged.
+        score_ref, score_hyp = ref, hyp
+        if locale.casefold().replace("-", "").replace("_", "") in {"en", "enus", "engb"}:
+            score_ref = _SMALL_INTEGER_RE.sub(_spoken_integer, ref)
+            score_hyp = _SMALL_INTEGER_RE.sub(_spoken_integer, hyp)
+        wer = compute_wer(score_ref, score_hyp)
+        cer = compute_cer(score_ref, score_hyp)
         combined_watchlist = self._merge_watchlist(watchlist)
         missing_entities = check_entity_watchlist(ref, hyp, combined_watchlist)
         repeated_phrases = detect_repetitions(
@@ -483,6 +504,7 @@ class TextQCAnalyzer:
             watchlist=watchlist,
             transcript=transcript,
             pronunciations=pronunciations,
+            locale=locale,
         )
 
 

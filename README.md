@@ -8,7 +8,9 @@ plays the packaged files locally.
 > **Verified on CPU.** The installed studio processed 200 synthetic clips
 > through rendering, FFmpeg, review, packaging and a test installation. The
 > VoiceOver player resolved all 200 events in Lua with simulated game APIs.
-> Real model quality, GPU throughput and in-game playback still need testing.
+> A separate [Tesla T4 speech test](docs/REVIEW.md#qwen-speech-on-tesla-t4)
+> produced three real Qwen3-TTS lines and verified the text with local
+> Faster-Whisper. Listening tests and in-game playback remain open.
 > Read the [upgrade notes](docs/REVIEW.md#upgrading-an-existing-project)
 > before opening a v0.1.0 workspace.
 

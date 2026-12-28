@@ -28,7 +28,7 @@ Target: 200 English Vanilla lines covering at least 20 NPCs and eight voice arch
 - [x] Implement isolated local workers for Ming-3.0-tts, VoxCPM2 and Qwen3-TTS and test the subprocess protocol with substitutes.
 - [ ] Verify local inference with real weights and authorized test material on the target RTX 4090.
 - [ ] Import or create authorized voice references.
-- [x] Generate WAV masters and MP3 delivery assets (verified locally with synthetic masters; pending real GPU renders).
+- [x] Generate WAV masters and MP3 delivery assets. The [T4 speech test](REVIEW.md#qwen-speech-on-tesla-t4) verified three original lines through packaging, import, mastering and CPU transcription.
 - [x] Verify registration and quest and gossip lookups with the VoiceOver v1 player code and synthetic audio in Lua 5.1.
 - [ ] Confirm playback, timing and addon load order in live Classic and legacy clients.
 - [ ] Test the result in the current Classic player.

@@ -35,6 +35,21 @@ HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is n
 
 
 class TestTextQCMetrics(unittest.TestCase):
+    def test_english_digit_formatting_does_not_change_the_transcript(self) -> None:
+        analyzer = TextQCAnalyzer()
+        reference = "Have you found all twelve lanterns by the old stone bridge?"
+        heard = reference.replace("twelve", "12")
+        report = analyzer.analyze_transcript(reference, heard)
+        self.assertEqual((report.wer, report.cer), (0.0, 0.0))
+        self.assertEqual(report.hypothesis_text, heard)
+        self.assertGreater(compute_wer(reference, heard), 0)
+        self.assertGreater(analyzer.analyze_transcript(reference, heard, locale="deDE").wer, 0)
+        for spoken, digits in [("zero", "0"), ("forty", "40"), ("ninety-nine", "99")]:
+            self.assertEqual(analyzer.analyze_transcript(digits, spoken, locale="en-GB").wer, 0)
+        for incorrect in ["13", "012", "12th", "1 2", "12.5", "12:30", "A12"]:
+            self.assertGreater(analyzer.analyze_transcript("twelve", incorrect).wer, 0)
+        self.assertGreater(analyzer.analyze_transcript("one two", "1.2").wer, 0)
+
     def test_nonfinite_thresholds_cannot_silence_a_transcription_error(self) -> None:
         for invalid in [float("nan"), float("inf")]:
             with self.assertRaises(ValueError):

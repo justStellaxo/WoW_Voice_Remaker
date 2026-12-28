@@ -43,8 +43,46 @@ local results from work that still requires hardware or a game client.
 | [Listening test](#parallel-listening-tests) | All 198 synthetic samples passed signal checks. Simulated transcripts exercise the workflow only. |
 | [Desktop packages](#installer-contents-and-startup) | Tested the packaged Linux resources with the Python service and a simulated browser environment. Native Windows startup passed in CI. The Linux host blocked native Chromium sandbox startup. |
 
-Real speech quality, GPU throughput, macOS distribution and in-game playback
-remain unverified. These checks used original test material.
+Listening quality, sustained GPU throughput, macOS distribution and in-game
+playback remain unverified. These checks used original test material.
+
+## Qwen speech on Tesla T4
+
+On 2026-12-28 a single Colab run used an original fictional guide and three
+English lines. A temporary launcher installed the libraries and ran the
+generated batch in a fresh Python process to isolate notebook imports.
+The [Qwen runtime](https://pypi.org/project/qwen-tts/0.1.1/) used FP32 on
+the T4. VoiceDesign made the reference from text, then the 1.7B Base model
+used that reference for all three lines. No recorded voice was uploaded.
+
+| Line | Duration | Render time / audio time |
+| --- | ---: | ---: |
+| Departure | 3.76 s | 2.35 |
+| Lantern count | 3.28 s | 2.38 |
+| Safe return | 3.92 s | 2.19 |
+
+The runner took 280.3 seconds including model downloads, excluding
+environment setup and transfer. It reported 8,761 MiB peak GPU memory
+and 7,447 MiB still allocated after cleanup within the process. The service
+confirmed session release. All three SHA-256 digests in the 367,290-byte ZIP
+matched the recorded job outputs. Studio imported three 24 kHz mono WAVs
+and mastered three MP3s. Signal checks passed and no WAV sample clipped.
+
+The optional GPU transcription step returned `E_ASR_FAILED`. The remote
+diagnostic did not identify the cause. Locally, Faster-Whisper 1.2.1 passed
+`metadata_errors` to PyAV 19.1.0, which raised a TypeError on the first WAV.
+The worker and the generated runner now supply resampled mono samples on
+PyAV 19 and newer. The runner reports transcription failures separately
+from synthesis and identifies the failing stage for each clip.
+
+With the fix, [small.en](https://huggingface.co/Systran/faster-whisper-small.en)
+ran offline on CPU with INT8 and no reference-text prompt. It transcribed
+all six files. The only word discrepancy was “12” for “twelve” in both
+versions of the same line. English QC now compares standalone integers
+from 0 to 99 with their spoken forms while retaining the original transcript.
+All six scored zero normalized word errors on recheck. This small sample
+does not establish speaker consistency or naturalness. Corrected GPU
+transcription still requires a separate hardware check.
 
 ## Installation and release builds
 
