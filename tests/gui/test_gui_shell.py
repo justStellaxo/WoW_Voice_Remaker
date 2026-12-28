@@ -960,6 +960,36 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
 
         cls._app = QApplication.instance() or QApplication([])
 
+    def test_editing_requires_saving_before_approval(self) -> None:
+        assert MainWindow is not None
+        with temp_dir("wvr_qt_edit_") as tmp, StudioService.init_project(tmp / "project") as svc:
+            fixture = tmp / "line.csv"
+            fixture.write_text(
+                "source,quest,text,id,name\naccept,1,Look for the $P sign.,7,Guide\n",
+                encoding="utf-8",
+            )
+            svc.apply_corpus("voiceover_csv", fixture)
+            svc.prepare_text()
+            window = MainWindow(service=svc)
+            try:
+                view = window.script_review_view
+                view.refresh(svc)
+                view.spoken_text_editor.setPlainText("Look for the sign.")
+                view.approve_revision_button.click()
+                self.assertIn("Save your edits", view.status_label.text())
+                self.assertEqual(
+                    svc.list_utterances()[0]["revision_approval_status"], "needs_review"
+                )
+                view.save_revision_button.click()
+                saved = svc.list_utterances()[0]
+                self.assertEqual(saved["latest_spoken_text"], "Look for the sign.")
+                self.assertEqual(saved["revision_approval_status"], "draft")
+                self.assertEqual(saved["dynamic_var_status"], "resolved_neutral")
+                view.approve_revision_button.click()
+                self.assertEqual(svc.list_utterances()[0]["revision_approval_status"], "approved")
+            finally:
+                window.close()
+
     def test_corrupt_database_does_not_replace_active_workspace(self) -> None:
         import io
         from contextlib import redirect_stderr

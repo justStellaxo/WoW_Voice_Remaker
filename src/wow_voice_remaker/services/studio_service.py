@@ -107,6 +107,7 @@ from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.text.llm_reviser import LLMReviser
 from wow_voice_remaker.text.normalizer import TextPreparationService
 from wow_voice_remaker.text.pronunciation import PronunciationDictionary, PronunciationEntry
+from wow_voice_remaker.text.wow_tokens import analyze_tokens
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
@@ -636,13 +637,28 @@ class StudioService:
             "revision_ids": [r.revision_id for r in revisions],
         }
 
-    def approve_revision(self, revision_id: str, reviewed_by: str) -> dict[str, Any]:
+    def approve_revision(
+        self, revision_id: str, reviewed_by: str, *, require_latest: bool = False
+    ) -> dict[str, Any]:
         """Explicitly approve a single `utterance_revision` row."""
         reviewer = reviewed_by.strip()
         if not reviewer:
             raise ValueError("reviewed_by must be non-empty")
         now = utc_now_iso()
         with self.db.transaction():
+            if require_latest and not self.db.fetchone(
+                """
+                SELECT 1 FROM current_utterance_revision r
+                JOIN utterance u ON u.id = r.utterance_id
+                WHERE r.id = ? AND u.project_id = ? AND NOT EXISTS (
+                    SELECT 1 FROM current_utterance_revision newer
+                    WHERE newer.utterance_id = r.utterance_id
+                      AND newer.revision_number > r.revision_number
+                )
+                """,
+                (revision_id, self.project_id),
+            ):
+                raise RemakerError("Script changed. Refresh and review the current revision.")
             cur = self.db.execute(
                 """
                 UPDATE utterance_revision
@@ -833,8 +849,10 @@ class StudioService:
         *,
         delivery_plan: DeliveryPlan | None = None,
         approve: bool = True,
+        expected_revision_id: str | None = None,
+        expected_source_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new edited `utterance_revision` row without ever mutating `source_text`."""
+        """Append an edit. Editors can pin a source and its revision (None if unprepared)."""
         clean_text = spoken_text.strip()
         if not clean_text:
             raise ValueError("spoken_text must be non-empty")
@@ -842,23 +860,24 @@ class StudioService:
         if not reviewer:
             raise ValueError("reviewed_by must be non-empty")
 
-        utt_row = self.db.fetchone(
-            "SELECT selected_conflict_id FROM utterance WHERE project_id = ? AND id = ?",
-            (self.project_id, utterance_id),
-        )
-        if utt_row is None:
-            raise KeyError(f"Utterance not found: {utterance_id!r}")
-
         now = utc_now_iso()
         rev_id = f"rev-{uuid.uuid4().hex[:16]}"
         spoken_sha = sha256_text(clean_text)
-        plan = delivery_plan or DeliveryPlan()
         approval_status = ApprovalStatus.APPROVED.value if approve else ApprovalStatus.DRAFT.value
 
         with self.db.transaction():
+            utt_row = self.db.fetchone(
+                """
+                SELECT selected_conflict_id, effective_source_id FROM effective_utterance
+                WHERE project_id = ? AND id = ?
+                """,
+                (self.project_id, utterance_id),
+            )
+            if utt_row is None:
+                raise KeyError(f"Utterance not found: {utterance_id!r}")
             latest = self.db.fetchone(
                 """
-                SELECT revision_number, spoken_text, ruleset_version, dynamic_var_status
+                SELECT id, spoken_text, ruleset_version, dynamic_var_status, delivery_plan_json
                 FROM current_utterance_revision
                 WHERE utterance_id = ?
                 ORDER BY revision_number DESC
@@ -866,12 +885,29 @@ class StudioService:
                 """,
                 (utterance_id,),
             )
+            if expected_source_id is not None or expected_revision_id is not None:
+                if (
+                    expected_source_id is not None
+                    and expected_source_id != utt_row["effective_source_id"]
+                ) or expected_revision_id != (latest["id"] if latest else None):
+                    raise RemakerError("Script changed. Refresh and review the current revision.")
             next_num = self.db.next_revision_number(utterance_id, utt_row["selected_conflict_id"])
             prev_text = str(latest["spoken_text"]) if latest is not None else ""
             ruleset = str(latest["ruleset_version"]) if latest is not None else "manual-edit"
-            dyn_status = (
-                str(latest["dynamic_var_status"]) if latest is not None else "resolved_neutral"
-            )
+            if delivery_plan is None and latest is not None:
+                plan_json = latest["delivery_plan_json"]
+            else:
+                plan_json = canonical_json((delivery_plan or DeliveryPlan()).to_dict())
+            dyn_status = str(latest["dynamic_var_status"]) if latest else "none"
+            if dyn_status != "excluded_dynamic":
+                # The editor supplies the final spoken words. No substitutions
+                # run after this step, so any remaining placeholder needs review.
+                if analyze_tokens(clean_text).has_dynamic_vars:
+                    dyn_status = "unsupported_dynamic"
+                    if not approve:
+                        approval_status = ApprovalStatus.NEEDS_REVIEW.value
+                elif dyn_status != "none":
+                    dyn_status = "resolved_neutral"
 
             tlog = [
                 {
@@ -898,7 +934,7 @@ class StudioService:
                     clean_text,
                     spoken_sha,
                     ruleset,
-                    canonical_json(plan.to_dict()),
+                    plan_json,
                     canonical_json(tlog),
                     dyn_status,
                     approval_status,

@@ -509,6 +509,26 @@ old jobs in the same transaction. Existing audio remains on disk. Identical
 edits preserve approvals and a subsequent invalidation pass is idempotent.
 A version explicitly approved with inherited anchors retains its reviewer.
 
+## Editing spoken text and the full synthetic pack
+
+Saving a script could clear its style and keep an obsolete placeholder
+warning. An open editor also accepted stale changes after another reviewer
+selected a different source. Script edits now preserve the delivery plan,
+recheck placeholders and compare the displayed source and revision within
+the write transaction. An explicit omission policy stays in effect until
+the next preparation pass. Qt saves a draft and requires a separate
+approval. Unsaved changes can no longer approve the older stored text.
+
+The 200-line fixture produced 200 synthetic clips with eight CPU workers,
+real FFmpeg mastering, signal QC and simulated ASR. The export correctly
+blocked two scripts with unresolved `$P` and `$Z`. Removing those two
+placeholders in reviewed drafts required exactly two fresh renders.
+The Classic Era ZIP and its test installation matched staging byte for
+byte. The upstream player running in Lua 5.1 with simulated game APIs
+resolved all 200 events to distinct files. Each file's SHA-256 matched
+the approved recording for that event in SQLite. This exercise measures
+packaging and playback lookup, with no inference about voice quality.
+
 ## Applying delivery anchors
 
 The stored anchor values were absent from local synthesis requests. The

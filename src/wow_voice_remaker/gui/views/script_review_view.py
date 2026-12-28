@@ -141,12 +141,17 @@ class ScriptReviewPresenter:
         """Persist a new editable speech-safe utterance_revision without mutating source_text."""
         svc = self._require_service()
         self.last_error = None
+        current = self.selected_utterance_id == utterance_id and self.selected_detail is not None
+        detail = self.selected_detail if current else None
+        latest = self.latest_revision() if current else None
         created = svc.update_revision_text(
             utterance_id,
             spoken_text,
             reviewed_by,
             delivery_plan=delivery_plan,
             approve=approve,
+            expected_revision_id=latest["id"] if latest else None,
+            expected_source_id=detail["utterance"]["effective_source_id"] if detail else None,
         )
         self.selected_utterance_id = utterance_id
         self.refresh()
@@ -156,7 +161,7 @@ class ScriptReviewPresenter:
         """Explicitly approve a single speech-safe utterance revision."""
         svc = self._require_service()
         self.last_error = None
-        approved = svc.approve_revision(revision_id, reviewed_by)
+        approved = svc.approve_revision(revision_id, reviewed_by, require_latest=True)
         self.refresh()
         return approved
 
@@ -258,7 +263,7 @@ if pyside6_available():
             right_col.addWidget(QLabel("Editable Speech-Safe Utterance Revision", self))
             self.spoken_text_editor = QPlainTextEdit(self)
             right_col.addWidget(self.spoken_text_editor)
-            self.save_revision_button = QPushButton("Save Edited Revision", self)
+            self.save_revision_button = QPushButton("Save Draft", self)
             self.save_revision_button.clicked.connect(self._on_save_revision_clicked)
             right_col.addWidget(self.save_revision_button)
             compare_row.addLayout(right_col, 1)
@@ -359,6 +364,7 @@ if pyside6_available():
                     uid,
                     spoken,
                     reviewed_by=self.reviewer_input.text().strip() or "studio-user",
+                    approve=False,
                 )
             except Exception as exc:
                 self.presenter.last_error = str(exc)
@@ -371,6 +377,9 @@ if pyside6_available():
             latest = self.presenter.latest_revision()
             if latest is None:
                 self.status_label.setText("No prepared revision to approve.")
+                return
+            if self.spoken_text_editor.toPlainText().strip() != latest["spoken_text"]:
+                self.status_label.setText("Save your edits as a draft before approving.")
                 return
             try:
                 self.presenter.approve_revision(
