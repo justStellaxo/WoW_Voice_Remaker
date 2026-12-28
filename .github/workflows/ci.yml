@@ -45,9 +45,24 @@ jobs:
 
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg.7z'
+          $tools = Join-Path $env:RUNNER_TEMP 'ffmpeg-bin'
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.7z'
+          $expected = '1a86f2c8b51b4990ae9a0b0f8bd4f345f5c79389d293ac3fda128a58ec507b16'
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 5
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Unexpected FFmpeg archive digest'
+          }
+          7z e $archive "-o$tools" -y -r ffmpeg.exe ffprobe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg extraction failed' }
+          foreach ($binary in 'ffmpeg.exe', 'ffprobe.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $tools $binary) -PathType Leaf)) {
+              throw "Missing $binary in the FFmpeg archive"
+            }
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $tools
 
       - name: Verify FFmpeg and FFprobe binaries
         shell: bash

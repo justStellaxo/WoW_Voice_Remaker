@@ -57,6 +57,14 @@ a deliberately invalid working-directory catalog. An isolated install from the
 rebuilt sdist also completed a one-item, three-seed synthetic evaluation.
 The smoke test also isolates pip from checkout metadata on Python 3.11.
 
+The Windows Python 3.13 job in [run 52237797036](https://github.com/justStellaxo/WoW_Voice_Remaker/actions/runs/52237797036)
+stopped at the FFmpeg installer's latest-release lookup. Windows CI now
+downloads the [9.1 build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)
+used in the previous passing run. It checks the archive against the
+[publisher's SHA-256](https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-full_build.7z.sha256)
+before extracting FFmpeg and FFprobe. A local check matched the published
+hash and extracted both executables into a directory containing a space.
+
 A manual release previously built the selected branch even when given a
 different tag. Manual builds now default to verification only. Supplying an
 existing version tag selects its commit, checks the Python and desktop versions
