@@ -134,9 +134,10 @@ def _normalize_scope_key(scope_type: AssignmentScope, scope_key: str) -> str:
                 "archetype scope_key must be '{race}:{sex}:{age_band}:{role}' "
                 f"(using '*' for wildcards), got {scope_key!r}"
             )
+        normalizers = (_normalize_race, _normalize_sex, _normalize_token, _normalize_token)
         norm_parts = [
-            "*" if p in _WILDCARDS else (_normalize_token(p) or p)
-            for p in parts
+            "*" if part in _WILDCARDS else (normalize(part) or part)
+            for part, normalize in zip(parts, normalizers, strict=True)
         ]
         return ":".join(norm_parts)
     return stripped.lower()
@@ -218,6 +219,31 @@ class AssignmentResolver:
     def __init__(self, db: ProjectDatabase) -> None:
         self.db = db
         self.registry = VoiceRegistry(db)
+        self._batch_project: str | None = None
+        self._npcs: dict[str, dict[str, Any]] = {}
+        self._rules: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
+        self._lineages: dict[str, tuple[dict[str, Any], list[str]]] = {}
+
+    def for_batch(self, project_id: str) -> AssignmentResolver:
+        """Return a short-lived reader for one pass. Never cache across workspace edits."""
+        reader = AssignmentResolver(self.db)
+        reader._batch_project = project_id
+        for rule in self.list_assignments(project_id):
+            scope = str(rule["scope_type"])
+            key = str(rule["scope_key"]).lower()
+            reader._rules.setdefault((scope, key), []).append(rule)
+            reader._rules.setdefault((scope, None), []).append(rule)
+        rows = self.db.fetchall(
+            """
+            SELECT id, game_flavor, entity_type, entity_id, name, race, sex,
+                   factual_meta_json, inferred_brief_json
+            FROM npc WHERE project_id = ?
+            ORDER BY game_flavor, entity_type, entity_id, locale, id
+            """,
+            (project_id,),
+        )
+        reader._npcs = {str(row["id"]): dict(row) for row in rows}
+        return reader
 
     def add_assignment(
         self,
@@ -330,7 +356,12 @@ class AssignmentResolver:
         match_detail: str,
     ) -> AssignmentResolution:
         original_profile_id = str(rule["voice_profile_id"])
-        terminal_profile, lineage = self.registry.trace_replacement_lineage(original_profile_id)
+        cached = self._lineages.get(original_profile_id)
+        if cached is None:
+            cached = self.registry.trace_replacement_lineage(original_profile_id)
+            if self._batch_project is not None:
+                self._lineages[original_profile_id] = cached
+        terminal_profile, lineage = cached
         resolved_profile_id = str(terminal_profile["id"])
 
         explanation_parts = [
@@ -372,6 +403,9 @@ class AssignmentResolver:
         scope: AssignmentScope,
         scope_key: str | None = None,
     ) -> list[dict[str, Any]]:
+        if self._batch_project == project_id:
+            key = scope_key.lower() if scope_key is not None else None
+            return self._rules.get((scope.value, key), [])
         if scope_key is not None:
             rows = self.db.fetchall(
                 """
@@ -397,10 +431,13 @@ class AssignmentResolver:
 
     def resolve_npc(self, project_id: str, npc_id: str) -> AssignmentResolution:
         """Resolve an NPC strictly through the 5-tier deterministic fallback hierarchy."""
-        npc_row = self.db.fetchone(
-            "SELECT * FROM npc WHERE project_id = ? AND id = ?",
-            (project_id, npc_id),
-        )
+        if self._batch_project == project_id:
+            npc_row = self._npcs.get(npc_id)
+        else:
+            npc_row = self.db.fetchone(
+                "SELECT * FROM npc WHERE project_id = ? AND id = ?",
+                (project_id, npc_id),
+            )
         if npc_row is None:
             raise KeyError(f"NPC {npc_id!r} not found in project {project_id!r}")
         npc = dict(npc_row)
@@ -458,7 +495,11 @@ class AssignmentResolver:
         archetype_rules = self._fetch_active_rules_by_scope(
             project_id, AssignmentScope.ARCHETYPE
         )
-        if archetype_rules and (race or sex or age_band or role):
+        # Legacy imports may carry a catalog ID instead of a four-part trait key.
+        hint = _normalize_token(factual_meta.get("archetype_hint")) or _normalize_token(
+            inferred_brief.get("archetype_id")
+        )
+        if archetype_rules and (race or sex or age_band or role or hint):
             best_rank: int | None = None
             ranked_matches: list[dict[str, Any]] = []
             for rule in archetype_rules:
@@ -469,6 +510,8 @@ class AssignmentResolver:
                     age_band=age_band,
                     role=role,
                 )
+                if rank is None and hint and hint == str(rule["scope_key"]).strip().lower():
+                    rank = 0
                 if rank is None:
                     continue
                 if best_rank is None or rank < best_rank:
@@ -595,12 +638,5 @@ class AssignmentResolver:
 
     def resolve_all_npcs(self, project_id: str) -> list[AssignmentResolution]:
         """Resolve every NPC in a project in deterministic speaker order."""
-        rows = self.db.fetchall(
-            """
-            SELECT id FROM npc
-            WHERE project_id = ?
-            ORDER BY game_flavor ASC, entity_type ASC, entity_id ASC, locale ASC, id ASC
-            """,
-            (project_id,),
-        )
-        return [self.resolve_npc(project_id, str(row["id"])) for row in rows]
+        reader = self.for_batch(project_id)
+        return [reader.resolve_npc(project_id, npc_id) for npc_id in reader._npcs]

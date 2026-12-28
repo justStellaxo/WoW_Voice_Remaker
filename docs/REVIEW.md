@@ -40,6 +40,18 @@ matching takes. A five-line regression test observes one synthesis and four
 cache hits. A two-quest export contains both files. A worker with another
 model identity leaves the pending jobs and their attempts untouched.
 
+The CPU comparison on 2026-12-28 used copies of one prepared project with
+32 distinct synthetic lines, one speaker and 12 available logical CPUs.
+Each run re-read the WAV and MP3 files and checked their SHA-256 digests.
+All 32 pairs were byte-identical across worker counts and passed QC without
+warnings. Times in seconds are single runs on a shared host.
+
+| Workers | Render | Master | QC | Total |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.27 | 36.80 | 11.30 | 53.36 |
+| 4 | 1.36 | 9.63 | 7.38 | 18.37 |
+| 8 | 1.99 | 10.59 | 3.72 | 16.30 |
+
 ## Export, packaging and installation
 
 The original validator accepted a modified file inventory and trusted manifest
@@ -364,3 +376,20 @@ an unranked manual selection and commits all decisions together. An injected
 failure during the second decision leaves both conflicts open. Newly enriched
 NPC fields record the contributing source. Old enrichment records without
 that attribution cannot be reconstructed from their current values alone.
+
+## Voice coverage and performance
+
+The coverage report used its own approximate assignment rules. It missed
+race and sex aliases, wildcard archetypes and retired profiles without a
+successor. The report now shares the render resolver, including support for
+explicit legacy archetype IDs. The explanation uses the project language
+unless another locale is requested. A mixed CSV is listed for each locale
+that contributed records.
+
+Batch readers load rules and NPCs once and follow each profile lineage once
+per pass. Retirement is visible on the next call. In a local synthetic
+benchmark of 2,000 speakers with three utterances each, SQLite tracing
+counted 17 statements for coverage and 10 for speaker assignment. Using the
+same resolver one speaker at a time took 14,007 and 14,001 statements,
+respectively. The regression test also verifies that results refresh after
+retiring a profile.

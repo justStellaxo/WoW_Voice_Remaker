@@ -8,6 +8,7 @@ import shutil
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from wow_voice_remaker import __version__
 from wow_voice_remaker.database import ProjectDatabase
@@ -147,8 +148,9 @@ def query_approved_export_records(
         (project_id, spec.game_flavor.value, locale),
     )
 
-    resolver = AssignmentResolver(db)
+    resolver = AssignmentResolver(db).for_batch(project_id)
     registry = VoiceRegistry(db)
+    resolved_profiles: dict[tuple[str | None, str], dict[str, Any] | None] = {}
 
     records: list[ExportRecord] = []
     missing_utterance_ids: list[str] = []
@@ -198,13 +200,21 @@ def query_approved_export_records(
         rev_id = str(approved_rev["id"])
         spoken_text = str(approved_rev["spoken_text"])
 
-        try:
-            resolution = resolver.resolve_utterance(project_id, utt_id)
-        except AssignmentResolutionError:
-            missing_utterance_ids.append(utt_id)
-            continue
-
-        profile = registry.get_profile(resolution.voice_profile_id)
+        npc_id = utt["npc_id"]
+        speaker_key = str(utt["speaker_key"])
+        identity = (npc_id, speaker_key)
+        if identity not in resolved_profiles:
+            try:
+                resolution = (
+                    resolver.resolve_npc(project_id, str(npc_id))
+                    if npc_id is not None
+                    else resolver.resolve_speaker_key_only(project_id, speaker_key)
+                )
+            except AssignmentResolutionError:
+                resolved_profiles[identity] = None
+            else:
+                resolved_profiles[identity] = registry.get_profile(resolution.voice_profile_id)
+        profile = resolved_profiles[identity]
         if profile is None or profile["project_id"] != project_id or not voice_is_eligible(profile):
             missing_utterance_ids.append(utt_id)
             continue

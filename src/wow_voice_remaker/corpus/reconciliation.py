@@ -28,6 +28,7 @@ from wow_voice_remaker.domain import (
     sha256_text,
     utc_now_iso,
 )
+from wow_voice_remaker.voices.assignment import AssignmentResolutionError, AssignmentResolver
 
 # Whitelisted NPC columns subject to explicit cross-source conflict detection & resolution.
 NPC_CONFLICT_FIELDS: tuple[str, ...] = (
@@ -1396,8 +1397,15 @@ def generate_coverage_report(
         src_clauses.append("game_flavor = ?")
         src_params.append(flavor_str)
     if locale_str is not None:
-        src_clauses.append("locale = ?")
-        src_params.append(locale_str)
+        # A mixed-language CSV can contain rows beyond its declared default locale.
+        src_clauses.append(
+            """(locale = ? OR id IN (
+                SELECT source_id FROM npc WHERE project_id = ? AND locale = ?
+                UNION SELECT effective_source_id FROM effective_utterance
+                WHERE project_id = ? AND locale = ?
+            ))"""
+        )
+        src_params.extend([locale_str, project_id, locale_str, project_id, locale_str])
     if source_id is not None:
         src_clauses.append("id = ?")
         src_params.append(source_id)
@@ -1476,34 +1484,13 @@ def generate_coverage_report(
         utt_params,
     )
 
-    # 4. Active voice assignments for this project
-    va_rows = db.fetchall(
-        """
-        SELECT scope_type, scope_key
-        FROM voice_assignment
-        WHERE project_id = ? AND active = 1
-        """,
+    # Resolve each speaker once using the same fallback and replacement rules as rendering.
+    assignments: dict[tuple[str | None, str], bool] = {}
+    has_rules = db.fetchone(
+        "SELECT 1 FROM voice_assignment WHERE project_id = ? AND active = 1 LIMIT 1",
         (project_id,),
-    )
-    exact_keys: set[str] = set()
-    named_keys: set[str] = set()
-    archetype_keys: set[str] = set()
-    race_sex_keys: set[str] = set()
-    has_narrator_fallback = False
-
-    for va in va_rows:
-        st = str(va["scope_type"]).strip().lower()
-        sk = str(va["scope_key"]).strip()
-        if st == "exact_npc":
-            exact_keys.add(sk)
-        elif st == "named_override":
-            named_keys.add(sk.lower())
-        elif st == "archetype":
-            archetype_keys.add(sk.lower())
-        elif st == "race_sex_baseline":
-            race_sex_keys.add(sk.lower())
-        elif st == "narrator":
-            has_narrator_fallback = True
+    ) is not None
+    resolver = AssignmentResolver(db).for_batch(project_id) if has_rules and utt_rows else None
 
     # 5. Latest utterance revisions per utterance
     rev_rows = db.fetchall(
@@ -1573,31 +1560,22 @@ def generate_coverage_report(
             ):
                 records_with_factual_race_sex += 1
 
-        # Voice assignment resolution check across all 5 scopes
-        speaker_str = str(utt["speaker_key"])
-        assigned = False
-        if speaker_str in exact_keys or (npc_id is not None and str(npc_id) in exact_keys):
-            assigned = True
-        elif npc is not None:
-            if str(npc["name"]).strip().lower() in named_keys:
-                assigned = True
-            else:
-                fmeta = _parse_json_dict(npc["factual_meta_json"])
-                ibrief = _parse_json_dict(npc["inferred_brief_json"])
-                arch_hint = str(
-                    fmeta.get("archetype_hint") or ibrief.get("archetype_id") or ""
-                ).strip().lower()
-                if arch_hint and arch_hint in archetype_keys:
-                    assigned = True
-                elif npc["race"] and npc["sex"]:
-                    r_val = str(npc["race"]).strip().lower()
-                    s_val = str(npc["sex"]).strip().lower()
-                    if f"{r_val}:{s_val}" in race_sex_keys or f"{r_val}_{s_val}" in race_sex_keys:
-                        assigned = True
-        if not assigned and has_narrator_fallback:
-            assigned = True
-        if assigned:
-            records_with_voice_assignment += 1
+        if resolver is not None:
+            speaker_key = str(utt["speaker_key"])
+            speaker = (npc_id, speaker_key)
+            if speaker not in assignments:
+                try:
+                    resolution = (
+                        resolver.resolve_npc(project_id, npc_id)
+                        if npc_id is not None
+                        else resolver.resolve_speaker_key_only(project_id, speaker_key)
+                    )
+                except AssignmentResolutionError:
+                    assignments[speaker] = False
+                else:
+                    assignments[speaker] = not resolution.needs_reassignment
+            if assignments[speaker]:
+                records_with_voice_assignment += 1
 
         # Revisions & dynamic exclusions
         latest_rev = latest_rev_by_utt.get(uid)

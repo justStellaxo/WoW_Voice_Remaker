@@ -82,11 +82,12 @@ class InvalidationPlanner:
             """,
             (project_id,),
         )
+        resolver = self.resolver.for_batch(project_id)
         npc_resolutions: dict[str, AssignmentResolution] = {}
         for row in npc_rows:
             npc_id = str(row["id"])
             try:
-                npc_resolutions[npc_id] = self.resolver.resolve_npc(project_id, npc_id)
+                npc_resolutions[npc_id] = resolver.resolve_npc(project_id, npc_id)
             except AssignmentResolutionError:
                 continue
 
@@ -108,7 +109,7 @@ class InvalidationPlanner:
                     utterance_resolutions[utt_id] = npc_resolutions[npc_id]
             else:
                 try:
-                    utterance_resolutions[utt_id] = self.resolver.resolve_speaker_key_only(
+                    utterance_resolutions[utt_id] = resolver.resolve_speaker_key_only(
                         project_id,
                         str(row["speaker_key"]),
                     )

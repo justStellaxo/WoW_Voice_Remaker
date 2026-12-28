@@ -1088,8 +1088,10 @@ class StudioService:
         """Resolve all NPCs in this project across the 5-tier deterministic fallback hierarchy."""
         return AssignmentResolver(self.db).resolve_all_npcs(self.project_id)
 
-    def explain_voice_assignment(self, speaker_key: str) -> AssignmentResolution:
-        """Explain how a canonical `speaker_key` resolves to its effective voice profile."""
+    def explain_voice_assignment(
+        self, speaker_key: str, *, locale: str | None = None
+    ) -> AssignmentResolution:
+        """Explain a speaker's voice using metadata in the chosen project language."""
         clean_key = speaker_key.strip().lower()
         parts = clean_key.split(":")
         resolver = AssignmentResolver(self.db)
@@ -1101,9 +1103,10 @@ class StudioService:
                   AND LOWER(game_flavor) = ?
                   AND LOWER(entity_type) = ?
                   AND entity_id = ?
+                  AND locale = ?
                 LIMIT 1
                 """,
-                (self.project_id, parts[0], parts[1], int(parts[2])),
+                (self.project_id, parts[0], parts[1], int(parts[2]), locale or self.config.locale),
             )
             if row is not None:
                 return resolver.resolve_npc(self.project_id, str(row["id"]))

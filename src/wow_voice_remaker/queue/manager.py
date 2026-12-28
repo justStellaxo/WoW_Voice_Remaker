@@ -352,6 +352,7 @@ class RenderQueueManager:
         now = utc_now_iso()
 
         with self.db.transaction():
+            resolver = self.resolver.for_batch(project_id) if rows else self.resolver
             for row in rows:
                 total_considered += 1
 
@@ -363,10 +364,10 @@ class RenderQueueManager:
                 if npc_id is not None:
                     resolution = npc_res_cache.get(npc_id)
                     if resolution is None:
-                        resolution = self.resolver.resolve_npc(project_id, npc_id)
+                        resolution = resolver.resolve_npc(project_id, npc_id)
                         npc_res_cache[npc_id] = resolution
                 else:
-                    resolution = self.resolver.resolve_speaker_key_only(
+                    resolution = resolver.resolve_speaker_key_only(
                         project_id, str(row["speaker_key"])
                     )
 
