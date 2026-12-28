@@ -153,6 +153,31 @@ class TestReviewState(unittest.TestCase):
         self.assertEqual(approved["approved_artifact_ids"], [third])
         self.assertEqual(self.svc.list_render_jobs()[0]["state"], "approved")
 
+    def test_preset_switch_rekeys_the_job_for_the_actual_delivery(self) -> None:
+        self.svc.approve_artifact(self._checked_delivery(), "listener")
+        (before,) = self.svc.list_render_jobs()
+        result = self.svc.master_succeeded_jobs("lossless_flac", force_remaster=True)
+        self.assertEqual(result["mastered_count"], 1, result)
+        (after,) = self.svc.list_render_jobs()
+        self.assertEqual(after["master_artifact_id"], before["master_artifact_id"])
+        self.assertEqual(after["mastering_preset_id"], "lossless_flac")
+        self.assertEqual(after["state"], "succeeded")
+        with self.subTest("original preset"):
+            self.assertEqual(self.svc.build_render_queue().created, 1)
+        with self.subTest("new preset"):
+            rebuild = self.svc.build_render_queue(mastering_preset_id="lossless_flac")
+            self.assertEqual((rebuild.cache_hits, rebuild.created), (1, 0))
+        self.assertNotEqual(before["cache_key"], after["cache_key"])
+
+    def test_an_old_mismatched_preset_key_cannot_hide_a_missing_delivery(self) -> None:
+        self.svc.master_succeeded_jobs()
+        self.svc.db.execute("UPDATE render_job SET mastering_preset_id='lossless_flac'")
+        rebuild = self.svc.build_render_queue()
+        self.assertEqual((rebuild.created, rebuild.cache_hits), (1, 0))
+        run = self.svc.run_render_queue()
+        self.assertEqual((run.cache_hits, run.succeeded), (1, 0))
+        self.assertEqual(self.svc.master_succeeded_jobs()["mastered_count"], 1)
+
     def test_qc_recheck_keeps_manual_override_record(self) -> None:
         aid = self.svc.master_succeeded_jobs()["delivery_artifact_ids"][0]
         self.svc.approve_artifact(aid, "listener", override_reason="Reviewed offline")

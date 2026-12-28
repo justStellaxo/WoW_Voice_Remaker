@@ -489,3 +489,12 @@ new work, drains outstanding calls, releases the affected leases and
 returns their attempts. Other providers' jobs stay pending. Tests include
 two simultaneous load failures and successful resumption of a one-attempt
 queue after fixing the provider.
+
+## Mastering preset changes
+
+Changing a delivery from MP3 to FLAC left the MP3 render key on the
+completed job. Rebuilding then skipped the absent MP3 and enqueued a
+duplicate FLAC. The delivery link, preset and canonical cache key now
+change in one transaction. A second check treats pre-existing mismatches
+as missing links while still allowing reuse of the verified master.
+Both cases were reproduced with FFmpeg and are covered by end-to-end tests.

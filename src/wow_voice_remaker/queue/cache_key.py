@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from wow_voice_remaker.domain import GameFlavor, canonical_json, sha256_text
+from wow_voice_remaker.domain import DeliveryPlan, GameFlavor, canonical_json, sha256_text
 
 
 def _require_non_empty_str(field_name: str, value: Any) -> str:
@@ -132,4 +132,35 @@ def compute_render_cache_key(inp: RenderCacheKeyInput) -> str:
     return sha256_text(canonical_json(inp.to_dict()))
 
 
-__all__ = ["RenderCacheKeyInput", "compute_render_cache_key"]
+def revision_cache_key(
+    *,
+    game_flavor: str,
+    locale: str,
+    spoken_text_sha256: str,
+    delivery: DeliveryPlan,
+    profile_hash: str,
+    provider_id: str,
+    model_revision: str,
+    generation_params: Mapping[str, Any],
+    preset_hash: str,
+) -> str:
+    """Derive the same acoustic identity at enqueue time and after a preset change."""
+    revision_hash = spoken_text_sha256
+    if delivery != DeliveryPlan():
+        revision_hash = sha256_text(canonical_json({
+            "spoken_text_sha256": spoken_text_sha256,
+            "delivery": delivery.to_dict(),
+        }))
+    return compute_render_cache_key(RenderCacheKeyInput(
+        game_flavor=game_flavor,
+        locale=locale,
+        utterance_revision_hash=revision_hash,
+        voice_profile_revision_hash=profile_hash,
+        tts_provider_id=provider_id,
+        tts_model_revision=model_revision,
+        generation_params=generation_params,
+        mastering_preset_hash=preset_hash,
+    ))
+
+
+__all__ = ["RenderCacheKeyInput", "compute_render_cache_key", "revision_cache_key"]

@@ -95,6 +95,7 @@ from wow_voice_remaker.qc.signal_qc import (
     SignalQCAnalyzer,
 )
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer
+from wow_voice_remaker.queue.cache_key import revision_cache_key
 from wow_voice_remaker.queue.manager import (
     QueueBuildReport,
     QueueRunReport,
@@ -1370,11 +1371,17 @@ class StudioService:
                 rj.id AS job_id,
                 rj.mastering_preset_id AS mastering_preset_id,
                 rj.master_artifact_id AS master_artifact_id,
-                rj.delivery_artifact_id, rj.state,
+                rj.delivery_artifact_id, rj.state, rj.cache_key,
+                rj.provider_id, rj.model_revision, rj.generation_params_json,
+                ur.spoken_text_sha256, ur.delivery_plan_json, vp.profile_revision_hash,
+                u.game_flavor, u.locale,
                 a.rel_path AS master_rel_path,
                 a.sha256 AS master_sha256
             FROM render_job rj
             JOIN artifact a ON a.id = rj.master_artifact_id AND a.project_id = rj.project_id
+            JOIN current_utterance_revision ur ON ur.id = rj.utterance_revision_id
+            JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = rj.project_id
+            JOIN voice_profile vp ON vp.id = rj.voice_profile_id AND vp.project_id = rj.project_id
             WHERE rj.project_id = ? AND a.kind = 'masters'
               AND rj.state IN ({placeholders})
               AND rj.master_artifact_id IS NOT NULL
@@ -1455,6 +1462,20 @@ class StudioService:
                     if current is None:
                         errors.append({"job_id": jid, "error": "Job changed while mastering"})
                         continue
+                    cache_key = snapshot["cache_key"]
+                    if override_preset and snapshot["mastering_preset_id"] != res.preset_id:
+                        cache_key = revision_cache_key(
+                            game_flavor=snapshot["game_flavor"], locale=snapshot["locale"],
+                            spoken_text_sha256=snapshot["spoken_text_sha256"],
+                            delivery=DeliveryPlan.from_dict(
+                                json.loads(snapshot["delivery_plan_json"] or "{}")
+                            ),
+                            profile_hash=snapshot["profile_revision_hash"],
+                            provider_id=snapshot["provider_id"],
+                            model_revision=snapshot["model_revision"],
+                            generation_params=json.loads(snapshot["generation_params_json"]),
+                            preset_hash=override_preset.preset_hash,
+                        )
                     stored = self._artifact_store.store_file("delivery", out_file, ext=res.format)
                     art_id = f"art-{uuid.uuid4().hex[:16]}"
                     self.db.execute(
@@ -1485,11 +1506,12 @@ class StudioService:
                         UPDATE render_job
                         SET delivery_artifact_id = ?,
                             mastering_preset_id = ?,
+                            cache_key = ?,
                             state = ?,
                             updated_at = ?
                         WHERE id = ?
                         """,
-                        (art_id, res.preset_id, JobState.SUCCEEDED.value, now, jid),
+                        (art_id, res.preset_id, cache_key, JobState.SUCCEEDED.value, now, jid),
                     )
                     delivery_artifact_ids.append(art_id)
 

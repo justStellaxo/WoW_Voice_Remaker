@@ -23,14 +23,10 @@ from wow_voice_remaker.domain import (
     SecurityError,
     WorkerError,
     canonical_json,
-    sha256_text,
     utc_now_iso,
 )
 from wow_voice_remaker.providers.contracts import SynthesisRequest, SynthesisResult, TTSProvider
-from wow_voice_remaker.queue.cache_key import (
-    RenderCacheKeyInput,
-    compute_render_cache_key,
-)
+from wow_voice_remaker.queue.cache_key import revision_cache_key
 from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
@@ -193,6 +189,7 @@ class RenderQueueManager:
         profile_id: str,
         delivery: DeliveryPlan,
         revision_id: str | None = None,
+        preset_id: str | None = None,
     ) -> str | None:
         """Find a verified master, optionally requiring a link to this exact revision."""
         rows = self.db.execute(
@@ -204,12 +201,13 @@ class RenderQueueManager:
             WHERE rj.project_id = ? AND rj.cache_key = ?
               AND rj.voice_profile_id = ?
               AND (? IS NULL OR rj.utterance_revision_id = ?)
+              AND (? IS NULL OR rj.mastering_preset_id = ?)
               AND rj.state IN (?, ?) AND a.kind = 'masters'
               AND a.approval_status != ?
             ORDER BY rj.updated_at DESC, rj.id DESC
             """,
             (
-                project_id, cache_key, profile_id, revision_id, revision_id,
+                project_id, cache_key, profile_id, revision_id, revision_id, preset_id, preset_id,
                 JobState.APPROVED.value, JobState.SUCCEEDED.value, ApprovalStatus.REJECTED.value,
             ),
         )
@@ -388,31 +386,24 @@ class RenderQueueManager:
                     continue
 
                 revision_id = str(row["revision_id"])
-                revision_hash = str(row["spoken_text_sha256"])
                 delivery = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
-                if delivery != DeliveryPlan():
-                    revision_hash = sha256_text(canonical_json({
-                        "spoken_text_sha256": revision_hash,
-                        "delivery": delivery.to_dict(),
-                    }))
-
-                cache_key_input = RenderCacheKeyInput(
+                cache_key = revision_cache_key(
                     game_flavor=str(row["game_flavor"]),
                     locale=str(row["locale"]),
-                    utterance_revision_hash=revision_hash,
-                    voice_profile_revision_hash=str(profile["profile_revision_hash"]),
-                    tts_provider_id=clean_provider,
-                    tts_model_revision=clean_model_rev,
+                    spoken_text_sha256=str(row["spoken_text_sha256"]),
+                    delivery=delivery,
+                    profile_hash=str(profile["profile_revision_hash"]),
+                    provider_id=clean_provider,
+                    model_revision=clean_model_rev,
                     generation_params=norm_gen_params,
-                    mastering_preset_hash=clean_preset_hash,
+                    preset_hash=clean_preset_hash,
                 )
-                cache_key = compute_render_cache_key(cache_key_input)
 
                 # Every revision needs its own job for approval and export, even
                 # when synthesis can reuse another revision's master later.
                 if self._find_intact_cached_master_artifact(
                     project_id, cache_key, profile_id=profile_id,
-                    revision_id=revision_id, delivery=delivery,
+                    revision_id=revision_id, delivery=delivery, preset_id=clean_preset_id,
                 ) is not None:
                     cache_hits += 1
                     continue
