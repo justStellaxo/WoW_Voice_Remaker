@@ -155,10 +155,11 @@ wow-voice-remaker init-db
 wow-voice-remaker list-models
 ```
 
-Start the Electron desktop app locally (or download prebuilt Windows `.exe` / Linux `.AppImage` / `.deb` / macOS `.dmg` installers from GitHub Releases):
+To start the [Electron app](desktop/README.md) from source, use Node.js
+22.12 or newer and install its locked dependencies.
 
 ```bash
-cd desktop && npm install && npm start
+cd desktop && npm ci && npm start
 ```
 
 Or install the optional PySide6 shell:

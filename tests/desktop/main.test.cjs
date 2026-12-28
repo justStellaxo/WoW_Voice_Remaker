@@ -17,8 +17,20 @@ async function boot(options) {
   return s;
 }
 
+test("an unsandboxed launcher cannot start the local API or renderer", async () => {
+  const s = studio({ platform: "linux", sandboxDisabled: true });
+  const quit = once(s.app, "quit");
+  await assert.rejects(s.loadedWindow, /requires the Electron sandbox/);
+  await quit;
+  s.app.emit("activate");
+  await nextTurn();
+  assert.equal(s.children.length, 0);
+  assert.equal(s.windows.size, 0);
+});
+
 test("activate while launching creates one backend and one window", async () => {
   const s = studio();
+  assert.equal(s.app.sandboxEnabled, true);
   await nextTurn();
   s.app.emit("activate");
   await nextTurn();

@@ -12,6 +12,10 @@ const BACKEND_BOOT_TIMEOUT_MS = 15000;
 const BACKEND_STOP_TIMEOUT_MS = 3000;
 const STUDIO_PAGE = path.join(__dirname, "renderer", "index.html");
 const STUDIO_URL = pathToFileURL(STUDIO_PAGE).href;
+// Some AppImage launchers add a fallback flag when Linux user namespaces
+// are unavailable. Never open a renderer or a local API in that mode.
+const sandboxDisabled = app.commandLine.hasSwitch("no-sandbox");
+if (!sandboxDisabled) app.enableSandbox();
 
 let mainWindow = null;
 let backend = null;
@@ -381,7 +385,7 @@ function createMainWindow() {
 }
 
 function openStudio() {
-  if (quitting || mainWindow || opening) return;
+  if (sandboxDisabled || quitting || mainWindow || opening) return;
   opening = (async () => {
     if (backend?.stopping) await backend.exited;
     if (!backendConnection) await startBackend();
@@ -395,6 +399,15 @@ function openStudio() {
 }
 
 app.whenReady().then(() => {
+  if (sandboxDisabled) {
+    dialog.showErrorBox(
+      "WOW Voice Remaker — Sandbox unavailable",
+      "Studio requires the Electron sandbox. On Linux, use the installed Debian package " +
+      "or a system that supports sandboxed AppImages."
+    );
+    app.quit();
+    return;
+  }
   registerIpcHandlers();
   openStudio();
 });

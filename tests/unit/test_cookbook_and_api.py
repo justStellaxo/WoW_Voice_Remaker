@@ -886,6 +886,14 @@ class TestDesktopAndReleaseConfig(unittest.TestCase):
             self.assertIn(script_key, pkg["scripts"])
         self.assertIn("electron", pkg["devDependencies"])
         self.assertIn("electron-builder", pkg["devDependencies"])
+        lock_path = REPO_ROOT / "desktop" / "package-lock.json"
+        locked = json.loads(lock_path.read_text(encoding="utf-8"))["packages"]
+        self.assertEqual(locked[""]["devDependencies"], pkg["devDependencies"])
+        for package, version in pkg["devDependencies"].items():
+            self.assertEqual(locked[f"node_modules/{package}"]["version"], version)
+        for command, script in pkg["scripts"].items():
+            if command == "pack" or command.startswith("dist"):
+                self.assertIn("--publish never", script)
 
         builder_path = REPO_ROOT / "desktop" / "electron-builder.yml"
         self.assertTrue(builder_path.is_file())
@@ -906,6 +914,18 @@ class TestDesktopAndReleaseConfig(unittest.TestCase):
             self.assertEqual(parsed["productName"], "WOW Voice Remaker")
             self.assertFalse(parsed["nsis"]["oneClick"])
             self.assertTrue(parsed["nsis"]["allowToChangeInstallationDirectory"])
+            self.assertEqual(parsed["appImage"]["executableArgs"], [])
+            self.assertIn("ffmpeg", parsed["deb"]["depends"])
+            self.assertIn("python3 (>= 3.11)", parsed["deb"]["depends"])
+            resources = {r["to"]: r["filter"] for r in parsed["extraResources"]}
+            self.assertEqual(resources["backend/src"], ["wow_voice_remaker/**/*.py"])
+            self.assertCountEqual(resources["backend/recipes"], [
+                "models.json", "archetypes.json", "sample_pronunciations.json",
+                "cookbook_presets.json",
+            ])
+            self.assertCountEqual(resources["backend/fixtures"], [
+                "bakeoff_eval/eval_corpus.json", "bakeoff_eval/entity_watchlist.json",
+            ])
 
     def test_desktop_js_security_invariants(self) -> None:
         main_js = (REPO_ROOT / "desktop" / "main.js").read_text(encoding="utf-8")

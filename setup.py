@@ -9,5 +9,13 @@ assets = {
 setup(
     packages=[*find_packages(where="src"), *assets],
     package_dir={"": "src", **assets},
-    package_data={package: ["*.json"] for package in assets},
+    include_package_data=False,
+    package_data={
+        "wow_voice_remaker._data.recipes": [
+            "archetypes.json", "cookbook_presets.json", "models.json", "sample_pronunciations.json",
+        ],
+        "wow_voice_remaker._data.fixtures.bakeoff_eval": [
+            "entity_watchlist.json", "eval_corpus.json",
+        ],
+    },
 )

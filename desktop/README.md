@@ -10,7 +10,7 @@ Sleek, local-first desktop frontend for **WOW Voice Remaker**, pairing an **Odys
 
 ## Prerequisites
 
-- **Node.js 20+** (Node 22 LTS recommended)
+- **Node.js 22.12+** for development and builds. CI uses Node.js 24.
 - **Python 3.11+** on `PATH` (or override via `WVR_PYTHON=/path/to/python3`)
 - **FFmpeg & FFprobe** on `PATH` for audio mastering and signal QC
 
@@ -18,7 +18,7 @@ Sleek, local-first desktop frontend for **WOW Voice Remaker**, pairing an **Odys
 
 ```bash
 cd desktop
-npm install
+npm ci
 npm start
 ```
 
@@ -31,6 +31,10 @@ install their isolated test dependencies with
 `node --test tests/desktop/*.test.cjs`. These tests use jsdom and the
 real Python loopback service. They write to temporary workspaces and
 simulate the AddOns folder.
+
+On a desktop machine, `npm run test:native` from `desktop/` launches a
+temporary Electron profile, checks the renderer process, loads the model
+catalog through the preload bridge and closes the app. No models are loaded.
 
 ## Correcting a script
 
@@ -50,7 +54,16 @@ npm run dist:linux # Linux AppImage + .deb packages
 npm run dist:mac   # macOS disk image (.dmg)
 ```
 
-Installers are written to `desktop/dist/`. The release workflow verifies matching Python, desktop and tag versions. It publishes only after all platform builds succeed. For a manual build, leave the tag empty to skip publication or specify an existing version tag to build that exact revision.
+Installers are written to `desktop/dist/`. All local build commands disable
+publication. The release workflow verifies matching Python, desktop and tag
+versions and publishes only after every platform build succeeds. A manual run
+with an empty tag builds without publishing. For a tagged release, select an
+existing tag containing the lockfile and matching package versions.
+
+The Debian package declares Python 3.11+ and FFmpeg as dependencies.
+On Linux systems that restrict user namespaces, use the installed Debian
+package. The AppImage launcher can request an unsandboxed fallback under
+those restrictions. Studio refuses to open the API or renderer in that mode.
 
 ## Security & Licensing Guarantees
 

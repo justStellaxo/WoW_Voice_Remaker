@@ -668,3 +668,27 @@ the CLI and project API with the substitute recognizer. It returns one match
 and one mismatch. Empty selections, unchanged transcribed clips and a
 damaged file do not start a worker. Desktop tests check the single-use
 selection, workspace switch and literal display of recognized text.
+
+## Installer contents and startup
+
+The original Linux bundle copied six extra local test files, including a
+sample WAV, metadata and unrelated JSON. The wheel also copied extra JSON
+files. The corrected builds include the Python package sources, four
+catalogs and two evaluation files. The Electron archive holds only the
+entry point, preload, three renderer files and its package metadata.
+
+A local Linux build produced both an AppImage and a Debian package. Each
+extracted backend had 108 files at this revision, with byte-for-byte matches
+against the source. Both copies of the packaged desktop code passed 17 tests
+with simulated native windows and a real Python process, including the
+temporary AddOns installation. The isolated wheel install and synthetic
+bake-off also passed. The host refused a native unpacked Linux launch because
+the Chromium sandbox helper lacked the permissions of an installed package.
+
+Electron 35 was outside the [supported release lines](https://www.electronjs.org/docs/latest/tutorial/electron-timelines).
+The locked Electron 45 build needs Node 22.12 or newer. Local build commands
+[disable publication](https://www.electron.build/v26/docs/publish/).
+The Debian installer includes Python and FFmpeg in its dependency list. The
+AppImage desktop command no longer requests an unsandboxed process. Studio
+[enables sandboxing before ready](https://www.electronjs.org/docs/latest/tutorial/sandbox)
+and declines to start the API or renderer when the launcher disables it.

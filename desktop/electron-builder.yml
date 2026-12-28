@@ -6,19 +6,27 @@ directories:
 files:
   - "main.js"
   - "preload.js"
-  - "renderer/**/*"
+  - "renderer/app.js"
+  - "renderer/index.html"
+  - "renderer/styles.css"
   - "package.json"
 extraResources:
   - from: "../src"
     to: "backend/src"
     filter:
-      - "**/*"
-      - "!**/__pycache__/**"
-      - "!**/*.pyc"
+      - "wow_voice_remaker/**/*.py"
   - from: "../recipes"
     to: "backend/recipes"
+    filter:
+      - "archetypes.json"
+      - "cookbook_presets.json"
+      - "models.json"
+      - "sample_pronunciations.json"
   - from: "../fixtures"
     to: "backend/fixtures"
+    filter:
+      - "bakeoff_eval/entity_watchlist.json"
+      - "bakeoff_eval/eval_corpus.json"
 win:
   target:
     - target: "nsis"
@@ -32,12 +40,29 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: "WOW Voice Remaker"
 linux:
+  syncDesktopName: true
   target:
     - "AppImage"
     - "deb"
   category: "AudioVideo"
   maintainer: "WOW Voice Remaker Contributors <noreply@users.noreply.github.com>"
   artifactName: "WOW-Voice-Remaker-${version}-${arch}.${ext}"
+appImage:
+  # Override the builder's default arguments for the desktop launcher.
+  executableArgs: []
+deb:
+  depends:
+    - "libgtk-3-0"
+    - "libnotify4"
+    - "libnss3"
+    - "libxss1"
+    - "libxtst6"
+    - "xdg-utils"
+    - "libatspi2.0-0"
+    - "libuuid1"
+    - "libsecret-1-0"
+    - "python3 (>= 3.11)"
+    - "ffmpeg"
 mac:
   target:
     - target: "dmg"

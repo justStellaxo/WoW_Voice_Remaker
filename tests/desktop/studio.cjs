@@ -9,10 +9,14 @@ const { PassThrough } = require("node:stream");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
-const desktop = path.resolve(__dirname, "../../desktop");
+const desktop = process.env.WVR_TEST_DESKTOP || path.resolve(__dirname, "../../desktop");
+const backend = process.env.WVR_TEST_BACKEND || path.resolve(desktop, "..");
 const page = pathToFileURL(path.join(desktop, "renderer", "index.html")).href;
 
-function studio({ platform = "darwin", launch, http, resourcesPath, env = {} } = {}) {
+function studio({
+  platform = "darwin", launch, http, resourcesPath, env = {}, sandboxDisabled = false
+} = {}) {
+  if (!resourcesPath && process.env.WVR_TEST_BACKEND) resourcesPath = path.dirname(backend);
   const app = new EventEmitter();
   const windows = new Set();
   const children = [];
@@ -24,6 +28,8 @@ function studio({ platform = "darwin", launch, http, resourcesPath, env = {} } =
   const loaded = new EventEmitter();
   const loadedWindow = once(loaded, "window").then(([win]) => win);
   app.isPackaged = Boolean(resourcesPath);
+  app.commandLine = { hasSwitch(name) { return name === "no-sandbox" && sandboxDisabled; } };
+  app.enableSandbox = () => { app.sandboxEnabled = true; };
   app.whenReady = () => Promise.resolve();
   app.isReady = () => true;
   app.getVersion = () => "test";
@@ -116,7 +122,7 @@ async function packagedStudio(t) {
   const resourcesPath = path.join(temp, "resources");
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   for (const folder of ["src/wow_voice_remaker", "fixtures", "recipes"]) {
-    fs.cpSync(path.resolve(desktop, "..", folder), path.join(resourcesPath, "backend", folder), {
+    fs.cpSync(path.join(backend, folder), path.join(resourcesPath, "backend", folder), {
       recursive: true, filter: (name) => path.basename(name) !== "__pycache__",
     });
   }

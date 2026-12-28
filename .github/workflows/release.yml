@@ -136,20 +136,15 @@ jobs:
         with:
           ref: ${{ needs.verify-core.outputs.revision }}
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Install Electron dependencies
         working-directory: desktop
         shell: bash
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Build platform installer (${{ matrix.script }})
         working-directory: desktop
@@ -157,6 +152,17 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run ${{ matrix.script }}
+
+      - name: Test the packaged backend, preload and renderer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm ci --prefix tests/desktop --ignore-scripts --no-audit --no-fund
+          resources="$PWD/desktop/dist/linux-unpacked/resources"
+          ./desktop/node_modules/.bin/asar extract "$resources/app.asar" "$RUNNER_TEMP/desktop"
+          WVR_TEST_DESKTOP="$RUNNER_TEMP/desktop" WVR_TEST_BACKEND="$resources/backend" \
+            node --test tests/desktop/*.test.cjs
 
       - name: Upload Electron installer artifacts
         uses: actions/upload-artifact@v4

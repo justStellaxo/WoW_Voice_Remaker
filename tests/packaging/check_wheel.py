@@ -36,9 +36,19 @@ def main() -> None:
             assert studio.list_utterances() == []
         assert load_archetypes()
         assert load_pronunciations()
-        fixtures = find_repo_root() / "fixtures" / "bakeoff_eval"
-        for name in ("eval_corpus.json", "entity_watchlist.json"):
-            assert json.loads((fixtures / name).read_text(encoding="utf-8")), name
+        assets = find_repo_root()
+        expected = {
+            "fixtures/bakeoff_eval/eval_corpus.json",
+            "fixtures/bakeoff_eval/entity_watchlist.json",
+            "recipes/models.json",
+            "recipes/archetypes.json",
+            "recipes/cookbook_presets.json",
+            "recipes/sample_pronunciations.json",
+        }
+        files = {path.relative_to(assets).as_posix() for path in assets.rglob("*.json")}
+        assert files == expected, files ^ expected
+        for name in sorted(expected):
+            assert json.loads((assets / name).read_text(encoding="utf-8")), name
 
 
 if __name__ == "__main__":
