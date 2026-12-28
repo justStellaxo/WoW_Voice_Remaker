@@ -7,7 +7,10 @@ it, checks it and derives the culture of one speaker from facts the source conta
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -452,6 +455,38 @@ def load_catalog(path: Path | str | None = None) -> CultureCatalog:
     return _load_cached(file_path.resolve(), stat.st_mtime_ns, stat.st_size)
 
 
+def with_way_of_speaking(
+    payload: Mapping[str, Any], culture_id: str, *, accent: str | None = None,
+    rhythm: str | None = None,
+) -> dict[str, Any]:
+    """Return catalog data with a new accent or rhythm sentence for one culture."""
+    changes = {
+        key: " ".join(text.split()) for key, text in (("accent", accent), ("rhythm", rhythm))
+        if text is not None
+    }
+    if not changes or not all(changes.values()):
+        raise ValueError("Enter a new accent or rhythm sentence")
+    entries = [
+        {**entry, **changes} if entry.get("id") == culture_id else entry
+        for entry in payload["cultures"]
+    ]
+    if all(entry.get("id") != culture_id for entry in entries):
+        raise KeyError(f"Unknown speech culture: {culture_id!r}")
+    return {**payload, "cultures": entries}
+
+
+def write_catalog_json(path: Path, payload: Mapping[str, Any]) -> None:
+    """Replace a catalog file in one step, so readers never see half of it."""
+    tmp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def project_catalog_path(db_path: Path | str) -> Path:
     """The project's own copy keeps its casting stable when the studio is updated."""
     return Path(db_path).parent / CATALOG_FILE
@@ -481,4 +516,6 @@ __all__ = [
     "place_key",
     "project_catalog_path",
     "read_catalog_json",
+    "with_way_of_speaking",
+    "write_catalog_json",
 ]

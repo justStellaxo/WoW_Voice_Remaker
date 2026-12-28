@@ -282,9 +282,11 @@ def _match_archetype_specificity(
 class AssignmentResolver:
     """Deterministic fallback resolver for NPC and utterance voice assignment."""
 
-    def __init__(self, db: ProjectDatabase) -> None:
+    def __init__(self, db: ProjectDatabase, catalog: CultureCatalog | None = None) -> None:
         self.db = db
         self.registry = VoiceRegistry(db)
+        # Set to resolve with a catalog that is not saved in the project yet.
+        self._catalog = catalog
         self._batch_project: str | None = None
         self._npcs: dict[str, dict[str, Any]] = {}
         self._rules: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
@@ -293,7 +295,7 @@ class AssignmentResolver:
 
     def for_batch(self, project_id: str) -> AssignmentResolver:
         """Return a short-lived reader for one pass. Never cache across workspace edits."""
-        reader = AssignmentResolver(self.db)
+        reader = AssignmentResolver(self.db, self._catalog)
         reader._batch_project = project_id
         for rule in self.list_assignments(project_id):
             scope = str(rule["scope_type"])
@@ -510,7 +512,7 @@ class AssignmentResolver:
         for rule in rules:
             culture_id, sex, age_band, role = str(rule["scope_key"]).split(":")
             grouped.setdefault((culture_id, sex), []).append((age_band, role, rule))
-        index = (load_project_catalog(self.db.db_path), grouped)
+        index = (self._catalog or load_project_catalog(self.db.db_path), grouped)
         if self._batch_project is not None:
             self._culture_index = index
         return index

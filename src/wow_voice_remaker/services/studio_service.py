@@ -121,6 +121,8 @@ from wow_voice_remaker.text.normalizer import TextPreparationService
 from wow_voice_remaker.text.pronunciation import PronunciationDictionary, PronunciationEntry
 from wow_voice_remaker.text.wow_tokens import analyze_tokens
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.culture_casting import CultureCasting
+from wow_voice_remaker.voices.cultures import CATALOG_FILE
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
@@ -1066,6 +1068,53 @@ class StudioService:
             reviewed_by=reviewed_by,
         )
 
+    def _culture_casting(self) -> CultureCasting:
+        own = self._recipes_dir / CATALOG_FILE if self._recipes_dir is not None else None
+        return CultureCasting(
+            self.db, self.project_id,
+            shipped_catalog=own if own is not None and own.is_file() else None,
+        )
+
+    def seed_cultures(
+        self,
+        *,
+        catalog_path: Path | str | None = None,
+        use_shipped: bool = False,
+        cultures: Sequence[str] | None = None,
+        used_only: bool = False,
+        provider_id: str | None = None,
+        model_revision: str | None = None,
+        auto_approve: bool = False,
+        reviewed_by: str = "system",
+        preview: bool = False,
+    ) -> dict[str, Any]:
+        """Add or update voices per speech culture. A preview reports and changes nothing."""
+        provider_id, model_revision = self._tts_identity(provider_id, model_revision)
+        return self._culture_casting().seed(
+            catalog_path=catalog_path, use_shipped=use_shipped, cultures=cultures,
+            used_only=used_only, provider_id=provider_id, model_revision=model_revision,
+            auto_approve=auto_approve, reviewed_by=reviewed_by, preview=preview,
+        )
+
+    def set_culture_speech(
+        self, culture_id: str, *, accent: str | None = None, rhythm: str | None = None,
+        preview: bool = False,
+    ) -> dict[str, Any]:
+        """Change the accent or rhythm shared by all voices of a culture."""
+        return self._culture_casting().set_way_of_speaking(
+            culture_id, accent=accent, rhythm=rhythm, preview=preview
+        )
+
+    def culture_overview(self) -> dict[str, Any]:
+        """List speech cultures with their speakers, lines and voices."""
+        return self._culture_casting().overview(
+            game_flavor=self.config.game_flavor.value, locale=self.config.locale
+        )
+
+    def explain_culture(self, speaker_key: str) -> dict[str, Any]:
+        """Explain which speech culture one speaker has and why."""
+        return self._culture_casting().explain(speaker_key, locale=self.config.locale)
+
     def list_voice_profiles(
         self,
         *,
@@ -1170,7 +1219,7 @@ class StudioService:
         reason: str = "",
         assigned_by: str = "system",
     ) -> str:
-        """Create an active voice assignment rule at one of the 5 precedence scopes."""
+        """Create an active voice assignment rule at one of the precedence scopes."""
         with self.db.transaction():
             rule_id = AssignmentResolver(self.db).add_assignment(
                 self.project_id,
@@ -1189,7 +1238,7 @@ class StudioService:
             return rule_id
 
     def assign_voices(self) -> list[AssignmentResolution]:
-        """Resolve all NPCs in this project across the 5-tier deterministic fallback hierarchy."""
+        """Resolve all NPCs in this project across the deterministic precedence tiers."""
         return AssignmentResolver(self.db).resolve_all_npcs(self.project_id)
 
     def explain_voice_assignment(
