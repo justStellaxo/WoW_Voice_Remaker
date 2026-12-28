@@ -16,6 +16,7 @@ from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
     AssignmentScope,
+    ConfigError,
     CreationMethod,
     GameFlavor,
     JobState,
@@ -339,6 +340,61 @@ class TestRenderQueue(unittest.TestCase):
         waiting = self.queue.list_jobs(self.project_id, state=JobState.PENDING)
         self.assertEqual(len(waiting), 2)
         self.assertTrue(all(j["attempt_count"] == 0 for j in waiting))
+
+    def test_model_load_failure_does_not_consume_entire_queue(self) -> None:
+        for i in range(4):
+            self._add_utterance(f"u{i}", f"Line {i}.")
+        self._build_default(max_attempts=1)
+
+        def unavailable(request, _):
+            request.output_wav_path.write_bytes(b"partial output")
+            raise WorkerError("E_MODEL_LOAD", "unavailable weights")
+
+        provider = _ScriptedTTSProvider(unavailable)
+        with self.assertRaisesRegex(ConfigError, "E_MODEL_LOAD"):
+            self.queue.run_batch(self.project_id, provider)
+        self.assertEqual(len(provider.calls), 1)
+        self.assertFalse(provider.calls[0].output_wav_path.exists())
+        pending = self.queue.list_jobs(self.project_id, state=JobState.PENDING)
+        self.assertEqual(len(pending), 4)
+        self.assertTrue(all(j["attempt_count"] == 0 and not j["lease_owner"] for j in pending))
+        run = self.queue.run_batch(self.project_id, _ScriptedTTSProvider())
+        self.assertEqual((run.succeeded, run.failed), (4, 0))
+
+    def test_mixed_queue_filters_other_models_before_limiting_the_batch(self) -> None:
+        self._add_utterance("u1", "For the watch.")
+        for i in range(30):
+            self._build_default(provider_id=f"other-engine-{i}")
+        self._build_default()
+        self.db.execute(
+            "UPDATE render_job SET created_at='2001-01-01' WHERE provider_id LIKE 'other-%'"
+        )
+        with patch.object(
+            self.queue, "_select_pending_batch", wraps=self.queue._select_pending_batch
+        ) as select:
+            result = self.queue.run_batch(self.project_id, _ScriptedTTSProvider(), max_jobs=1)
+        self.assertEqual(result.succeeded, 1)
+        self.assertLessEqual(select.call_count, 2)
+        self.assertEqual(len(self.queue.list_jobs(self.project_id, state=JobState.PENDING)), 30)
+
+    def test_parallel_load_errors_drain_running_work_and_leave_rest_pending(self) -> None:
+        for i in range(6):
+            self._add_utterance(f"u{i}", f"Line {i}.")
+        self._build_default()
+        barrier = threading.Barrier(2, timeout=5)
+
+        def unavailable(request, _):
+            barrier.wait()
+            raise WorkerError("E_MODEL_LOAD", "unavailable weights")
+
+        a = _ScriptedTTSProvider(unavailable)
+        b = _ScriptedTTSProvider(unavailable)
+        with self.assertRaisesRegex(ConfigError, "E_MODEL_LOAD"):
+            self.queue.run_batch(self.project_id, a, additional_providers=[b])
+        self.assertEqual((len(a.calls), len(b.calls)), (1, 1))
+        pending = self.queue.list_jobs(self.project_id, state=JobState.PENDING)
+        self.assertEqual(len(pending), 6)
+        self.assertTrue(all(j["attempt_count"] == 0 and not j["lease_owner"] for j in pending))
 
     def test_two_runners_do_not_lease_the_same_audio_at_once(self) -> None:
         for i in range(2):

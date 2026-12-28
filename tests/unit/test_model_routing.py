@@ -116,7 +116,45 @@ class TestModelRouting(unittest.TestCase):
             self.assertEqual(self.svc.run_render_queue().processed, 0)
             self._build()
             self.assertEqual(self.svc.run_render_queue(max_jobs=0).processed, 0)
+            self.assertTrue(self.svc.run_render_queue(should_pause=lambda: True).paused)
             start.assert_not_called()
+
+    def test_other_provider_jobs_do_not_require_the_selected_runtime(self) -> None:
+        self.svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+        self.svc.build_render_queue(provider_id="synthetic-tts-local")
+        with (
+            patch("wow_voice_remaker.services.studio_service.local_tts_session") as start,
+            self.assertRaisesRegex(ValueError, "No pending job matches"),
+        ):
+            self.svc.run_render_queue()
+        start.assert_not_called()
+        (job,) = self.svc.list_render_jobs()
+        self.assertEqual((job["state"], job["attempt_count"]), ("pending", 0))
+
+    def test_lazy_model_load_failure_releases_attempt_and_process(self) -> None:
+        self._build()
+        self._install_fixture()
+        (self.tmp / "ming_tts.py").write_text(
+            'raise ImportError("missing runtime fixture")\n', encoding="utf-8"
+        )
+        python_path = os.pathsep.join([str(self.tmp), os.environ.get("PYTHONPATH", "")])
+        spec = worker_spec(self.engine)
+        assert spec
+        with (
+            patch.dict(os.environ, {"PYTHONPATH": python_path}),
+            patch("wow_voice_remaker.workers.local_models.NvidiaSmiGpuProbe",
+                  return_value=MockGpuProbe()),
+            patch.object(LocalWorkerSpec, "command",
+                         return_value=[sys.executable, "-m", spec.default_module, *spec.args]),
+            self.assertRaisesRegex(ConfigError, "E_MODEL_LOAD"),
+        ):
+            self.svc.run_render_queue_subprocess(models_root=self.tmp / "models")
+        (job,) = self.svc.list_render_jobs()
+        self.assertEqual((job["state"], job["attempt_count"]), ("pending", 0))
+        self.assertEqual(job["error_code"], "E_MODEL_LOAD")
+        self.assertIsNone(job["lease_owner"])
+        self.assertIsNone(job["lease_expires_at"])
+        self.assertFalse(self.svc.db.fetchall("SELECT * FROM artifact"))
 
     def test_unavailable_models_or_devices_leave_attempts_untouched(self) -> None:
         self._build()

@@ -16,6 +16,7 @@ from wow_voice_remaker.audio.worker_wav import verify_synthesis_result
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
+    ConfigError,
     DeliveryPlan,
     JobState,
     QCStatus,
@@ -30,6 +31,7 @@ from wow_voice_remaker.queue.cache_key import (
     RenderCacheKeyInput,
     compute_render_cache_key,
 )
+from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
@@ -563,12 +565,15 @@ class RenderQueueManager:
         *,
         limit: int,
         exclude_job_ids: set[str],
+        identity: tuple[str, str] | None = None,
     ) -> list[tuple[str, str, str]]:
+        provider, revision = identity or (None, None)
         cursor = self.db.execute(
             """
             SELECT id, provider_id, model_revision
             FROM render_job rj
             WHERE project_id = ? AND state = ?
+              AND (? IS NULL OR (rj.provider_id = ? AND rj.model_revision = ?))
               AND NOT EXISTS (
                   SELECT 1 FROM render_job other
                   WHERE other.project_id = rj.project_id AND other.cache_key = rj.cache_key
@@ -576,7 +581,10 @@ class RenderQueueManager:
               )
             ORDER BY created_at ASC, id ASC
             """,
-            (project_id, JobState.PENDING.value, JobState.RUNNING.value),
+            (
+                project_id, JobState.PENDING.value, provider, provider, revision,
+                JobState.RUNNING.value,
+            ),
         )
         selected: list[tuple[str, str, str]] = []
         for row in cursor:
@@ -588,6 +596,16 @@ class RenderQueueManager:
                 break
         cursor.close()
         return selected
+
+    def has_matching_work(self, project_id: str, identity: tuple[str, str]) -> bool:
+        """Check the selected worker before opening a model or reserving any GPU memory."""
+        if self._select_pending_batch(
+            project_id, limit=1, exclude_job_ids=set(), identity=identity
+        ):
+            return True
+        if self._select_pending_batch(project_id, limit=1, exclude_job_ids=set()):
+            raise ValueError(f"No pending job matches provider and revision {identity}")
+        return False
 
     def _lease_job(
         self,
@@ -876,10 +894,15 @@ class RenderQueueManager:
     ) -> str:
         """A cancelled or re-leased job can no longer be changed by this attempt."""
         next_state = JobState.FAILED
+        unavailable = isinstance(exc, WorkerError) and exc.code == "E_MODEL_LOAD"
         if isinstance(exc, WorkerError):
             error_code = exc.code
             error_message = exc.message
-            if exc.code == "E_CANCELLED":
+            if unavailable:
+                # Lazy imports can fail after a successful worker handshake.
+                # Fixing the runtime must not require retrying every line.
+                next_state = JobState.PENDING
+            elif exc.code == "E_CANCELLED":
                 next_state = JobState.CANCELLED
             elif exc.retryable and leased["attempt_count"] < leased["max_attempts"]:
                 next_state = JobState.PENDING
@@ -892,20 +915,24 @@ class RenderQueueManager:
                 """
                 UPDATE render_job
                 SET state = ?, lease_owner = NULL, lease_expires_at = NULL,
+                    attempt_count = MAX(0, attempt_count - ?),
                     error_code = ?, error_message = ?, updated_at = ?
                 WHERE id = ? AND state = ? AND lease_owner = ?
                 """,
                 (
                     next_state.value,
+                    int(unavailable),
                     error_code,
-                    error_message,
+                    LogRedactor().redact_text(error_message),
                     utc_now_iso(),
                     leased["job_id"],
                     JobState.RUNNING.value,
                     lease_owner,
                 ),
             )
-        return "cancelled" if not cur.rowcount or next_state == JobState.CANCELLED else "failed"
+        if not cur.rowcount or next_state == JobState.CANCELLED:
+            return "cancelled"
+        return "model_unavailable" if unavailable else "failed"
 
     def run_batch(
         self,
@@ -944,7 +971,8 @@ class RenderQueueManager:
         available = list(providers[:batch_size])
         counts: Counter[str] = Counter()
         attempted: set[str] = set()
-        mismatched: set[str] = set()
+        mismatched = False
+        load_error: str | None = None
         identity: tuple[str, str] | None = None
         paused = False
         staging_dir = self.artifact_store.resolve_path("cache")
@@ -954,6 +982,7 @@ class RenderQueueManager:
         def finish(
             job: dict[str, Any], path: Path, get_result: Callable[[], SynthesisResult]
         ) -> None:
+            nonlocal load_error
             try:
                 result = get_result()
                 rate, channels, duration = verify_synthesis_result(path, result)
@@ -968,6 +997,8 @@ class RenderQueueManager:
                 )
             except Exception as exc:
                 outcome = self._record_job_error(leased=job, lease_owner=owner, exc=exc)
+                if outcome == "model_unavailable":
+                    load_error = LogRedactor().redact_text(str(exc))
             finally:
                 path.unlink(missing_ok=True)
             counts[outcome] += 1
@@ -982,12 +1013,14 @@ class RenderQueueManager:
         parallel = len(available) > 1
         with ThreadPoolExecutor(max_workers=len(available)) as pool:
             try:
-                while not paused and (max_jobs is None or len(attempted) < max_jobs):
+                while not paused and not load_error and (
+                    max_jobs is None or len(attempted) < max_jobs
+                ):
                     limit = batch_size
                     if max_jobs is not None:
                         limit = min(limit, max_jobs - len(attempted))
                     batch = self._select_pending_batch(
-                        project_id, limit=limit, exclude_job_ids=attempted | mismatched
+                        project_id, limit=limit, exclude_job_ids=attempted, identity=identity,
                     )
                     if not batch:
                         if pending:
@@ -1002,6 +1035,8 @@ class RenderQueueManager:
                     for job_id, provider_id, model_revision in batch:
                         if not available:
                             collect_ready()
+                        if load_error:
+                            break
                         if should_pause is not None and should_pause():
                             paused = True
                             break
@@ -1011,7 +1046,7 @@ class RenderQueueManager:
                                 raise ValueError("Workers must share a provider and model revision")
                             identity = identities.pop()
                         if (provider_id, model_revision) != identity:
-                            mismatched.add(job_id)
+                            mismatched = True
                             continue
                         leased = self._lease_job(
                             job_id, lease_owner=owner, lease_ttl_seconds=lease_ttl_seconds
@@ -1049,6 +1084,8 @@ class RenderQueueManager:
                 while pending:
                     collect_ready()
 
+        if load_error:
+            raise ConfigError(f"{load_error}. Check the worker runtime and model installation.")
         return QueueRunReport(
             processed=sum(counts.values()),
             succeeded=counts["succeeded"],

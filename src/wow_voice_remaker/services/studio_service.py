@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -1230,11 +1231,14 @@ class StudioService:
                 raise ValueError("A local model runs in one worker. Use max_workers=1.")
             if batch_size < 1 or (max_jobs is not None and max_jobs < 0):
                 raise ValueError("Invalid batch size or job limit")
-            if max_jobs == 0 or not self.db.fetchone(
-                "SELECT 1 FROM render_job WHERE project_id=? AND state IN ('pending','running')",
-                (self.project_id,),
-            ):
+            if max_jobs == 0:
                 return QueueRunReport(0, 0, 0, 0, 0, False, 0)
+            manager = RenderQueueManager(self.db, self._artifact_store)
+            reclaimed = len(manager.reclaim_stale_jobs(self.project_id)) if reclaim_stale else 0
+            if not manager.has_matching_work(self.project_id, (engine, revision)):
+                return QueueRunReport(0, 0, 0, 0, 0, False, reclaimed)
+            if should_pause is not None and should_pause():
+                return QueueRunReport(0, 0, 0, 0, 0, True, reclaimed)
             needs_design = engine == "qwen3-tts-1.7b-base" and bool(self.db.fetchone(
                 """SELECT 1 FROM render_job j JOIN voice_profile p ON p.id=j.voice_profile_id
                     WHERE j.project_id=? AND j.provider_id=? AND j.model_revision=?
@@ -1247,11 +1251,12 @@ class StudioService:
                 timeout_s=default_timeout_s if default_timeout_s is not None else 180.0,
                 needs_voice_design=needs_design,
             ) as provider:
-                return self.run_render_queue(
+                report = self.run_render_queue(
                     tts_provider=provider, batch_size=batch_size, max_jobs=max_jobs,
                     lease_owner=lease_owner, lease_ttl_seconds=lease_ttl_seconds,
-                    should_pause=should_pause, reclaim_stale=reclaim_stale,
+                    should_pause=should_pause, reclaim_stale=False,
                 )
+                return replace(report, reclaimed_stale=reclaimed)
 
         if default_timeout_s is None:
             default_timeout_s = 30.0

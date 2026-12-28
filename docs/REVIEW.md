@@ -474,3 +474,18 @@ the player mappings and compares the encoded stream and measured duration
 with the preset and sound table. FFprobe's audio stream bitrate takes
 precedence over the container bitrate, which includes tags and padding.
 All 40 clips in the four player integration builds passed these checks.
+
+## Model changes and queue recovery
+
+With 30 jobs for other engines ahead of a single requested job, the old
+scheduler selected a batch 31 times with a one-job limit. It now applies
+the provider and revision filter in SQLite once the workers identify
+themselves. The same case takes two selections. The selected local model
+is not started when the queue is paused or only other engines have work.
+
+An isolated worker with a deliberately missing Ming runtime reproduced a
+load failure after a successful handshake. A model-load error now stops
+new work, drains outstanding calls, releases the affected leases and
+returns their attempts. Other providers' jobs stay pending. Tests include
+two simultaneous load failures and successful resumption of a one-attempt
+queue after fixing the provider.
