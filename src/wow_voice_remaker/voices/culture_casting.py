@@ -9,7 +9,14 @@ from typing import Any
 
 from wow_voice_remaker.config import default_recipes_dir
 from wow_voice_remaker.database import ProjectDatabase
-from wow_voice_remaker.domain import AssignmentScope, CreationMethod, ProfileStatus
+from wow_voice_remaker.domain import AccentStatus, AssignmentScope, CreationMethod, ProfileStatus
+from wow_voice_remaker.voices.accents import (
+    ACCENT_SOURCES,
+    AccentChecks,
+    AccentSupport,
+    accent_support,
+    write_json_atomically,
+)
 from wow_voice_remaker.voices.assignment import (
     AssignmentResolutionError,
     AssignmentResolver,
@@ -23,12 +30,12 @@ from wow_voice_remaker.voices.cultures import (
     CultureCatalog,
     SpeechCulture,
     StarterVoice,
+    load_catalog,
     load_project_catalog,
     parse_catalog,
     project_catalog_path,
     read_catalog_json,
     with_way_of_speaking,
-    write_catalog_json,
 )
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
@@ -55,6 +62,12 @@ def _owned(profile: Mapping[str, Any], design: str | None) -> bool:
     )
 
 
+def _has_recording(profile: Mapping[str, Any] | None) -> bool:
+    return profile is not None and bool(
+        profile["reference_audio_sha256"] or profile["reusable_prompt_sha256"]
+    )
+
+
 class CultureCasting:
     """Seeds and updates culture voices and reports who speaks how."""
 
@@ -64,6 +77,7 @@ class CultureCasting:
         self.db = db
         self.project_id = project_id
         self.registry = VoiceRegistry(db)
+        self.accent_checks = AccentChecks(db.db_path)
         self._own_path = project_catalog_path(db.db_path)
         self._shipped_path = shipped_catalog or default_recipes_dir() / CATALOG_FILE
 
@@ -79,6 +93,20 @@ class CultureCasting:
             return load_project_catalog(self.db.db_path)
         return parse_catalog(self._current_payload())
 
+    def _engine_facts(self) -> dict[str, Any]:
+        """Knowledge about engines comes with the studio, not with the project's casting."""
+        return dict(load_catalog(self._shipped_path).engines)
+
+    def _newer_catalog(self) -> bool:
+        if not self._own_path.is_file():
+            return False
+        own, shipped = (
+            {key: value for key, value in read_catalog_json(path).items()
+             if key != "accent_engines"}
+            for path in (self._own_path, self._shipped_path)
+        )
+        return own != shipped
+
     # ------------------------------------------------------------------ changes
 
     def seed(
@@ -90,12 +118,12 @@ class CultureCasting:
         used_only: bool = False,
         provider_id: str = "synthetic-tts-local",
         model_revision: str = "synthetic-v1",
-        auto_approve: bool = False,
         reviewed_by: str = "system",
         preview: bool = False,
     ) -> dict[str, Any]:
         """Create missing culture voices and rules, and update the ones already there.
 
+        New versions are always drafts, because nobody has heard whether the accent works.
         The project keeps its own catalog copy. `use_shipped` or `catalog_path` replaces it.
         `cultures` and `used_only` limit which cultures receive new voices.
         """
@@ -120,16 +148,16 @@ class CultureCasting:
             }
         return self._apply(
             payload, catalog, wanted, preview=preview, provider_id=provider_id,
-            model_revision=model_revision, auto_approve=auto_approve, reviewed_by=reviewed_by,
+            model_revision=model_revision, reviewed_by=reviewed_by,
         )
 
     def set_way_of_speaking(
         self, culture_id: str, *, accent: str | None = None, rhythm: str | None = None,
-        preview: bool = False,
+        source: str | None = None, preview: bool = False,
     ) -> dict[str, Any]:
-        """Change the shared sentence of a culture and update every voice that uses it."""
+        """Change the shared sentence or accent source of a culture in all of its voices."""
         payload = with_way_of_speaking(
-            self._current_payload(), culture_id, accent=accent, rhythm=rhythm
+            self._current_payload(), culture_id, accent=accent, rhythm=rhythm, source=source
         )
         return self._apply(payload, parse_catalog(payload), set(), preview=preview)
 
@@ -142,7 +170,6 @@ class CultureCasting:
         preview: bool,
         provider_id: str = "synthetic-tts-local",
         model_revision: str = "synthetic-v1",
-        auto_approve: bool = False,
         reviewed_by: str = "system",
     ) -> dict[str, Any]:
         previous = self.catalog()
@@ -151,8 +178,8 @@ class CultureCasting:
             for culture in previous.cultures.values() for voice in culture.voices
         }
         report: dict[str, Any] = {
-            "preview": preview, "created": [], "updated": [], "approved": [], "kept_edited": [],
-            "recordings_replaced": [], "rules_added": 0, "rules_removed": 0,
+            "preview": preview, "created": [], "updated": [], "kept_edited": [],
+            "kept_recordings": [], "recordings_dropped": [], "rules_added": 0, "rules_removed": 0,
         }
         try:
             with self.db.transaction():
@@ -163,8 +190,7 @@ class CultureCasting:
                     for voice in culture.voices:
                         profile = self._sync_voice(
                             culture, voice, old_designs.get(voice.slug), report,
-                            create=culture.id in wanted, auto_approve=auto_approve,
-                            identity=(provider_id, model_revision), reviewed_by=reviewed_by,
+                            create=culture.id in wanted, identity=(provider_id, model_revision),
                         )
                         age = ANY if voice.age_band == "adult" else voice.age_band
                         for role in voice.roles:
@@ -189,7 +215,7 @@ class CultureCasting:
                 if preview:
                     raise _PreviewDone
                 # The file comes last, so a failure above leaves both unchanged.
-                write_catalog_json(self._own_path, payload)
+                write_json_atomically(self._own_path, payload)
         except _PreviewDone:
             pass
         return report
@@ -211,8 +237,6 @@ class CultureCasting:
         *,
         create: bool,
         identity: tuple[str, str],
-        auto_approve: bool,
-        reviewed_by: str,
     ) -> dict[str, Any] | None:
         """Create or update one catalog voice. A voice edited by the user stays as it is."""
         design = culture.design_prompt(voice)
@@ -223,27 +247,18 @@ class CultureCasting:
             if existing["status"] == ProfileStatus.RETIRED:
                 return existing
             if _owned(existing, design):
-                if (
-                    auto_approve
-                    and existing["status"] == ProfileStatus.DRAFT
-                    and existing["consent_notes"] == _CONSENT_NOTE
-                    and not existing["reference_audio_sha256"]
-                    and not existing["reusable_prompt_sha256"]
-                    and not existing["delivery_anchors"]
-                ):
-                    report["approved"].append(voice.slug)
-                    return self.registry.approve_profile(existing["id"], reviewed_by)
                 return existing
             if not _owned(existing, old_design):
                 report["kept_edited"].append(voice.slug)
                 return existing
-            if (
-                existing["reference_audio_sha256"] or existing["reusable_prompt_sha256"]
-                or existing["delivery_anchors"]
-            ):
-                report["recordings_replaced"].append(voice.slug)
+            if _has_recording(existing) and culture.source_for(voice) == "reference":
+                # The recording is the accent here. A new sentence does not make it wrong.
+                report["kept_recordings"].append(voice.slug)
+                return existing
+            if _has_recording(existing) or existing["delivery_anchors"]:
+                report["recordings_dropped"].append(voice.slug)
             identity = (str(existing["provider_id"]), str(existing["model_revision"]))
-        # A new version starts without recordings, because they carry the old accent.
+        # Auditions made from the old description carry the old way of speaking.
         profile = self.registry.create_profile(
             self.project_id,
             slug=voice.slug,
@@ -258,8 +273,6 @@ class CultureCasting:
             model_revision=identity[1],
             design_instruction=design,
             supported_languages=existing["supported_languages"] if existing else ("enUS",),
-            status=ProfileStatus.APPROVED if auto_approve else ProfileStatus.DRAFT,
-            reviewed_by=reviewed_by if auto_approve else None,
         )
         if existing is None:
             report["created"].append(voice.slug)
@@ -353,10 +366,14 @@ class CultureCasting:
         )
 
     def overview(
-        self, *, game_flavor: str | None = None, locale: str | None = None
+        self, *, engine_id: str, game_flavor: str | None = None, locale: str | None = None
     ) -> dict[str, Any]:
-        """List cultures with speakers, lines and voices, and speakers that have none."""
+        """List cultures with speakers, lines and voices, and speakers that have none.
+
+        `engine_id` is the speech engine whose ability to produce the accents is judged.
+        """
         catalog = self.catalog()
+        engines = self._engine_facts()
         # Later versions follow earlier ones, so the newest version of a voice remains.
         profiles: dict[str, dict[str, Any]] = {}
         approved: set[str] = set()
@@ -364,6 +381,7 @@ class CultureCasting:
             profiles[str(profile["slug"])] = profile
             if voice_is_eligible(profile):
                 approved.add(str(profile["id"]))
+        checks = self.accent_checks.for_profiles(profiles.values())
         npcs, lines, waiting = Counter[str](), Counter[str](), Counter[str]()
         missing: dict[tuple[str, str], dict[str, Any]] = {}
         batch = AssignmentResolver(self.db).for_batch(self.project_id)
@@ -422,22 +440,78 @@ class CultureCasting:
                     "profile_id": str(profile["id"]) if profile else None,
                     "status": str(profile["status"]) if profile else "not_created",
                     "approved": bool(profile) and str(profile["id"]) in approved,
+                    "accent": (
+                        checks[str(profile["id"])] if profile
+                        else {"status": AccentStatus.UNVERIFIED.value}
+                    ),
+                    "accent_support": accent_support(
+                        engines, engine_id, source=culture.source_for(voice),
+                        tag=culture.accent_tag, has_recording=_has_recording(profile),
+                    ).to_dict(),
                 })
+            created = [v for v in voices if v["profile_id"]]
+            support = accent_support(
+                engines, engine_id, source=culture.accent_source, tag=culture.accent_tag
+            )
             rows.append({
                 **culture.to_dict(),
                 "npcs": npcs[culture.id],
                 "lines": lines[culture.id],
                 "lines_without_approved_voice": waiting[culture.id],
                 "voices": voices,
-                "voices_created": sum(v["profile_id"] is not None for v in voices),
+                "voices_created": len(created),
                 "voices_approved": sum(v["approved"] for v in voices),
+                "accent_support": support.to_dict(),
+                "accent_problems": sum(
+                    not v["accent_support"]["achievable"] for v in (created or voices)
+                ),
+                "accent_checks": dict(Counter(v["accent"]["status"] for v in created)),
+                "accent_mismatches": sum(
+                    v["accent"]["status"] == AccentStatus.MEASURED and not v["accent"]["matches"]
+                    for v in created
+                ),
+                "other_engines": [] if support.achievable else self._other_engines(
+                    engines, engine_id, culture.accent_tag
+                ),
             })
         return {
             "cultures": rows,
             "without_culture": sorted(missing.values(), key=lambda g: (-g["lines"], g["reason"])),
             "project_catalog": self._own_path.is_file(),
-            "newer_catalog_available": self._own_path.is_file()
-            and read_catalog_json(self._own_path) != read_catalog_json(self._shipped_path),
+            "newer_catalog_available": self._newer_catalog(),
+            "engine_id": engine_id,
+            "engine_note": engines[engine_id].note if engine_id in engines else "",
+        }
+
+    @staticmethod
+    def _other_engines(
+        engines: Mapping[str, Any], current: str, tag: str
+    ) -> list[dict[str, str]]:
+        """Name ways to reach an accent that are not known to fail. Most are only untested."""
+        ways = []
+        for engine_id in engines:
+            for source in ACCENT_SOURCES:
+                support: AccentSupport = accent_support(
+                    engines, engine_id, source=source, tag=tag,
+                    has_recording=source == "reference",
+                )
+                if support.achievable and (engine_id != current or source == "reference"):
+                    ways.append({"engine": engine_id, "source": source, "state": support.state})
+        return ways
+
+    def review_accent(
+        self, slug: str, status: str, *, checked_by: str, matches: bool | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Record what a measurement or a listening person found for the current version."""
+        profile = self.registry.get_profile_by_slug(self.project_id, slug)
+        if profile is None or profile["status"] == ProfileStatus.RETIRED:
+            raise KeyError(f"No active voice {slug!r} in this project")
+        return {
+            "slug": slug, "version": profile["version"],
+            **self.accent_checks.record(
+                profile, status, checked_by=checked_by, matches=matches, note=note
+            ),
         }
 
     def text_context(self, *, dialect_wording: bool) -> Callable[[str], dict[str, str]] | None:
@@ -465,7 +539,9 @@ class CultureCasting:
 
         return describe
 
-    def explain(self, speaker_key: str, *, locale: str | None = None) -> dict[str, Any]:
+    def explain(
+        self, speaker_key: str, *, engine_id: str, locale: str | None = None
+    ) -> dict[str, Any]:
         """Say which culture one speaker has, which facts decided it, and who speaks."""
         parts = speaker_key.strip().lower().split(":")
         if len(parts) != 3 or not (parts[2].isascii() and parts[2].isdigit()):
@@ -491,6 +567,11 @@ class CultureCasting:
             voice = None
         profile = self.registry.require_profile(voice.voice_profile_id) if voice else None
         culture = catalog.cultures[match.culture_id] if match.culture_id else None
+        # A voice may come from a more general culture, whose accent it then has.
+        speaking = next((
+            (owner, starter) for owner in catalog.cultures.values() for starter in owner.voices
+            if profile is not None and starter.slug == profile["slug"]
+        ), None)
         return {
             "speaker_key": ":".join(parts),
             "name": npc["name"],
@@ -508,6 +589,11 @@ class CultureCasting:
                 "approved": voice_is_eligible(profile),
                 "scope": voice.winning_scope.value,
                 "explanation": voice.explanation,
+                "accent": self.accent_checks.for_profiles([profile])[str(profile["id"])],
+                "accent_support": accent_support(
+                    self._engine_facts(), engine_id, source=speaking[0].source_for(speaking[1]),
+                    tag=speaking[0].accent_tag, has_recording=_has_recording(profile),
+                ).to_dict() if speaking else None,
             } if voice and profile else None,
         }
 

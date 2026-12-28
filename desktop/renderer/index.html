@@ -375,6 +375,46 @@
             </tbody>
           </table>
         </div>
+
+        <div class="card mt-lg">
+          <h3>Speech Cultures</h3>
+          <p class="muted">Race, faction and zone decide accent, rhythm and manner. New voices are drafts. Listen to a voice before you approve it or confirm its accent, because many engines ignore a described accent.</p>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-preview-cultures">Preview culture voices</button>
+            <button class="btn btn-primary" id="btn-seed-cultures" disabled>Add culture voices as drafts</button>
+          </div>
+          <p id="culture-preview" role="status"></p>
+          <p id="culture-engine" class="muted"></p>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Culture</th>
+                <th>Speakers</th>
+                <th>Lines</th>
+                <th>Voices approved</th>
+                <th>Lines without an approved voice</th>
+                <th>Accent with this engine</th>
+                <th>Accents checked</th>
+              </tr>
+            </thead>
+            <tbody id="cultures-tbody"></tbody>
+          </table>
+          <h4>Speakers without a culture</h4>
+          <ul id="cultures-missing"></ul>
+          <h4>Review a culture voice</h4>
+          <div class="header-actions">
+            <select id="culture-voice" aria-label="Culture voice"></select>
+            <input type="text" id="culture-reviewer" placeholder="Your name" aria-label="Your name">
+            <button class="btn btn-secondary" id="btn-approve-culture-voice">Approve voice</button>
+            <button class="btn btn-secondary" id="btn-confirm-accent">I heard it: accent is right</button>
+          </div>
+          <h4>Why does somebody speak like this?</h4>
+          <div class="header-actions">
+            <input type="text" id="culture-speaker" placeholder="classic_era:creature:1001" aria-label="Speaker key">
+            <button class="btn btn-secondary" id="btn-explain-culture">Explain</button>
+          </div>
+          <pre class="code-box" id="culture-explanation"></pre>
+        </div>
       </section>
 
       <!-- VIEW 4: SCRIPT REVIEW -->

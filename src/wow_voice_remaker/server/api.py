@@ -814,6 +814,66 @@ class StudioAPIServer:
             )
             return 200, {"ok": True, "profiles": profiles, "count": len(profiles)}
 
+        if method == "GET" and path == "/api/voices/cultures":
+            overview = self._with_service(lambda svc: svc.culture_overview())
+            return 200, {"ok": True, "overview": overview}
+
+        if method == "GET" and path == "/api/voices/cultures/speaker":
+            speaker_key = _qstr("speaker_key")
+            if not speaker_key:
+                raise ConfigError("Query parameter 'speaker_key' is required")
+            speaker = self._with_service(lambda svc: svc.explain_culture(speaker_key))
+            return 200, {"ok": True, "speaker": speaker}
+
+        if method == "POST" and path == "/api/voices/cultures/seed":
+            report = self._with_service(
+                lambda svc: svc.seed_cultures(
+                    cultures=_strings(body, "cultures"),
+                    used_only=_boolean(body, "used_only"),
+                    use_shipped=_boolean(body, "use_shipped"),
+                    provider_id=body.get("provider_id"),
+                    model_revision=body.get("model_revision"),
+                    reviewed_by=_text(body, "reviewed_by", "studio-user"),
+                    preview=_boolean(body, "preview"),
+                )
+            )
+            return 200, {"ok": True, "report": report}
+
+        if method == "POST" and path == "/api/voices/cultures/speech":
+            report = self._with_service(
+                lambda svc: svc.set_culture_speech(
+                    _text(body, "culture_id"),
+                    accent=_text(body, "accent") if "accent" in body else None,
+                    rhythm=_text(body, "rhythm") if "rhythm" in body else None,
+                    source=_text(body, "source") if "source" in body else None,
+                    preview=_boolean(body, "preview"),
+                )
+            )
+            return 200, {"ok": True, "report": report}
+
+        if method == "POST" and path == "/api/voices/accent":
+            matches = body.get("matches")
+            if matches is not None:
+                matches = _boolean(body, "matches")
+            check = self._with_service(
+                lambda svc: svc.review_voice_accent(
+                    _text(body, "slug"),
+                    _text(body, "status"),
+                    checked_by=_text(body, "checked_by"),
+                    matches=matches,
+                    note=_text(body, "note") if body.get("note") else "",
+                )
+            )
+            return 200, {"ok": True, "check": check}
+
+        if method == "POST" and path == "/api/voices/approve":
+            profile = self._with_service(
+                lambda svc: svc.approve_voice_profile(
+                    _text(body, "profile_id"), _text(body, "reviewed_by")
+                )
+            )
+            return 200, {"ok": True, "profile": profile}
+
         # 7. Render Queue
         if method == "GET" and path == "/api/queue/status":
             res = self._with_service(

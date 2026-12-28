@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wow_voice_remaker.domain import (
+    AccentStatus,
     AssignmentScope,
     CapabilitySet,
     CreationMethod,
@@ -38,6 +39,7 @@ class VoiceStudioPresenter:
         self.profiles: list[dict[str, Any]] = []
         self.assignments: list[Any] = []
         self.last_explanation: Any | None = None
+        self.cultures: dict[str, Any] | None = None
         self.generation_params: dict[str, Any] = {}
         self.last_error: str | None = None
 
@@ -58,6 +60,7 @@ class VoiceStudioPresenter:
         if service is not None:
             self._service = service
         self.last_error = None
+        self.cultures = None
         if self._service is None:
             self.tts_recipes = ()
             self.selected_recipe = None
@@ -129,6 +132,59 @@ class VoiceStudioPresenter:
         )
         self.profiles = svc.list_voice_profiles()
         return seeded
+
+    def load_cultures(self) -> dict[str, Any]:
+        """Load the speech cultures with their speakers, lines, voices and gaps."""
+        self.cultures = self._require_service().culture_overview()
+        return self.cultures
+
+    def seed_cultures(self, *, preview: bool = False) -> dict[str, Any]:
+        """Add draft voices for the cultures in this project, or only report the changes."""
+        svc = self._require_service()
+        self.last_error = None
+        report = svc.seed_cultures(used_only=True, preview=preview, reviewed_by="studio-user")
+        if not preview:
+            self.profiles = svc.list_voice_profiles()
+        return report
+
+    def confirm_accent(self, profile_id: str, checked_by: str) -> dict[str, Any]:
+        """Record that a person heard the accent of a voice and found it right."""
+        svc = self._require_service()
+        profile = next(p for p in self.profiles if p["id"] == profile_id)
+        return svc.review_voice_accent(
+            str(profile["slug"]), AccentStatus.CONFIRMED_BY_EAR, checked_by=checked_by
+        )
+
+    def culture_rows(self) -> list[str]:
+        """Describe the loaded cultures that matter here, and speakers without one."""
+        if self.cultures is None:
+            return []
+        rows = []
+        for row in self.cultures["cultures"]:
+            if not row["npcs"] and not row["voices_created"]:
+                continue
+            text = (
+                f"{row['name']}: {row['npcs']} speakers, {row['lines']} lines, "
+                f"{row['voices_approved']} of {len(row['voices'])} voices approved"
+            )
+            if row["lines_without_approved_voice"]:
+                text += f", {row['lines_without_approved_voice']} lines have no approved voice"
+            support = row["accent_support"]
+            if support["achievable"]:
+                text += f". Accent: {support['explanation']}"
+            else:
+                text += f". ACCENT NOT ACHIEVABLE: {support['explanation']}"
+            confirmed = row["accent_checks"].get(AccentStatus.CONFIRMED_BY_EAR, 0)
+            text += f". {confirmed} of {row['voices_created']} accents confirmed by ear"
+            if row["accent_mismatches"]:
+                text += f", {row['accent_mismatches']} measured as wrong"
+            rows.append(text)
+        rows += [
+            f"No culture: {group['speakers']} speakers, {group['lines']} lines: "
+            f"{group['explanation']}"
+            for group in self.cultures["without_culture"]
+        ]
+        return rows
 
     def list_voice_profiles(
         self,
@@ -223,7 +279,7 @@ class VoiceStudioPresenter:
         reason: str = "",
         assigned_by: str = "studio-user",
     ) -> str:
-        """Register an assignment rule at one of the 5 fallback precedence scopes."""
+        """Register an assignment rule at one of the fallback precedence scopes."""
         svc = self._require_service()
         return svc.add_voice_assignment(
             scope_type,
@@ -235,7 +291,7 @@ class VoiceStudioPresenter:
         )
 
     def assign_voices(self) -> list[Any]:
-        """Resolve all NPCs across the 5-tier deterministic fallback hierarchy."""
+        """Resolve all NPCs across the deterministic precedence tiers."""
         svc = self._require_service()
         self.last_error = None
         self.assignments = svc.assign_voices()
@@ -247,6 +303,15 @@ class VoiceStudioPresenter:
         self.last_error = None
         self.last_explanation = svc.explain_voice_assignment(speaker_key)
         return self.last_explanation
+
+    def explain_culture(self, speaker_key: str) -> str:
+        """Say which culture a speaker has and which fact decided it."""
+        try:
+            found = self._require_service().explain_culture(speaker_key)
+        except (KeyError, ValueError):
+            return "unknown, because the project has no such speaker"
+        culture = found["culture"]
+        return f"{culture['name'] if culture else 'none'}, because {found['explanation']}"
 
     def design_voice_audition(
         self,
@@ -364,6 +429,33 @@ if pyside6_available():
             self.profiles_list.setMaximumHeight(120)
             layout.addWidget(self.profiles_list)
 
+            culture_row = QHBoxLayout()
+            self.show_cultures_button = QPushButton("Show speech cultures", self)
+            self.show_cultures_button.setToolTip(
+                "How each race, faction and zone speaks, with its speakers and voices."
+            )
+            self.show_cultures_button.clicked.connect(self._on_show_cultures_clicked)
+            culture_row.addWidget(self.show_cultures_button)
+            self.preview_cultures_button = QPushButton("Preview culture voices", self)
+            self.preview_cultures_button.clicked.connect(self._on_preview_cultures_clicked)
+            culture_row.addWidget(self.preview_cultures_button)
+            self.seed_cultures_button = QPushButton("Add culture voices as drafts", self)
+            self.seed_cultures_button.setEnabled(False)
+            self.seed_cultures_button.clicked.connect(self._on_seed_cultures_clicked)
+            culture_row.addWidget(self.seed_cultures_button)
+            self.confirm_accent_button = QPushButton("I heard it: accent is right", self)
+            self.confirm_accent_button.setToolTip(
+                "Confirm the accent of the voice selected above, after listening to it."
+            )
+            self.confirm_accent_button.clicked.connect(self._on_confirm_accent_clicked)
+            culture_row.addWidget(self.confirm_accent_button)
+            layout.addLayout(culture_row)
+
+            self.cultures_list = QListWidget(self)
+            self.cultures_list.setMaximumHeight(140)
+            self.cultures_list.setWordWrap(True)
+            layout.addWidget(self.cultures_list)
+
             explain_row = QHBoxLayout()
             self.speaker_key_input = QLineEdit(self)
             self.speaker_key_input.setPlaceholderText("classic_era:creature:1001")
@@ -398,6 +490,8 @@ if pyside6_available():
             self.recipe_combo.blockSignals(False)
             self.capability_panel.set_capabilities(self.presenter.selected_capabilities())
 
+            self.seed_cultures_button.setEnabled(False)
+            self._show_cultures()
             self.profiles_list.clear()
             for prof in self.presenter.profiles:
                 self.profiles_list.addItem(
@@ -431,6 +525,65 @@ if pyside6_available():
                 return
             self.status_label.setText(f"Seeded {len(seeded)} archetype profiles.")
             self.refresh()
+
+        def _show_cultures(self) -> None:
+            self.cultures_list.clear()
+            self.cultures_list.addItems(self.presenter.culture_rows())
+
+        def _culture_action(self, action: Callable[[], str]) -> bool:
+            """Run a culture request and show its result or its error."""
+            try:
+                message = action()
+            except Exception as exc:
+                self.presenter.last_error = str(exc)
+                self.status_label.setText(f"Speech cultures failed: {exc}")
+                return False
+            self.status_label.setText(message)
+            return True
+
+        def _load_cultures(self) -> None:
+            self.presenter.load_cultures()
+            self._show_cultures()
+
+        def _on_show_cultures_clicked(self, _checked: bool = False) -> None:
+            def load() -> str:
+                self._load_cultures()
+                return "Speech cultures of this project."
+
+            self._culture_action(load)
+
+        def _on_preview_cultures_clicked(self, _checked: bool = False) -> None:
+            def preview() -> str:
+                report = self.presenter.seed_cultures(preview=True)
+                return (
+                    f"This adds {len(report['created'])} draft voices. "
+                    f"{report['speakers_changed']} speakers with {report['lines_changed']} lines "
+                    f"get another voice, {report['lines_waiting_for_approval']} of these lines "
+                    "then wait for its approval, and "
+                    f"{report['jobs_cancelled']} render jobs are cancelled."
+                )
+
+            self.seed_cultures_button.setEnabled(self._culture_action(preview))
+
+        def _on_seed_cultures_clicked(self, _checked: bool = False) -> None:
+            def seed() -> str:
+                report = self.presenter.seed_cultures()
+                self.refresh()
+                self._load_cultures()
+                return f"Added {len(report['created'])} culture voices as drafts."
+
+            self._culture_action(seed)
+
+        def _on_confirm_accent_clicked(self, _checked: bool = False) -> None:
+            def confirm() -> str:
+                profile_id = self._selected_profile_id()
+                if not profile_id:
+                    return "Select the voice you listened to."
+                self.presenter.confirm_accent(profile_id, self.reviewer_input.text())
+                self._load_cultures()
+                return "Accent confirmed by ear."
+
+            self._culture_action(confirm)
 
         def _on_create_profile_clicked(self, _checked: bool = False) -> None:
             slug = self.slug_input.text().strip()
@@ -509,6 +662,7 @@ if pyside6_available():
                 return
             try:
                 res = self.presenter.explain_voice_assignment(speaker_key)
+                culture = self.presenter.explain_culture(speaker_key)
             except Exception as exc:
                 self.presenter.last_error = str(exc)
                 self.status_label.setText(f"Explain failed: {exc}")
@@ -517,7 +671,8 @@ if pyside6_available():
                 f"Speaker: {res.speaker_key}\n"
                 f"Profile: {res.voice_profile_id}\n"
                 f"Winning Scope: {res.winning_scope.value}\n"
-                f"Explanation: {res.explanation}"
+                f"Explanation: {res.explanation}\n"
+                f"Speech culture: {culture}"
             )
 
 else:

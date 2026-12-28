@@ -354,6 +354,12 @@ def _build_in_memory_pyside6_modules() -> dict[str, types.ModuleType]:
         def addItem(self, text: str) -> None:
             self._items.append(str(text))
 
+        def addItems(self, items: list[str]) -> None:
+            self._items.extend(str(item) for item in items)
+
+        def setWordWrap(self, _on: bool) -> None:
+            pass
+
         def count(self) -> int:
             return len(self._items)
 
@@ -988,6 +994,43 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
                 self.assertEqual(saved["dynamic_var_status"], "resolved_neutral")
                 view.approve_revision_button.click()
                 self.assertEqual(svc.list_utterances()[0]["revision_approval_status"], "approved")
+            finally:
+                window.close()
+
+    def test_culture_voices_need_a_preview_and_a_person_who_listened(self) -> None:
+        assert MainWindow is not None
+        with temp_dir("wvr_qt_culture_") as tmp, StudioService.init_project(tmp / "p") as svc:
+            fixture = tmp / "line.csv"
+            fixture.write_text(
+                "source,quest,text,id,name,race,sex\n"
+                "accept,1,Aye.,7,Smith,dwarf,male\naccept,2,Hm.,8,Nobody,,\n",
+                encoding="utf-8",
+            )
+            svc.apply_corpus("voiceover_csv", fixture)
+            window = MainWindow(service=svc)
+            try:
+                view = window.voice_studio_view
+                view.refresh(svc)
+                self.assertFalse(view.seed_cultures_button.isEnabled())
+                view.preview_cultures_button.click()
+                self.assertIn("1 speakers with 1 lines", view.status_label.text())
+                self.assertEqual(svc.list_voice_profiles(), [])
+                view.seed_cultures_button.click()
+                self.assertEqual({p["status"] for p in svc.list_voice_profiles()}, {"draft"})
+                rows = [
+                    view.cultures_list.item(i).text() for i in range(view.cultures_list.count())
+                ]
+                self.assertIn("1 lines have no approved voice", rows[0])
+                self.assertIn("ACCENT NOT ACHIEVABLE", rows[0])
+                self.assertIn("No culture: 1 speakers", rows[1])
+                view.confirm_accent_button.click()
+                self.assertIn("Select the voice", view.status_label.text())
+                view.profiles_list.setCurrentRow(0)
+                view.confirm_accent_button.click()
+                self.assertIn("1 of 14 accents confirmed by ear", view.cultures_list.item(0).text())
+                view.speaker_key_input.setText("classic_era:creature:7")
+                view.explain_button.click()
+                self.assertIn("Speech culture: Dwarf", view.explanation_box.toPlainText())
             finally:
                 window.close()
 

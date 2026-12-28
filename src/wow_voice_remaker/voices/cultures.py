@@ -7,10 +7,7 @@ it, checks it and derives the culture of one speaker from facts the source conta
 
 from __future__ import annotations
 
-import json
-import os
 import re
-import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -20,6 +17,7 @@ from urllib.parse import urlparse
 
 from wow_voice_remaker.config import default_recipes_dir
 from wow_voice_remaker.domain import RecipeValidationError, strict_json_loads
+from wow_voice_remaker.voices.accents import ACCENT_SOURCES, AccentEngine, parse_engines
 
 CATALOG_FILE = "speech_cultures.json"
 EVIDENCE_LEVELS: tuple[str, ...] = ("wiki", "player_opinion", "design_choice", "unverified")
@@ -40,13 +38,13 @@ _CULTURE_ID_RE = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*")
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _NPC_RE = re.compile(r"[a-z_]+:[0-9]+")
 _CULTURE_KEYS = frozenset({
-    "id", "name", "parent", "match", "accent", "accent_strength", "rhythm", "pace", "tendencies",
-    "manner", "phrases", "avoid", "evidence", "voices",
+    "id", "name", "parent", "match", "accent", "accent_tag", "accent_source", "accent_strength",
+    "rhythm", "pace", "tendencies", "manner", "phrases", "avoid", "evidence", "voices",
 })
 _MATCH_KEYS = (
     "races", "factions", "home_factions", "zones", "subzones", "npcs",
 )
-_VOICE_KEYS = frozenset({"id", "name", "sex", "age_band", "roles", "character"})
+_VOICE_KEYS = frozenset({"id", "name", "sex", "age_band", "roles", "character", "accent_source"})
 
 
 def place_key(name: str) -> str:
@@ -66,6 +64,8 @@ class StarterVoice:
     age_band: str
     roles: tuple[str, ...]
     character: str
+    # Overrides the source of the culture, for example for a voice with its own recording.
+    accent_source: str | None = None
 
     @property
     def slug(self) -> str:
@@ -82,6 +82,8 @@ class SpeechCulture:
     match: Mapping[str, tuple[str, ...]]
     factions_identify_race: bool
     accent: str
+    accent_tag: str
+    accent_source: str
     accent_strength: str
     rhythm: str
     pace: str
@@ -100,7 +102,13 @@ class SpeechCulture:
 
     def design_prompt(self, voice: StarterVoice) -> str:
         """Join the character of one voice with the sentences shared by the culture."""
-        return f"{voice.character} {SPEECH_MARKER} {self.way_of_speaking}"
+        tag = f"{self.accent_tag.capitalize()}. " if (
+            self.accent_tag and self.source_for(voice) == "tag"
+        ) else ""
+        return f"{voice.character} {SPEECH_MARKER} {tag}{self.way_of_speaking}"
+
+    def source_for(self, voice: StarterVoice) -> str:
+        return voice.accent_source or self.accent_source
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +116,8 @@ class SpeechCulture:
             "name": self.name,
             "parent": self.parent,
             "accent": self.accent,
+            "accent_tag": self.accent_tag,
+            "accent_source": self.accent_source,
             "accent_strength": self.accent_strength,
             "rhythm": self.rhythm,
             "pace": self.pace,
@@ -150,6 +160,7 @@ class CultureCatalog:
 
     cultures: Mapping[str, SpeechCulture]
     role_groups: Mapping[str, str]
+    engines: Mapping[str, AccentEngine]
     _index: Mapping[tuple[str, str], tuple[str, ...]] = field(repr=False)
 
     def chain(self, culture_id: str) -> tuple[str, ...]:
@@ -294,6 +305,10 @@ def _parse_voice(raw: Any, culture_id: str, context: str) -> StarterVoice:
         age_band=_choice(data.get("age_band", "adult"), AGE_BANDS, "age_band", context),
         roles=roles,
         character=character,
+        accent_source=(
+            _choice(data["accent_source"], ACCENT_SOURCES, "accent_source", context)
+            if "accent_source" in data else None
+        ),
     )
 
 
@@ -358,6 +373,15 @@ def _parse_culture(raw: Any, known: Mapping[str, SpeechCulture], position: int) 
         factions_identify_race=identify,
         accent=_text(data, "accent", context, optional=inherited)
         or (parent.accent if parent else ""),
+        # An empty tag says that the culture has no regional accent.
+        accent_tag=(
+            _text(data, "accent_tag", context) if data.get("accent_tag")
+            else (parent.accent_tag if parent and "accent_tag" not in data else "")
+        ),
+        accent_source=_choice(
+            data.get("accent_source") or (parent.accent_source if parent else "prompt"),
+            ACCENT_SOURCES, "accent_source", context,
+        ),
         accent_strength=_choice(
             data.get("accent_strength") or (parent.accent_strength if parent else None),
             ACCENT_STRENGTHS, "accent_strength", context,
@@ -385,7 +409,8 @@ def _parse_culture(raw: Any, known: Mapping[str, SpeechCulture], position: int) 
 def parse_catalog(payload: Any) -> CultureCatalog:
     """Validate a parsed catalog, including names that would make a match ambiguous."""
     data = _object(
-        payload, ("schema_version", "policy_note", "role_groups", "cultures"), "speech cultures"
+        payload, ("schema_version", "policy_note", "role_groups", "accent_engines", "cultures"),
+        "speech cultures",
     )
     entries = data.get("cultures")
     if not isinstance(entries, list) or not entries:
@@ -410,7 +435,10 @@ def parse_catalog(payload: Any) -> CultureCatalog:
         raise _fail("speech cultures", "voice ids must be unique")
 
     index: dict[tuple[str, str], tuple[str, ...]] = {}
-    catalog = CultureCatalog(cultures=cultures, role_groups=role_groups, _index=index)
+    catalog = CultureCatalog(
+        cultures=cultures, role_groups=role_groups,
+        engines=parse_engines(data.get("accent_engines", {})), _index=index,
+    )
     for culture in cultures.values():
         root = catalog.chain(culture.id)[-1]
         for kind in _MATCH_KEYS:
@@ -457,15 +485,13 @@ def load_catalog(path: Path | str | None = None) -> CultureCatalog:
 
 def with_way_of_speaking(
     payload: Mapping[str, Any], culture_id: str, *, accent: str | None = None,
-    rhythm: str | None = None,
+    rhythm: str | None = None, source: str | None = None,
 ) -> dict[str, Any]:
-    """Return catalog data with a new accent or rhythm sentence for one culture."""
-    changes = {
-        key: " ".join(text.split()) for key, text in (("accent", accent), ("rhythm", rhythm))
-        if text is not None
-    }
+    """Return catalog data with a new accent or rhythm sentence, or accent source."""
+    given = {"accent": accent, "rhythm": rhythm, "accent_source": source}
+    changes = {key: " ".join(text.split()) for key, text in given.items() if text is not None}
     if not changes or not all(changes.values()):
-        raise ValueError("Enter a new accent or rhythm sentence")
+        raise ValueError("Enter a new accent sentence, rhythm sentence or accent source")
     entries = [
         {**entry, **changes} if entry.get("id") == culture_id else entry
         for entry in payload["cultures"]
@@ -473,18 +499,6 @@ def with_way_of_speaking(
     if all(entry.get("id") != culture_id for entry in entries):
         raise KeyError(f"Unknown speech culture: {culture_id!r}")
     return {**payload, "cultures": entries}
-
-
-def write_catalog_json(path: Path, payload: Mapping[str, Any]) -> None:
-    """Replace a catalog file in one step, so readers never see half of it."""
-    tmp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp_path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
-        os.replace(tmp_path, path)
-    finally:
-        tmp_path.unlink(missing_ok=True)
 
 
 def project_catalog_path(db_path: Path | str) -> Path:
@@ -517,5 +531,4 @@ __all__ = [
     "project_catalog_path",
     "read_catalog_json",
     "with_way_of_speaking",
-    "write_catalog_json",
 ]

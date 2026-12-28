@@ -64,6 +64,14 @@ class QCStatus(StrEnum):
     FAILED = "failed"
 
 
+class AccentStatus(StrEnum):
+    """What is known about the accent of one voice version. Only a person sets the last one."""
+
+    UNVERIFIED = "unverified"
+    MEASURED = "measured"
+    CONFIRMED_BY_EAR = "confirmed_by_ear"
+
+
 class ProfileStatus(StrEnum):
     DRAFT = "draft"
     APPROVED = "approved"

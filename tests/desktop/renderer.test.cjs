@@ -344,6 +344,47 @@ test("conflicts and missing work can be reviewed through the actual API", { time
   await quit;
 });
 
+test("culture voices are previewed, added as drafts and reviewed by a named person", { timeout: 60000 }, async (t) => {
+  const { s, win, temp } = await packagedStudio(t);
+  const { get, click, calls, document } = await render(t, (name, args) => s.invoke(win, name, args));
+  const csv = path.join(temp, "cultures.csv");
+  fs.writeFileSync(csv, [
+    "source,quest,text,race,sex,name,type,id",
+    "accept,1,Aye.,dwarf,male,Smith,creature,12",
+    "accept,2,Hm.,,,<b>Nobody</b>,creature,13",
+  ].join("\n"));
+  get("init-project-root").value = path.join(temp, "studio");
+  await click("btn-init-project");
+  get("corpus-source-path").value = csv;
+  await click("btn-corpus-apply");
+  document.querySelector('.nav-item[data-view="voices"]').click();
+  await click("btn-preview-cultures");
+  assert.match(get("culture-preview").textContent, /1 speakers with 1 lines/);
+  assert.equal(get("culture-voice").options.length, 0);
+  await click("btn-seed-cultures");
+  const row = get("cultures-tbody").rows[0];
+  assert.match(row.textContent, /Dwarf/);
+  assert.match(row.cells[5].textContent, /not achievable with this engine/);
+  assert.match(row.cells[6].textContent, /0 by ear/);
+  assert.equal(document.querySelector("#cultures-missing b"), null);
+  assert.match(get("cultures-missing").textContent, /Nobody/);
+
+  get("btn-confirm-accent").click();
+  assert.equal(calls.some((c) => c.endpoint === "/api/voices/accent"), false);
+  document.querySelectorAll(".toast-error").forEach((el) => el.remove());
+  get("culture-reviewer").value = "Kim";
+  await click("btn-confirm-accent");
+  await click("btn-approve-culture-voice");
+  assert.match(get("cultures-tbody").rows[0].cells[6].textContent, /1 by ear/);
+  assert.match(get("cultures-tbody").rows[0].cells[3].textContent, /^1 of/);
+  get("culture-speaker").value = "classic_era:creature:12";
+  await click("btn-explain-culture");
+  assert.match(get("culture-explanation").textContent, /race 'dwarf'/);
+  const quit = once(s.app, "quit");
+  s.app.quit();
+  await quit;
+});
+
 test("long review lists are paged and source text cannot create markup", async (t) => {
   const { get, document, click, idle, calls } = await render(t, fakeApi((req) => {
     const url = new URL(req.endpoint, "http://localhost");

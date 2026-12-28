@@ -129,6 +129,7 @@
       refreshCorpus();
     } else if (viewName === "voices" && state.activeProject) {
       refreshVoices();
+      refreshCultures();
     } else if (viewName === "scripts" && state.activeProject) {
       refreshUtterances();
     } else if (viewName === "queue" && state.activeProject) {
@@ -154,19 +155,20 @@
       ]) {
         $(id).checked = false;
       }
-      for (const id of ["export-build-id", "export-addons-dir", "corpus-source-path", "module-clips"]) {
+      for (const id of ["export-build-id", "export-addons-dir", "corpus-source-path", "module-clips", "culture-speaker"]) {
         $(id).value = "";
       }
       for (const id of [
         "corpus-report-box", "voices-tbody", "utterances-tbody", "queue-kpi-grid",
         "queue-log-box", "qc-tbody", "exports-box", "script-page", "toast-container",
-        "conflicts-tbody", "conflict-page", "gaps-tbody", "gap-page"
+        "conflicts-tbody", "conflict-page", "gaps-tbody", "gap-page", "cultures-tbody",
+        "cultures-missing", "culture-preview", "culture-explanation", "culture-voice", "culture-engine"
       ]) {
         $(id).replaceChildren();
       }
       for (const id of [
         "btn-approve-scripts", "btn-scripts-prev", "btn-scripts-next", "btn-conflicts-prev",
-        "btn-conflicts-next", "btn-gaps-prev", "btn-gaps-next"
+        "btn-conflicts-next", "btn-gaps-prev", "btn-gaps-next", "btn-seed-cultures"
       ]) {
         $(id).disabled = true;
       }
@@ -786,6 +788,72 @@
     }
   }
 
+  function accentText(support) {
+    return `${support.achievable ? "" : "Accent not achievable with this engine: "}${support.explanation}`;
+  }
+
+  async function refreshCultures() {
+    try {
+      const res = await readView("/api/voices/cultures");
+      if (!res) return;
+      const { cultures, without_culture: missing, engine_id: engine, engine_note: note } = res.overview;
+      const shown = cultures.filter((c) => c.npcs || c.voices_created);
+      $("culture-engine").textContent = `Speech engine: ${engine}. ${note}`;
+      $("cultures-tbody").innerHTML = shown
+        .map((c) => {
+          const checks = c.accent_checks;
+          const wrong = c.accent_mismatches ? `, ${Number(c.accent_mismatches)} wrong` : "";
+          return `
+          <tr>
+            <td title="${escapeHtml(c.evidence_note)}"><strong>${escapeHtml(c.name)}</strong><br><span class="muted">${escapeHtml(c.accent)}</span></td>
+            <td>${Number(c.npcs)}</td>
+            <td>${Number(c.lines)}</td>
+            <td>${Number(c.voices_approved)} of ${c.voices.length}</td>
+            <td>${Number(c.lines_without_approved_voice)}</td>
+            <td><span class="pill ${c.accent_support.achievable ? "pill-muted" : "pill-red"}">${escapeHtml(accentText(c.accent_support))}</span></td>
+            <td>${Number(checks.confirmed_by_ear || 0)} by ear, ${Number(checks.measured || 0)} measured${wrong}, ${Number(checks.unverified || 0)} unverified</td>
+          </tr>`;
+        })
+        .join("") || '<tr><td colspan="7" class="muted">No speakers with a known culture yet.</td></tr>';
+      $("cultures-missing").innerHTML = missing
+        .map((group) => {
+          const names = group.examples.slice(0, 5).map((e) => e.name).join(", ");
+          return `<li>${Number(group.speakers)} speakers, ${Number(group.lines)} lines: ${escapeHtml(group.explanation)}${names ? ` (${escapeHtml(names)})` : ""}</li>`;
+        })
+        .join("") || '<li class="muted">None.</li>';
+      const selected = $("culture-voice").value;
+      $("culture-voice").replaceChildren(
+        ...shown.flatMap((c) => c.voices.filter((v) => v.profile_id).map((v) => {
+          const option = document.createElement("option");
+          option.value = v.slug;
+          option.dataset.profileId = v.profile_id;
+          option.textContent = `${c.name}: ${v.name} (${v.status}, accent ${v.accent.status.replaceAll("_", " ")})`;
+          option.selected = v.slug === selected;
+          return option;
+        }))
+      );
+    } catch (err) {
+      showToast(`Load speech cultures failed: ${err.message}`, "error");
+    }
+  }
+
+  async function reviewCultureVoice(endpoint, payload, message) {
+    const option = $("culture-voice").selectedOptions[0];
+    const reviewer = $("culture-reviewer").value.trim();
+    if (!option || !reviewer) {
+      showToast("Choose a voice and enter your name.", "error");
+      return;
+    }
+    try {
+      await apiPost(endpoint, payload(option, reviewer));
+      showToast(message, "success");
+      refreshVoices();
+      refreshCultures();
+    } catch (err) {
+      showToast(`Review failed: ${err.message}`, "error");
+    }
+  }
+
   async function refreshUtterances(offset = state.scriptOffset) {
     state.draftIds = [];
     state.scriptRows.clear();
@@ -1135,6 +1203,71 @@
         refreshVoices();
       } catch (err) {
         showToast(`Assign failed: ${err.message}`, "error");
+      }
+    });
+    $("btn-preview-cultures").addEventListener("click", async () => {
+      const project = state.activeProject;
+      try {
+        const { report } = await apiPost("/api/voices/cultures/seed", { preview: true, used_only: true });
+        if (project !== state.activeProject) return;
+        $("culture-preview").textContent =
+          `This adds ${report.created.length} draft voices. ${report.speakers_changed} speakers with ` +
+          `${report.lines_changed} lines get another voice, ${report.lines_waiting_for_approval} of these ` +
+          `lines then wait for its approval, and ${report.jobs_cancelled} render jobs are cancelled.`;
+        $("btn-seed-cultures").disabled = false;
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      }
+    });
+    $("btn-seed-cultures").addEventListener("click", async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        const { report } = await apiPost("/api/voices/cultures/seed", { used_only: true });
+        $("culture-preview").replaceChildren();
+        showToast(`Added ${report.created.length} culture voices as drafts.`, "success");
+        refreshVoices();
+        refreshCultures();
+      } catch (err) {
+        showToast(`Adding culture voices failed: ${err.message}`, "error");
+      }
+    });
+    $("btn-approve-culture-voice").addEventListener("click", () => reviewCultureVoice(
+      "/api/voices/approve",
+      (option, reviewer) => ({ profile_id: option.dataset.profileId, reviewed_by: reviewer }),
+      "Voice approved."
+    ));
+    $("btn-confirm-accent").addEventListener("click", () => reviewCultureVoice(
+      "/api/voices/accent",
+      (option, reviewer) => ({ slug: option.value, status: "confirmed_by_ear", checked_by: reviewer }),
+      "Accent confirmed by ear."
+    ));
+    $("btn-explain-culture").addEventListener("click", async () => {
+      const box = $("culture-explanation");
+      box.replaceChildren();
+      const key = $("culture-speaker").value.trim();
+      if (!key) {
+        showToast("Enter a speaker key.", "error");
+        return;
+      }
+      try {
+        const res = await readView(`/api/voices/cultures/speaker?speaker_key=${encodeURIComponent(key)}`);
+        if (!res) return;
+        const { speaker } = res;
+        const voice = speaker.voice;
+        const lines = [
+          speaker.name,
+          `Culture: ${speaker.culture ? speaker.culture.name : "none"}`,
+          `Because: ${speaker.explanation}`,
+          voice ? `Voice: ${voice.name} (${voice.approved ? "approved" : "not approved"})` : "Voice: none"
+        ];
+        if (voice && voice.accent_support) {
+          lines.push(
+            `Accent: ${voice.accent.status.replaceAll("_", " ")}. ${accentText(voice.accent_support)}`
+          );
+        }
+        box.textContent = lines.join("\n");
+      } catch (err) {
+        showToast(`Explain failed: ${err.message}`, "error");
       }
     });
 

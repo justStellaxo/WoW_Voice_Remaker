@@ -58,6 +58,10 @@ class CultureWorkspace(unittest.TestCase):
         assert found is not None
         return found
 
+    def approve_all(self) -> None:
+        for profile in self.svc.list_voice_profiles(status="draft"):
+            self.svc.approve_voice_profile(profile["id"], "tester")
+
     def state(self) -> list[tuple[Any, ...]]:
         rows: list[tuple[Any, ...]] = []
         for table in ("voice_profile", "voice_assignment", "render_job"):
@@ -93,10 +97,9 @@ class CultureCastingTests(CultureWorkspace):
             dwarf["design_instruction"],
             "Character of dwarf.male_1. Way of speaking: A rolling accent. Bouncing.",
         )
-        again = self.seed(auto_approve=True, reviewed_by="tester")
+        again = self.seed()
         self.assertEqual((again["created"], again["rules_added"]), ([], 0))
-        self.assertEqual(len(again["approved"]), 11)
-        self.assertEqual(self.voice("dwarf.male_1")["status"], "approved")
+        self.assertEqual({p["status"] for p in self.svc.list_voice_profiles()}, {"draft"})
 
     def test_preview_changes_nothing(self) -> None:
         before = self.state()
@@ -115,7 +118,8 @@ class CultureCastingTests(CultureWorkspace):
             self.seed(cultures=["elf"])
 
     def test_one_accent_sentence_updates_its_voices_and_only_their_lines(self) -> None:
-        self.seed(auto_approve=True, reviewed_by="tester")
+        self.seed()
+        self.approve_all()
         self.svc.add_voice_assignment(
             "narrator", "narrator", self.voice("human.neutral_1")["id"]
         )
@@ -154,13 +158,24 @@ class CultureCastingTests(CultureWorkspace):
         self.assertNotIn("culture.human.farm.female_1", report["updated"])
         self.assertEqual(self.voice("human.farm.female_1")["version"], 1)
 
-    def test_recordings_with_the_old_accent_are_dropped(self) -> None:
+    def test_auditions_with_the_old_accent_are_dropped(self) -> None:
         self.seed()
         dwarf = self.voice("dwarf.male_1")
         self.registry.bump_profile(dwarf["id"], reference_audio_sha256="a" * 64)
         report = self.svc.set_culture_speech("dwarf", rhythm="Slower.")
-        self.assertEqual(report["recordings_replaced"], ["culture.dwarf.male_1"])
+        self.assertEqual(report["recordings_dropped"], ["culture.dwarf.male_1"])
         self.assertIsNone(self.voice("dwarf.male_1")["reference_audio_sha256"])
+
+    def test_a_recording_that_is_the_accent_source_survives_new_sentences(self) -> None:
+        self.seed()
+        self.registry.bump_profile(
+            self.voice("dwarf.male_1")["id"], reference_audio_sha256="a" * 64
+        )
+        kept = self.voice("dwarf.male_1")["id"]
+        self.svc.set_culture_speech("dwarf", source="reference")
+        report = self.svc.set_culture_speech("dwarf", accent="A new accent.")
+        self.assertEqual(report["kept_recordings"], ["culture.dwarf.male_1"])
+        self.assertEqual(self.voice("dwarf.male_1")["id"], kept)
 
     def test_voices_edited_by_the_user_stay_untouched(self) -> None:
         self.seed()

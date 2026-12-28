@@ -23,6 +23,7 @@ from wow_voice_remaker.config import (
     save_project_config,
 )
 from wow_voice_remaker.domain import (
+    AccentStatus,
     ContentType,
     DynamicVarPolicy,
     GameFlavor,
@@ -32,6 +33,7 @@ from wow_voice_remaker.domain import (
     RemakerError,
 )
 from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.voices.accents import ACCENT_SOURCES
 
 
 def _open_studio_service(project_dir: Path) -> Any:
@@ -512,6 +514,172 @@ def _cmd_voices_explain(args: argparse.Namespace) -> int:
         f"  Detail:  {res.explanation}"
     )
     _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+def _accent_support_text(support: dict[str, Any]) -> str:
+    label = {
+        "not_achievable": "ACCENT NOT ACHIEVABLE WITH THIS ENGINE: ",
+        "recording_missing": "RECORDING MISSING: ",
+    }.get(support["state"], "")
+    return label + support["explanation"]
+
+
+def _accent_check_text(check: dict[str, Any]) -> str:
+    if check["status"] == AccentStatus.CONFIRMED_BY_EAR:
+        return f"confirmed by ear by {check['checked_by']}"
+    if check["status"] == AccentStatus.MEASURED:
+        return (
+            f"measured by {check['checked_by']}, "
+            f"{'matches' if check['matches'] else 'does not match'}"
+            + (f" ({check['note']})" if check["note"] else "")
+        )
+    return "unverified, nobody has checked it"
+
+
+def _culture_change_text(report: dict[str, Any]) -> str:
+    """Describe what adding or changing culture voices does, or would do."""
+    lines = [
+        "Preview, nothing was changed:" if report["preview"] else "Speech cultures updated:",
+        f"  Voices: {len(report['created'])} new, {len(report['updated'])} updated. "
+        "Every new version is a draft until somebody approves it.",
+        f"  Speakers with another voice: {report['speakers_changed']} "
+        f"({report['lines_changed']} lines, {report['jobs_cancelled']} render jobs cancelled)",
+    ]
+    if report["lines_waiting_for_approval"]:
+        lines.append(
+            f"  Lines waiting for the approval of a new voice: "
+            f"{report['lines_waiting_for_approval']}"
+        )
+    if report["recordings_dropped"]:
+        lines.append(
+            "  Need a new reference recording: " + ", ".join(report["recordings_dropped"])
+        )
+    if report["kept_recordings"]:
+        lines.append(
+            "  Kept, their accent comes from a recording: " + ", ".join(report["kept_recordings"])
+        )
+    if report["kept_edited"]:
+        lines.append("  Kept because you edited them: " + ", ".join(report["kept_edited"]))
+    return "\n".join(lines)
+
+
+def _cmd_voices_cultures(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        payload = svc.explain_culture(args.speaker) if args.speaker else svc.culture_overview()
+    if args.speaker:
+        voice = payload["voice"]
+        culture = payload["culture"]
+        lines = [
+            f"Speaker: {payload['name']} ({payload['speaker_key']})",
+            f"  Culture: {culture['name'] + ' (' + culture['id'] + ')' if culture else 'none'}",
+            f"  Because: {payload['explanation']}",
+        ]
+        if culture:
+            lines += [
+                f"  Speaks:  {culture['accent']} {culture['rhythm']}",
+                f"  Source:  {culture['evidence']}. {culture['evidence_note']}",
+            ]
+        lines.append(
+            f"  Voice:   {voice['name']} ({voice['slug']}, "
+            f"{'approved' if voice['approved'] else 'not approved'}) by {voice['scope']}"
+            if voice else "  Voice:   none"
+        )
+        if voice and voice["accent_support"]:
+            lines += [
+                f"  Accent:  {_accent_check_text(voice['accent'])}",
+                f"  Engine:  {_accent_support_text(voice['accent_support'])}",
+            ]
+        _emit(payload, as_json=args.json, text="\n".join(lines))
+        return 0
+
+    rows = [
+        row for row in payload["cultures"]
+        if args.all or row["npcs"] or row["voices_created"]
+    ]
+    lines = [f"{'Culture':<24} {'NPCs':>6} {'Lines':>7} {'Voices':>8} {'Approved':>9}  Evidence"]
+    lines += [
+        f"{row['id']:<24} {row['npcs']:>6} {row['lines']:>7} "
+        f"{row['voices_created']:>4}/{len(row['voices']):<3} {row['voices_approved']:>9}  "
+        f"{row['evidence']}"
+        for row in rows
+    ]
+    lines.append(f"Accents with {payload['engine_id']}:")
+    for row in rows:
+        support = row["accent_support"]
+        checks = ", ".join(
+            f"{count} {status.replace('_', ' ')}"
+            for status, count in sorted(row["accent_checks"].items())
+        )
+        lines.append(
+            f"  {row['id']:<24} {_accent_support_text(support)}"
+            + (f" [{checks}]" if checks else "")
+            + (f" ({row['accent_mismatches']} measured as wrong)"
+               if row["accent_mismatches"] else "")
+        )
+    waiting = [row for row in rows if row["lines_without_approved_voice"]]
+    if waiting:
+        lines.append("Lines without an approved voice:")
+        lines += [f"  {row['id']:<24} {row['lines_without_approved_voice']}" for row in waiting]
+    if payload["without_culture"]:
+        lines.append("Speakers without a culture:")
+        for group in payload["without_culture"]:
+            lines.append(
+                f"  {group['speakers']} speakers, {group['lines']} lines: {group['explanation']}"
+            )
+            lines += [
+                f"    {example['speaker_key']} {example['name']}"
+                for example in group["examples"][:5]
+            ]
+    if payload["newer_catalog_available"]:
+        lines.append(
+            "This project keeps its own catalog, which differs from the one in this version. "
+            "seed-cultures --update replaces it, including your own accent sentences."
+        )
+    _emit(payload, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
+def _cmd_voices_seed_cultures(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.seed_cultures(
+            catalog_path=args.catalog,
+            use_shipped=args.update,
+            cultures=args.culture,
+            used_only=args.used_only,
+            provider_id=args.provider,
+            model_revision=args.model_revision,
+            reviewed_by=args.reviewer,
+            preview=args.preview,
+        )
+    _emit(report, as_json=args.json, text=_culture_change_text(report))
+    return 0
+
+
+def _cmd_voices_set_accent(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.set_culture_speech(
+            args.culture, accent=args.accent, rhythm=args.rhythm, source=args.source,
+            preview=args.preview,
+        )
+    _emit(report, as_json=args.json, text=_culture_change_text(report))
+    return 0
+
+
+def _cmd_voices_check_accent(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        check = svc.review_voice_accent(
+            args.voice, args.status, checked_by=args.reviewer, note=args.note,
+            matches=None if args.matches is None else args.matches == "yes",
+        )
+    _emit(check, as_json=args.json, text=f"{args.voice}: {_accent_check_text(check)}")
+    return 0
+
+
+def _cmd_voices_approve(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        profile = svc.approve_voice_profile(args.voice_id, args.reviewer)
+    _emit(profile, as_json=args.json, text=f"Approved {profile['slug']} v{profile['version']}.")
     return 0
 
 
@@ -1127,6 +1295,81 @@ def build_parser() -> argparse.ArgumentParser:
     v_seed.add_argument("--auto-approve", action="store_true")
     v_seed.add_argument("--reviewer", default="cli")
     v_seed.set_defaults(handler=_cmd_voices_seed_archetypes)
+
+    v_cultures = voices_sub.add_parser(
+        "cultures", help="Show speech cultures with their speakers, voices and gaps.",
+    )
+    _add_project_and_json_args(v_cultures)
+    v_cultures.add_argument(
+        "--speaker", default=None,
+        help="Explain one speaker instead, for example classic_era:creature:1234.",
+    )
+    v_cultures.add_argument(
+        "--all", action="store_true", help="Also list cultures without speakers or voices.",
+    )
+    v_cultures.set_defaults(handler=_cmd_voices_cultures)
+
+    v_seed_cultures = voices_sub.add_parser(
+        "seed-cultures", help="Add or update the original voices of the speech cultures.",
+    )
+    _add_project_and_json_args(v_seed_cultures)
+    v_seed_cultures.add_argument(
+        "--preview", action="store_true", help="Report the changes without making them.",
+    )
+    v_seed_cultures.add_argument(
+        "--used-only", action="store_true",
+        help="Only create voices for cultures that occur in this project.",
+    )
+    v_seed_cultures.add_argument(
+        "--culture", action="append", default=None, help="Only this culture ID. Repeatable.",
+    )
+    catalog_choice = v_seed_cultures.add_mutually_exclusive_group()
+    catalog_choice.add_argument(
+        "--catalog", default=None, help="Use this catalog file and keep a copy in the project.",
+    )
+    catalog_choice.add_argument(
+        "--update", action="store_true",
+        help="Replace the project's catalog with the one from this version.",
+    )
+    v_seed_cultures.add_argument("--provider", default=None)
+    v_seed_cultures.add_argument("--model-revision", default=None)
+    v_seed_cultures.add_argument("--reviewer", default="cli")
+    v_seed_cultures.set_defaults(handler=_cmd_voices_seed_cultures)
+
+    v_accent = voices_sub.add_parser(
+        "set-accent", help="Change the accent sentence shared by all voices of a culture.",
+    )
+    _add_project_and_json_args(v_accent)
+    v_accent.add_argument("--culture", required=True, help="Culture ID, for example dwarf.")
+    v_accent.add_argument("--accent", default=None, help="New accent sentence.")
+    v_accent.add_argument("--rhythm", default=None, help="New rhythm sentence.")
+    v_accent.add_argument(
+        "--source", choices=ACCENT_SOURCES, default=None,
+        help="Where the accent comes from: the description, a short tag, or a recording.",
+    )
+    v_accent.add_argument("--preview", action="store_true")
+    v_accent.set_defaults(handler=_cmd_voices_set_accent)
+
+    v_check = voices_sub.add_parser(
+        "check-accent", help="Record whether a voice really has the accent of its culture.",
+    )
+    _add_project_and_json_args(v_check)
+    v_check.add_argument("--voice", required=True, help="Voice slug, e.g. culture.dwarf.male_1.")
+    v_check.add_argument("--status", required=True, choices=[s.value for s in AccentStatus])
+    v_check.add_argument(
+        "--matches", choices=("yes", "no"), default=None, help="Result of a measurement.",
+    )
+    v_check.add_argument(
+        "--reviewer", required=True, help="Your name, or the tool that measured the accent.",
+    )
+    v_check.add_argument("--note", default="")
+    v_check.set_defaults(handler=_cmd_voices_check_accent)
+
+    v_approve = voices_sub.add_parser("approve", help="Approve one voice after listening to it.")
+    _add_project_and_json_args(v_approve)
+    v_approve.add_argument("--voice-id", required=True, help="Profile ID (vp-...).")
+    v_approve.add_argument("--reviewer", required=True)
+    v_approve.set_defaults(handler=_cmd_voices_approve)
 
     v_assign = voices_sub.add_parser("assign", help="Resolve all NPC voice assignments.")
     _add_project_and_json_args(v_assign)

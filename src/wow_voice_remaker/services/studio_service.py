@@ -1097,36 +1097,47 @@ class StudioService:
         used_only: bool = False,
         provider_id: str | None = None,
         model_revision: str | None = None,
-        auto_approve: bool = False,
         reviewed_by: str = "system",
         preview: bool = False,
     ) -> dict[str, Any]:
-        """Add or update voices per speech culture. A preview reports and changes nothing."""
+        """Add or update voices per speech culture, always as drafts. A preview changes nothing."""
         provider_id, model_revision = self._tts_identity(provider_id, model_revision)
         return self._culture_casting().seed(
             catalog_path=catalog_path, use_shipped=use_shipped, cultures=cultures,
             used_only=used_only, provider_id=provider_id, model_revision=model_revision,
-            auto_approve=auto_approve, reviewed_by=reviewed_by, preview=preview,
+            reviewed_by=reviewed_by, preview=preview,
         )
 
     def set_culture_speech(
         self, culture_id: str, *, accent: str | None = None, rhythm: str | None = None,
-        preview: bool = False,
+        source: str | None = None, preview: bool = False,
     ) -> dict[str, Any]:
-        """Change the accent or rhythm shared by all voices of a culture."""
+        """Change the accent, rhythm or accent source shared by all voices of a culture."""
         return self._culture_casting().set_way_of_speaking(
-            culture_id, accent=accent, rhythm=rhythm, preview=preview
+            culture_id, accent=accent, rhythm=rhythm, source=source, preview=preview
+        )
+
+    def review_voice_accent(
+        self, slug: str, status: str, *, checked_by: str, matches: bool | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Record an accent check. Only a person who listened may confirm an accent."""
+        return self._culture_casting().review_accent(
+            slug, status, checked_by=checked_by, matches=matches, note=note
         )
 
     def culture_overview(self) -> dict[str, Any]:
         """List speech cultures with their speakers, lines and voices."""
         return self._culture_casting().overview(
-            game_flavor=self.config.game_flavor.value, locale=self.config.locale
+            engine_id=self._tts_identity(None, None)[0],
+            game_flavor=self.config.game_flavor.value, locale=self.config.locale,
         )
 
     def explain_culture(self, speaker_key: str) -> dict[str, Any]:
         """Explain which speech culture one speaker has and why."""
-        return self._culture_casting().explain(speaker_key, locale=self.config.locale)
+        return self._culture_casting().explain(
+            speaker_key, engine_id=self._tts_identity(None, None)[0], locale=self.config.locale
+        )
 
     def list_voice_profiles(
         self,

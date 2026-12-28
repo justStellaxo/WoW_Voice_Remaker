@@ -35,6 +35,108 @@
       "flight_master"
     ]
   },
+  "accent_engines": {
+    "qwen3-tts-1.7b-voicedesign": {
+      "prompt": "fails",
+      "tag": "fails",
+      "reference": "unsupported",
+      "native": [
+        "american accent"
+      ],
+      "measured": [
+        "scottish accent",
+        "british accent",
+        "west country accent"
+      ],
+      "note": "Test with 30 designs and 18 personas: two public accent classifiers rated all 11 designs with a Scottish, Irish, Received Pronunciation and West Country accent as North American. Short labels and detailed descriptions failed alike. The classifiers recognised 12 of 13 British Isles control voices. They are not reliable for Caribbean, Slavic, Indian or African accents, so those are expected to fail but not measured."
+    },
+    "qwen3-tts-1.7b-base": {
+      "prompt": "fails",
+      "tag": "fails",
+      "reference": "untested",
+      "native": [
+        "american accent"
+      ],
+      "measured": [
+        "scottish accent",
+        "british accent",
+        "west country accent"
+      ],
+      "note": "Voices without a recording are designed by Qwen3-TTS VoiceDesign, which ignored the accents in our test."
+    },
+    "omnivoice": {
+      "prompt": "unsupported",
+      "tag": "untested",
+      "reference": "untested",
+      "tags": [
+        "american accent",
+        "british accent",
+        "australian accent",
+        "chinese accent",
+        "canadian accent",
+        "indian accent",
+        "korean accent",
+        "portuguese accent",
+        "russian accent",
+        "japanese accent"
+      ],
+      "note": "Reads only these accent labels from a description and drops all others."
+    },
+    "voxcpm2": {
+      "reference": "untested",
+      "tag": "untested",
+      "prompt": "untested"
+    },
+    "ming-3.0-tts-0.5b": {
+      "reference": "untested",
+      "tag": "untested",
+      "prompt": "untested"
+    },
+    "ming-3.0-tts-tiny": {
+      "reference": "untested",
+      "tag": "untested",
+      "prompt": "untested"
+    },
+    "moss-tts-local-v1.5": {
+      "prompt": "unsupported",
+      "tag": "unsupported",
+      "note": "The recording carries the accent. No accent test yet.",
+      "reference": "untested"
+    },
+    "moss-tts-8b-v1.5": {
+      "prompt": "unsupported",
+      "tag": "unsupported",
+      "note": "The recording carries the accent. No accent test yet.",
+      "reference": "untested"
+    },
+    "moss-voice-generator": {
+      "reference": "unsupported",
+      "tag": "untested",
+      "prompt": "untested"
+    },
+    "synthetic-tts-local": {
+      "prompt": "unsupported",
+      "tag": "unsupported",
+      "reference": "unsupported",
+      "note": "Produces test signals instead of speech."
+    },
+    "fish-audio-drama-3": {
+      "reference": "untested",
+      "tag": "untested",
+      "prompt": "untested"
+    },
+    "chatterbox-multilingual-v3": {
+      "prompt": "unsupported",
+      "tag": "unsupported",
+      "note": "The recording carries the accent. No accent test yet.",
+      "reference": "untested"
+    },
+    "cosyvoice-3-0.5b": {
+      "reference": "untested",
+      "tag": "untested",
+      "prompt": "untested"
+    }
+  },
   "cultures": [
     {
       "id": "human",
@@ -45,6 +147,7 @@
         ]
       },
       "accent": "A neutral American English accent with clear, full vowels.",
+      "accent_tag": "american accent",
       "accent_strength": "light",
       "rhythm": "Steady storybook pacing with a sincere, heroic tone and short pauses between thoughts.",
       "pace": "measured",
@@ -289,6 +392,7 @@
         ]
       },
       "accent": "A rural American English accent with relaxed, slightly drawn-out vowels.",
+      "accent_tag": "rural american accent",
       "accent_strength": "medium",
       "rhythm": "Unhurried and plain, with words left to settle and sentences that trail off tiredly.",
       "pace": "measured",
@@ -762,6 +866,7 @@
         ]
       },
       "accent": "A West Country English accent with pronounced r sounds and broad, rounded vowels.",
+      "accent_tag": "west country accent",
       "accent_strength": "medium",
       "rhythm": "A rolling, seafaring sway with relaxed phrasing and firm endings.",
       "tendencies": {
@@ -932,6 +1037,7 @@
         ]
       },
       "accent": "A southern British English accent in the style of an early nineteenth century drama.",
+      "accent_tag": "british accent",
       "accent_strength": "strong",
       "rhythm": "Crisp and formal, with dry understatement and tightly held emotion.",
       "manner": "Isolated, proud and mistrustful. Manners first, then teeth.",
@@ -989,6 +1095,7 @@
         ]
       },
       "accent": "A strong Scottish English accent with tapped and rolled r sounds and short, solid vowels.",
+      "accent_tag": "scottish accent",
       "accent_strength": "strong",
       "rhythm": "Hearty and bouncing, with punchy stresses and a warm growl at the end of phrases.",
       "pace": "brisk",
@@ -1288,6 +1395,7 @@
         ]
       },
       "accent": "An inland northern American English accent with bright, nasal vowels.",
+      "accent_tag": "inland northern american accent",
       "accent_strength": "medium",
       "rhythm": "Very quick and hopping, ideas tumbling over each other, with precise technical words.",
       "pace": "brisk",
@@ -1512,6 +1620,7 @@
         ]
       },
       "accent": "A soft mid-Atlantic English accent, between American and British, with pure, open vowels.",
+      "accent_tag": "mid-atlantic accent",
       "accent_strength": "medium",
       "rhythm": "Slow, flowing and measured, with long breaths, as if time does not matter.",
       "pace": "slow",
@@ -1678,6 +1787,7 @@
         ]
       },
       "accent": "A refined, archaic British English accent with long, exact vowels.",
+      "accent_tag": "british accent",
       "accent_strength": "strong",
       "rhythm": "Languid and ceremonial, with the bored elegance of a fallen court.",
       "manner": "Arcane aristocrats. Arrogant, brittle, trapped in past glory.",
@@ -1731,6 +1841,7 @@
         ]
       },
       "accent": "A rough, guttural American English accent with hard throat sounds.",
+      "accent_tag": "american accent",
       "accent_strength": "medium",
       "rhythm": "Blunt and clipped, short sentences like blows, strong stress on verbs.",
       "pace": "measured",
@@ -1985,6 +2096,7 @@
         ]
       },
       "accent": "A plain American English accent without regional color, spoken very low and full.",
+      "accent_tag": "american accent",
       "accent_strength": "light",
       "rhythm": "Slow and sparing, with long calm pauses and every word given its weight.",
       "pace": "slow",
@@ -2204,6 +2316,7 @@
         ]
       },
       "accent": "A Caribbean English accent close to Jamaican English, with open vowels and th softened to d or t.",
+      "accent_tag": "jamaican accent",
       "accent_strength": "strong",
       "rhythm": "Loose, musical and syncopated, stretching a word and then snapping back.",
       "pace": "measured",
@@ -2494,6 +2607,7 @@
         ]
       },
       "accent": "A Cuban-influenced English accent with crisp, rapid syllables and pure vowels.",
+      "accent_tag": "cuban accent",
       "accent_strength": "medium",
       "rhythm": "Fast and percussive, with hot-tempered bursts and hard stops.",
       "pace": "brisk",
@@ -2611,6 +2725,7 @@
         ]
       },
       "accent": "A West African English accent with even stress and full, round vowels.",
+      "accent_tag": "west african accent",
       "accent_strength": "medium",
       "rhythm": "Formal and stately, like an envoy addressing a court.",
       "tendencies": {
@@ -2676,6 +2791,7 @@
         ]
       },
       "accent": "A dry mid-Atlantic English accent, close to old stage American, with cold, exact consonants.",
+      "accent_tag": "mid-atlantic accent",
       "accent_strength": "medium",
       "rhythm": "Hollow and unhurried, with sardonic pauses and air leaking between the words.",
       "pace": "slow",
@@ -2849,6 +2965,7 @@
         ]
       },
       "accent": "A neutral English accent stripped of warmth and region.",
+      "accent_tag": "",
       "accent_strength": "none",
       "rhythm": "Cold, slow and even, like a voice coming from a deep stone room.",
       "tendencies": {
@@ -2912,6 +3029,7 @@
         ]
       },
       "accent": "A light, airy British English accent with softened consonants.",
+      "accent_tag": "british accent",
       "accent_strength": "light",
       "rhythm": "Floating and even, with breath between phrases, like wind passing through a hall.",
       "pace": "measured",
@@ -3071,6 +3189,7 @@
         ]
       },
       "accent": "A soft Welsh-tinted English accent with a singing rise and fall.",
+      "accent_tag": "welsh accent",
       "accent_strength": "medium",
       "rhythm": "Swelling and ebbing like gusts, with chant-like repetition and held vowels.",
       "tendencies": {
@@ -3154,6 +3273,7 @@
         ]
       },
       "accent": "A refined British English accent with bright, precise vowels.",
+      "accent_tag": "british accent",
       "accent_strength": "medium",
       "rhythm": "Elegant and controlled, with light emphasis and polished phrase endings.",
       "pace": "measured",
@@ -3225,6 +3345,7 @@
         ]
       },
       "accent": "A polished accent between upper-class British and American English.",
+      "accent_tag": "british accent",
       "accent_strength": "medium",
       "rhythm": "Smooth and self-assured, with a slightly bored lilt and sudden sharpness.",
       "pace": "measured",
@@ -3322,6 +3443,7 @@
         ]
       },
       "accent": "An Eastern European accent in English with rolled r sounds and full vowels.",
+      "accent_tag": "eastern european accent",
       "accent_strength": "medium",
       "rhythm": "Solemn and warm, with careful, slightly formal phrasing.",
       "pace": "slow",
@@ -3411,6 +3533,7 @@
         ]
       },
       "accent": "A New Jersey and Brooklyn style American English accent with broad vowels and dropped r sounds.",
+      "accent_tag": "new jersey accent",
       "accent_strength": "strong",
       "rhythm": "Rapid-fire patter with rising sales pitches and sudden asides.",
       "pace": "brisk",
@@ -3597,6 +3720,7 @@
         ]
       },
       "accent": "A thick, clumsy American English accent with heavy, slurred consonants.",
+      "accent_tag": "american accent",
       "accent_strength": "medium",
       "rhythm": "Slow, stomping single words with loud stresses and confused gaps.",
       "pace": "slow",
@@ -3672,6 +3796,7 @@
         ]
       },
       "accent": "A grand, classical British English accent with long, sonorous vowels.",
+      "accent_tag": "british accent",
       "accent_strength": "medium",
       "rhythm": "Majestic and slow, every sentence a verdict.",
       "pace": "slow",
@@ -4085,6 +4210,7 @@
         ]
       },
       "accent": "A silky, archaic British English accent with lengthened s sounds.",
+      "accent_tag": "british accent",
       "accent_strength": "medium",
       "rhythm": "Slithering and gliding, with hissed endings and sudden strikes.",
       "pace": "measured",
@@ -4143,6 +4269,7 @@
         ]
       },
       "accent": "A cold, theatrical British English accent with sharpened consonants.",
+      "accent_tag": "british accent",
       "accent_strength": "medium",
       "rhythm": "Slow relish, savoring threats, with sudden contempt.",
       "pace": "slow",
@@ -4561,6 +4688,7 @@
         ]
       },
       "accent": "A growled British English accent with rough, throaty vowels.",
+      "accent_tag": "british accent",
       "accent_strength": "medium",
       "rhythm": "Tense and snarling, holding back the beast between words.",
       "pace": "measured",
