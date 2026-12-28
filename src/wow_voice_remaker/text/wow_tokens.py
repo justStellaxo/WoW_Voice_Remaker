@@ -317,6 +317,11 @@ def analyze_tokens(text: str) -> TokenAnalysis:
     )
 
 
+def uses_english_rules(locale: str) -> bool:
+    """Recognize English client locales such as enUS, enGB and en-GB."""
+    return re.fullmatch(r"en(?:[-_]?[a-z]{2})?", locale.strip().lower()) is not None
+
+
 def unresolved_spoken_fields(*scripts: str) -> tuple[str, ...]:
     """Find placeholders left in final speech, where no later replacement will run."""
     return tuple(dict.fromkeys(
@@ -331,7 +336,7 @@ def _substitute_supported_dynamic(
     text: str,
     analysis: TokenAnalysis,
     *,
-    substitutions: NeutralSubstitutions,
+    substitutions: NeutralSubstitutions | None,
     gender_branch: str | None = None,
     record_logs: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -353,11 +358,15 @@ def _substitute_supported_dynamic(
                     left, right = end - 1 - len(female), end - 1
                 edits.extend(((start, left, "", ""), (right, end, "", "")))
                 continue
+            if substitutions is None:
+                continue
             word = substitutions.resolve_gender(
                 strip_presentation_markup(male)[0], strip_presentation_markup(female)[0]
             )
             rule = "wow_token_gender_neutral"
         else:
+            if substitutions is None:
+                continue
             word = getattr(substitutions, token.kind)
             rule = "wow_token_" + token.kind
         edits.append((start, end, _apply_sentence_case(word, text, start), rule))
@@ -384,11 +393,14 @@ def resolve_dynamic_tokens(
     *,
     policy: DynamicVarPolicy = DynamicVarPolicy.STRICT_NEUTRAL,
     neutral_substitutions: NeutralSubstitutions | None = None,
+    locale: str = "enUS",
 ) -> DynamicResolutionResult:
     """Resolve dynamic WoW template tokens according to the configured DynamicVarPolicy."""
     if not isinstance(policy, DynamicVarPolicy):
         policy = DynamicVarPolicy(policy)
-    subs = neutral_substitutions or NeutralSubstitutions()
+    subs = neutral_substitutions
+    if subs is None and uses_english_rules(locale):
+        subs = NeutralSubstitutions()
 
     if not analysis.has_dynamic_vars:
         return DynamicResolutionResult(
@@ -428,10 +440,11 @@ def resolve_dynamic_tokens(
     )
 
     variants: dict[str, str] = {}
-    variant_meta: dict[str, Any] = {
-        "policy": policy.value,
-        "fallback": "neutral",
-    }
+    variant_meta: dict[str, Any] = {"policy": policy.value}
+    if subs is not None:
+        variant_meta["fallback"] = "neutral"
+    else:
+        logs.append({"stage": 2, "rule_id": "missing_neutral_substitutions", "locale": locale})
 
     if policy == DynamicVarPolicy.VARIANT_EXPAND and analysis.has_gender_conditional:
         male_text, _ = _substitute_supported_dynamic(
@@ -450,12 +463,10 @@ def resolve_dynamic_tokens(
             "sex=male": male_text,
             "sex=female": female_text,
         }
-        variant_meta = {
-            "policy": policy.value,
-            "fallback": "neutral",
+        variant_meta.update({
             "variant_keys": ["sex=male", "sex=female"],
-            "has_neutral_fallback": True,
-        }
+            "has_neutral_fallback": subs is not None,
+        })
         logs.append(
             {
                 "stage": 2,
@@ -466,7 +477,7 @@ def resolve_dynamic_tokens(
             }
         )
 
-    if analysis.unsupported_tokens:
+    if analysis.unsupported_tokens or subs is None:
         for tok in analysis.unsupported_tokens:
             logs.append(
                 {

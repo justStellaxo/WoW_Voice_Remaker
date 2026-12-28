@@ -24,9 +24,10 @@ from wow_voice_remaker.text.wow_tokens import (
     resolve_dynamic_tokens,
     strip_presentation_markup,
     unresolved_spoken_fields,
+    uses_english_rules,
 )
 
-RULESET_VERSION: str = "det-v1.3"
+RULESET_VERSION: str = "det-v1.4"
 
 # ---------------------------------------------------------------------------
 # Stage 3: Whitespace and punctuation normalization patterns
@@ -657,7 +658,7 @@ class TextNormalizer:
             pronunciation_dict if pronunciation_dict is not None else PronunciationDictionary()
         )
         self.policy = policy
-        self.neutral_substitutions = neutral_substitutions or NeutralSubstitutions()
+        self.neutral_substitutions = neutral_substitutions
         self.max_chunk_chars = max_chunk_chars
         self.ruleset_version = ruleset_version
 
@@ -684,6 +685,8 @@ class TextNormalizer:
             logs.extend(s4_logs)
 
         # Stage 5: Normalize numbers, currencies, item counts, Roman ranks, abbreviations
+        if not uses_english_rules(locale):
+            return pronounced, logs
         spoken, s5_logs = _normalize_numbers_and_abbreviations(pronounced)
         if collect_logs:
             logs.extend(s5_logs)
@@ -731,6 +734,7 @@ class TextNormalizer:
             analysis,
             policy=effective_policy,
             neutral_substitutions=self.neutral_substitutions,
+            locale=locale,
         )
         logs.extend(dyn_res.transformations)
 
@@ -767,7 +771,7 @@ class TextNormalizer:
             )
 
         variant_meta = dict(dyn_res.variant_metadata)
-        if normalized_variants:
+        if normalized_variants and variant_meta.get("has_neutral_fallback"):
             variant_meta["neutral_fallback_text"] = spoken_text
 
         status = dyn_res.dynamic_var_status

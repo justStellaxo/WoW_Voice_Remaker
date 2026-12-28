@@ -760,3 +760,13 @@ for new player or format fields introduced after initial parsing. A dictionary
 entry containing `$N` and a model proposal with 99% confidence containing
 `$N` and `%s` now require review. All four regressions reproduced on the
 previous version.
+
+## Locale-specific wording
+
+The normalizer could approve a German line containing English player labels
+and currency phrases. Version `det-v1.4` limits the built-in English terms
+to English locales. Other languages retain the local dictionary, presentation
+cleanup and explicitly configured substitutions. When no neutral wording is
+available, the script requires review and the variant metadata no longer
+claims a fallback. In a German test project, one static line was approved,
+one player field was flagged, and the coverage report counted that field.

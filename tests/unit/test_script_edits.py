@@ -47,6 +47,21 @@ class TestScriptEdits(unittest.TestCase):
         self.svc.update_revision_text(uid, "Look here.", "tester")
         self.assertEqual(self.svc.build_render_queue(only_approved_revisions=True).created, 1)
 
+    def test_non_english_project_does_not_auto_approve_an_english_player_label(self) -> None:
+        self.csv.write_text(
+            "source,quest,text,id,name\naccept,1,Hallo $N. Bring 2g.,20,Hüter\n"
+            "accept,2,Bring 5g und 50%.,20,Hüter\n", encoding="utf-8",
+        )
+        with StudioService.init_project(self.csv.parent / "german", locale="deDE") as svc:
+            svc.apply_corpus("voiceover_csv", self.csv)
+            result = svc.prepare_text(auto_approve_deterministic=True)
+            self.assertEqual((result["approved_count"], result["needs_review_count"]), (1, 1))
+            self.assertEqual(svc.coverage_report().unsupported_dynamic_variables, {"$N": 1})
+            saved = svc.db.fetchall("SELECT spoken_text, approval_status FROM utterance_revision")
+            self.assertEqual(dict(saved), {
+                "Hallo $N. Bring 2g.": "needs_review", "Bring 5g und 50%.": "approved",
+            })
+
     def test_correcting_a_placeholder_preserves_style_but_clears_the_flag(self) -> None:
         plan = DeliveryPlan(style="urgent", pace=1.2, energy=0.8, tags=("warning",))
         self.svc.update_revision_text(

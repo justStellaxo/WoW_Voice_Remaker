@@ -115,6 +115,13 @@ WoW templates may contain player name, race, class, sex choices, line breaks, fo
 
 The coverage report counts excluded dynamic lines explicitly.
 
+The built-in neutral terms and expansions for amounts, ranks and abbreviations
+are English. Other locales retain their own wording and pronunciation rules.
+Without localized neutral substitutions, the editor flags unresolved variables
+for review. Supply a spoken replacement in Script Review or pass localized
+`NeutralSubstitutions` to the Python normalizer. Gender alternatives from the
+source remain available under `variant_expand`.
+
 ## Coverage reporting
 
 For each source/game flavor/locale, report:

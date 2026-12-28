@@ -69,6 +69,36 @@ class TestSamplePronunciationsRecipe(unittest.TestCase):
 
 
 class TestWowTokensAndPolicies(unittest.TestCase):
+    def test_non_english_speech_keeps_local_words_without_english_expansions(self) -> None:
+        rules = PronunciationDictionary([PronunciationEntry("Kelm", "Kellm", locale="deDE")])
+        raw = "Hallo $N. |cffffffffKelm|r braucht 2g 20s und 50% Fortschritt."
+        result = normalize_text(raw, locale="deDE", pronunciation_dict=rules)
+        self.assertEqual(result.spoken_text, "Hallo $N. Kellm braucht 2g 20s und 50% Fortschritt.")
+        self.assertEqual(result.unsupported_tokens, ("$N",))
+        self.assertEqual(result.dynamic_var_status, "unsupported_dynamic")
+        localized = normalize_text(
+            raw, locale="deDE", pronunciation_dict=rules,
+            neutral_substitutions=NeutralSubstitutions(player_name="Reisende"),
+        )
+        self.assertEqual(localized.spoken_text,
+                         "Hallo Reisende. Kellm braucht 2g 20s und 50% Fortschritt.")
+        self.assertEqual(localized.dynamic_var_status, "resolved_neutral")
+        for locale in ("enUS", "en-GB", "en"):
+            self.assertEqual(normalize_text("Hi $N, 5g.", locale=locale).spoken_text,
+                             "Hi adventurer, 5 gold.")
+
+    def test_translated_variants_do_not_claim_an_english_fallback(self) -> None:
+        text = "Grüße, $GBruder:Schwester;!"
+        result = normalize_text(text, locale="deDE", policy=DynamicVarPolicy.VARIANT_EXPAND)
+        self.assertEqual(result.variants, {
+            "sex=male": "Grüße, Bruder!", "sex=female": "Grüße, Schwester!",
+        })
+        self.assertFalse(result.variant_metadata["has_neutral_fallback"])
+        self.assertNotIn("neutral_fallback_text", result.variant_metadata)
+        self.assertEqual(result.dynamic_var_status, "unsupported_dynamic")
+        omitted = normalize_text(text, locale="deDE", policy=DynamicVarPolicy.OMIT_DYNAMIC)
+        self.assertEqual(omitted.dynamic_var_status, "excluded_dynamic")
+
     def test_colored_gender_branches_and_embedded_player_name(self) -> None:
         raw = "Hail $G|cffff0000Lord|r:|cff00ff00Lady|r;! $GMy son $N:My daughter $N;."
         result = normalize_text(raw, policy=DynamicVarPolicy.VARIANT_EXPAND)
