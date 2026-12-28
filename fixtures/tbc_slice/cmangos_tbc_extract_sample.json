@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "source_name": "cmangos_synthetic_tbc_extract",
+  "upstream_revision": "cmangos-tbc-synthetic-2026.12",
+  "game_flavor": "tbc_anniversary",
+  "locale": "enUS",
+  "license_notes": "Original synthetic CMaNGOS-shaped TBC test fixture (zero Blizzard IP).",
+  "copyright_notes": "Invented text. Real CMaNGOS databases contain game text that the project's GPL does not license for redistribution.",
+  "creatures": [
+    {
+      "entry": 1001,
+      "name": "Loremaster Ilverane",
+      "subname": "Keeper of Prisms",
+      "display_ids": [30002],
+      "race": "blood_elf",
+      "sex": "male",
+      "faction": "Emberlight Covenant",
+      "rank": "elite",
+      "zones": ["Quor'Thalan", "Shal'Veyra"],
+      "role": "mage"
+    },
+    {
+      "entry": 2101,
+      "name": "Lampwright Orsuun",
+      "subname": "Keeper of the Last Lamp",
+      "display_ids": [31001],
+      "race": "draenei",
+      "sex": "male",
+      "faction": "Azurewake Exiles",
+      "zones": ["Umbral Shelf"]
+    },
+    {
+      "entry": 2102,
+      "name": "Maruun the Tinsmith",
+      "race": "draenei",
+      "sex": "female",
+      "role": "blacksmith"
+    }
+  ],
+  "gameobjects": [],
+  "items": [{"entry": 3101, "name": "Wax-Sealed Letter"}],
+  "quests": [
+    {
+      "quest_id": 9101,
+      "title": "The Humming Prism",
+      "starter_entity_type": "creature",
+      "starter_entity_id": 1001,
+      "ender_entity_type": "creature",
+      "ender_entity_id": 1001,
+      "progress_text": "The prism is quiet. Either you are careful, $N, or you have dropped it.",
+      "complete_text": "It sang only once? Then the exiles spoke the truth, and we owe them a lamp."
+    },
+    {
+      "quest_id": 9203,
+      "title": "A Letter in Wax",
+      "starter_entity_type": "item",
+      "starter_entity_id": 3101,
+      "ender_entity_type": "creature",
+      "ender_entity_id": 2103,
+      "accept_text": "The wax bears the mark of Shal'Veyra. Someone at the bridge should read this.",
+      "complete_text": "My sister's hand. So the ferry still runs."
+    },
+    {
+      "quest_id": 9204,
+      "title": "Two Rings of the Bell",
+      "starter_entity_type": "creature",
+      "starter_entity_id": 2199,
+      "accept_text": "Ring twice, then wait. The ferry comes slowly to Shal'Veyra."
+    }
+  ],
+  "gossip": [
+    {
+      "gossip_id": 6101,
+      "entity_type": "creature",
+      "entity_id": 2101,
+      "text": "Azurewake is the ship, the camp and the family. We have only the last two left."
+    }
+  ],
+  "scripted_texts": []
+}

@@ -71,8 +71,10 @@ def build_player_tables(records: Sequence[ExportRecord]) -> dict[str, Any]:
         actor = _ACTORS.get(record.entity_type)
         if actor is None:
             raise ExportValidationError("Unsupported VoiceOver event speaker")
-        names = result[f"{actor}NameLookupBy{actor}ID"]
-        _assign(names, record.entity_id, record.npc_name)
+        # Without a name the player falls back to its own label for the speaker.
+        if record.npc_name:
+            names = result[f"{actor}NameLookupBy{actor}ID"]
+            _assign(names, record.entity_id, record.npc_name)
         if record.lookup_category == "quests":
             if record.content_type not in QUEST_EVENTS or not record.quest_id:
                 raise ExportValidationError("VoiceOver quest events require a quest ID")
@@ -86,11 +88,12 @@ def build_player_tables(records: Sequence[ExportRecord]) -> dict[str, Any]:
             if actor == "Item" or record.content_type != "gossip":
                 raise ExportValidationError("Unsupported VoiceOver gossip event")
             by_id = result[f"GossipLookupBy{actor}ID"].setdefault(record.entity_id, {})
-            by_name = result[f"GossipLookupBy{actor}Name"].setdefault(
-                _match_name(record.npc_name), {}
-            )
             _assign(by_id, record.source_text, record.sound_id)
-            _assign(by_name, record.source_text, record.sound_id)
+            if record.npc_name:
+                by_name = result[f"GossipLookupBy{actor}Name"].setdefault(
+                    _match_name(record.npc_name), {}
+                )
+                _assign(by_name, record.source_text, record.sound_id)
 
     for (source, title), candidates in titles.items():
         result["QuestIDLookup"][source][title] = _quest_matches(candidates)

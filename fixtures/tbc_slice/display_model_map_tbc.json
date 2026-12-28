@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "game_flavor": "tbc_anniversary",
+  "map_version": "tbc_synthetic_v1",
+  "source_notes": "Original synthetic display_id -> race/sex table. IDs 30001 and 30002 mean different models in the Vanilla fixture.",
+  "models": [
+    {"display_id": 30001, "race": "Draenei", "sex": "female"},
+    {"display_id": 30002, "race": "Blood Elf", "sex": "male"},
+    {"display_id": 31001, "race": "Draenei", "sex": "male"},
+    {"display_id": 31002, "race": "Draenei", "sex": "female"},
+    {"display_id": 31003, "race": "Blood Elf", "sex": "female"}
+  ]
+}

@@ -46,7 +46,7 @@ class ExportRecord:
     speaker_key: str
     entity_type: str
     entity_id: int
-    npc_name: str
+    npc_name: str  # Empty if no imported source names the speaker
     quest_id: int | None
     source_text: str
     spoken_text: str

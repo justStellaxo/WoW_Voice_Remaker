@@ -1,0 +1,11 @@
+source,quest,title,text,display_id,race,sex,name,type,id,subname,faction,zone
+accept,9101,The Humming Prism,"You are not of Quor'Thalan, $R, yet the prism hums when you pass. Carry it to the Azurewake camp before the third bell, and do not let it sing.",30002,Blood Elf,Male,Loremaster Ilverane,creature,1001,Keeper of Prisms,Emberlight Covenant,Quor'Thalan
+progress,9101,The Humming Prism,"The prism is quiet. Either you are careful, $N, or you have dropped it.",30002,Blood Elf,Male,Loremaster Ilverane,creature,1001,Keeper of Prisms,Emberlight Covenant,Quor'Thalan
+complete,9101,The Humming Prism,"It sang only once? Then the exiles spoke the truth. The Emberlight Covenant will remember this, $Gbrother:sister;.",30002,Blood Elf,Male,Loremaster Ilverane,creature,1001,Keeper of Prisms,Emberlight Covenant,Quor'Thalan
+accept,9201,Glass Under Umbral Shelf,"Our lamps fell through Umbral Shelf when the ship broke. Bring back 6 lenses, friend, and we will see the stars again.",31001,Draenei,Male,Lampwright Orsuun,creature,2101,Warden of Lenses,Azurewake Exiles,Umbral Shelf
+complete,9201,Glass Under Umbral Shelf,"Six lenses, and hardly a scratch. Tonight Umbral Shelf will shine.",31001,Draenei,Male,Lampwright Orsuun,creature,2101,Warden of Lenses,Azurewake Exiles,Umbral Shelf
+accept,9202,Glass Under Umbral Shelf,"Orsuun counts lenses. I count hammers. Two are missing, and Shal’Veyra is a long walk without them.",31002,Draenei,F,Maruun the Tinsmith,creature,2102,Travelling Smith,Azurewake Exiles,Umbral Shelf
+complete,9202,Glass Under Umbral Shelf,"Both hammers! Sit, $C. Eat. Then tell me who hid them.",31002,Draenei,F,Maruun the Tinsmith,creature,2102,Travelling Smith,Azurewake Exiles,Umbral Shelf
+gossip,,,"Shal'Veyra's towers lean a little more each winter. We pretend not to notice.",31003,BloodElf,female,Sylqua Fenlight,creature,2103,Bridge Ranger,Emberlight Covenant,Shal'Veyra
+gossip,,,"I arrived with the lamps and stayed for the soup.",30001,,,Tesmere,creature,2104,Camp Cook,Azurewake Exiles,Umbral Shelf
+gossip,,,"A brass plate reads: ring twice for the ferry to Quor'Thalan.",,,,Ferry Bell,gameobject,3001,,,Shal'Veyra

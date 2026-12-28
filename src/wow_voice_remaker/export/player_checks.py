@@ -149,7 +149,9 @@ def validate_player_files(
                 problem("Sound ID and staged path disagree")
             paths.add(path)
             name = _table(player.get(f"{actor}NameLookupBy{actor}ID")).get(npc)
-            if not isinstance(name, str) or not name:
+            if name is None and (bucket == "quests" or not spec.legacy_mode):
+                pass  # The player can address this line by quest or speaker ID.
+            elif not isinstance(name, str) or not name:
                 problem("Missing speaker name")
                 continue
             event = row.get("content_type")
@@ -178,7 +180,10 @@ def validate_player_files(
                     event != "gossip"
                     or actor == "Item"
                     or sid not in _table(by_id.get(npc)).values()
-                    or sid not in _table(by_name.get(name.replace('"', "'"))).values()
+                    or (
+                        name is not None
+                        and sid not in _table(by_name.get(name.replace('"', "'"))).values()
+                    )
                 ):
                     problem("Missing player gossip lookup")
             if alias in aliases:

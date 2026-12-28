@@ -346,7 +346,7 @@ def query_approved_export_records(
                 speaker_key=speaker_str,
                 entity_type=speaker.entity_type,
                 entity_id=speaker.entity_id,
-                npc_name=str(utt["npc_name"] or speaker_str),
+                npc_name=str(utt["npc_name"] or ""),
                 quest_id=quest_id,
                 quest_title=quest_title,
                 source_text=source_text,

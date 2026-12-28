@@ -28,7 +28,12 @@ from wow_voice_remaker.domain import (
     utc_now_iso,
 )
 from wow_voice_remaker.text.wow_tokens import analyze_tokens
-from wow_voice_remaker.voices.assignment import AssignmentResolutionError, AssignmentResolver
+from wow_voice_remaker.voices.assignment import (
+    AssignmentResolutionError,
+    AssignmentResolver,
+    normalize_race,
+    normalize_sex,
+)
 
 # Whitelisted NPC columns subject to explicit cross-source conflict detection & resolution.
 NPC_CONFLICT_FIELDS: tuple[str, ...] = (
@@ -118,6 +123,11 @@ def _npc_existing_field_value(row: Any, field_name: str) -> str | None:
         return None
     if field_name == "display_ids_json":
         return _normalize_display_ids_json(str(raw))
+    # Rows from earlier imports may still use a source's own spelling.
+    if field_name == "race":
+        return normalize_race(str(raw))
+    if field_name == "sex":
+        return normalize_sex(str(raw))
     text = str(raw).strip()
     return text if text else None
 
@@ -1044,8 +1054,8 @@ def import_display_model_map(
             if not isinstance(item, dict):
                 raise CorpusImportError(f"models[{idx}] must be an object")
             display_id = int(item["display_id"])
-            race = str(item["race"]).strip().lower()
-            sex = str(item["sex"]).strip().lower()
+            race = normalize_race(str(item["race"]))
+            sex = normalize_sex(str(item["sex"]))
             if display_id <= 0 or not race or not sex:
                 raise CorpusImportError(
                     f"models[{idx}] requires positive display_id and non-empty race/sex"

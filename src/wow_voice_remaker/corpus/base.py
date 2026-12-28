@@ -21,6 +21,7 @@ from wow_voice_remaker.domain import (
     utc_now_iso,
 )
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.voices.assignment import normalize_race, normalize_sex
 
 
 class CorpusImportError(RemakerError):
@@ -109,8 +110,8 @@ class ParsedNPC:
         object.__setattr__(self, "locale", locale)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "subname", _clean_opt_str(self.subname))
-        object.__setattr__(self, "race", _clean_opt_lower(self.race))
-        object.__setattr__(self, "sex", _clean_opt_lower(self.sex))
+        object.__setattr__(self, "race", normalize_race(_clean_opt_str(self.race)))
+        object.__setattr__(self, "sex", normalize_sex(_clean_opt_str(self.sex)))
         object.__setattr__(self, "faction", _clean_opt_str(self.faction))
         object.__setattr__(self, "rank", _clean_opt_str(self.rank))
         unique_displays = tuple(sorted({int(d) for d in self.display_ids if int(d) > 0}))
@@ -479,11 +480,6 @@ def _clean_opt_str(value: str | None) -> str | None:
         return None
     cleaned = str(value).strip()
     return cleaned if cleaned else None
-
-
-def _clean_opt_lower(value: str | None) -> str | None:
-    cleaned = _clean_opt_str(value)
-    return cleaned.lower() if cleaned is not None else None
 
 
 def normalize_content_type(raw: str) -> ContentType:

@@ -89,6 +89,15 @@ class CMaNGOSExtractImporter:
             if parsed is not None:
                 npcs.append(parsed)
 
+        # Items that start a quest, so the player can show their names
+        items = raw.get("items", [])
+        if not isinstance(items, list):
+            raise CorpusImportError("CMaNGOS extract 'items' must be a list")
+        for idx, entry in enumerate(items):
+            parsed = self._parse_entity(entry, "item", idx, meta, warnings)
+            if parsed is not None:
+                npcs.append(parsed)
+
         # 3. Quests -> accept / progress / complete utterances
         quests = raw.get("quests", [])
         if not isinstance(quests, list):

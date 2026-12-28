@@ -86,7 +86,8 @@ def _normalize_token(raw: Any) -> str | None:
     return cleaned if cleaned else None
 
 
-def _normalize_race(raw: Any) -> str | None:
+def normalize_race(raw: Any) -> str | None:
+    """Return one spelling per race so sources and assignment rules agree on it."""
     if raw is None or not isinstance(raw, str):
         return None
     low = raw.strip().lower()
@@ -97,7 +98,8 @@ def _normalize_race(raw: Any) -> str | None:
     return _normalize_token(low)
 
 
-def _normalize_sex(raw: Any) -> str | None:
+def normalize_sex(raw: Any) -> str | None:
+    """Return male, female or neutral for the abbreviations used by the sources."""
     if raw is None or not isinstance(raw, str):
         return None
     low = raw.strip().lower()
@@ -124,8 +126,8 @@ def _normalize_scope_key(scope_type: AssignmentScope, scope_key: str) -> str:
             raise ValueError(
                 f"race_sex_baseline scope_key must be '{{race}}:{{sex}}', got {scope_key!r}"
             )
-        race = _normalize_race(parts[0]) or parts[0]
-        sex = _normalize_sex(parts[1]) or parts[1]
+        race = normalize_race(parts[0]) or parts[0]
+        sex = normalize_sex(parts[1]) or parts[1]
         return f"{race}:{sex}"
     if scope_type == AssignmentScope.ARCHETYPE:
         parts = [p.strip().lower() for p in stripped.split(":")]
@@ -134,7 +136,7 @@ def _normalize_scope_key(scope_type: AssignmentScope, scope_key: str) -> str:
                 "archetype scope_key must be '{race}:{sex}:{age_band}:{role}' "
                 f"(using '*' for wildcards), got {scope_key!r}"
             )
-        normalizers = (_normalize_race, _normalize_sex, _normalize_token, _normalize_token)
+        normalizers = (normalize_race, normalize_sex, _normalize_token, _normalize_token)
         norm_parts = [
             "*" if part in _WILDCARDS else (normalize(part) or part)
             for part, normalize in zip(parts, normalizers, strict=True)
@@ -482,8 +484,8 @@ class AssignmentResolver:
         factual_meta = _parse_json_dict(npc.get("factual_meta_json"))
         inferred_brief = _parse_json_dict(npc.get("inferred_brief_json"))
 
-        race = _normalize_race(npc.get("race"))
-        sex = _normalize_sex(npc.get("sex"))
+        race = normalize_race(npc.get("race"))
+        sex = normalize_sex(npc.get("sex"))
         age_band = _normalize_token(factual_meta.get("age_band")) or _normalize_token(
             inferred_brief.get("age_band")
         )

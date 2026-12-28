@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {"term": "Quor'Thalan", "spoken_form": "Kwor Thah-lan", "locale": "enUS", "notes": "Invented zone."},
+    {"term": "Shal'Veyra", "spoken_form": "Shahl Vay-rah", "locale": "enUS", "notes": "Invented zone."},
+    {"term": "Umbral Shelf", "spoken_form": "Um-bral Shelf", "locale": "enUS", "notes": "Invented zone."},
+    {"term": "Azurewake", "spoken_form": "Azzure-wayk", "locale": "enUS", "notes": "Invented faction."},
+    {"term": "Orsuun", "spoken_form": "Or-soon", "locale": "enUS", "notes": "Invented name."},
+    {"term": "Maruun", "spoken_form": "Mah-roon", "locale": "enUS", "notes": "Invented name."}
+  ]
+}

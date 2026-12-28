@@ -22,6 +22,8 @@ The importer should accept its CSV/SQL-derived exports without requiring ElevenL
 
 Classic DB and TBC DB provide versioned world data suitable for extraction into a canonical snapshot. Relevant data includes quests, request/reward text, creature templates, gossip, locale tables, quest relations, factions, zones, models, scripted text, and game objects.
 
+The JSON extract holds `creatures`, `gameobjects`, `items`, `quests`, `gossip` and `scripted_texts`. List items that start a quest under `items` so the player can show their names. A speaker that no source names stays unnamed in the exported pack.
+
 CMaNGOS notes that Blizzard-copyrighted material within its database is not granted under the database project's GPL. Import capability therefore does not imply permission to redistribute the resulting corpus or audio.
 
 ### QuestieDB
@@ -77,6 +79,7 @@ The original template is immutable. A revision contains speech-safe text and the
 ## Reconciliation rules
 
 - IDs are scoped by game flavor; the same numeric ID in different clients is not automatically the same entity.
+- Race and sex are stored in one spelling. `Blood Elf`, `BloodElf` and `blood_elf` do not create a conflict.
 - Prefer exact locale data to translation.
 - Preserve all conflicting values and require a source-priority decision.
 - Deduplicate exact source records but not identical words spoken in different contexts.
