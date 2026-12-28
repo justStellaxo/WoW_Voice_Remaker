@@ -14,10 +14,12 @@ from typing import Any
 
 from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools
 from wow_voice_remaker.audio.presets import CLASSIC_VOICEOVER_MP3_64K, MasteringPreset
+from wow_voice_remaker.audio.worker_wav import verify_synthesis_result
 from wow_voice_remaker.domain import DeliveryPlan, RemakerError, sha256_text, utc_now_iso
 from wow_voice_remaker.providers.contracts import ASRProvider, SynthesisRequest, TTSProvider
 from wow_voice_remaker.qc.signal_qc import SignalQCAnalyzer
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, check_entity_watchlist
+from wow_voice_remaker.security.secrets import LogRedactor
 
 DEFAULT_BAKEOFF_SEEDS: tuple[int, ...] = (101, 202, 303)
 
@@ -30,6 +32,23 @@ def load_eval_corpus(path: Path | str) -> dict[str, Any]:
     data = json.loads(file_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("items"), list):
         raise RemakerError(f"Invalid eval corpus JSON in {file_path}: expected object with 'items'")
+    seen: set[str] = set()
+    for index, item in enumerate(data["items"]):
+        if not isinstance(item, dict):
+            raise RemakerError(f"Eval item {index} must be an object")
+        for key in ("id", "text"):
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                raise RemakerError(f"Eval item {index} requires a non-empty {key}")
+        item_id = item["id"].strip()
+        if item_id in seen:
+            raise RemakerError(f"Duplicate eval item ID {item_id!r}")
+        item["id"] = item_id
+        seen.add(item_id)
+        if not isinstance(item.get("archetype", {}), dict):
+            raise RemakerError(f"Eval item {index} requires an archetype object")
+        terms = item.get("watchlist_entities", [])
+        if not isinstance(terms, list) or not all(isinstance(t, str) and t.strip() for t in terms):
+            raise RemakerError(f"Eval item {index} has an invalid watchlist")
     return data
 
 
@@ -45,8 +64,10 @@ def load_entity_watchlist(path: Path | str) -> tuple[str, ...]:
         )
     terms: list[str] = []
     for entry in data["entities"]:
-        if isinstance(entry, dict) and isinstance(entry.get("term"), str) and entry["term"].strip():
-            terms.append(entry["term"].strip())
+        term = entry.get("term") if isinstance(entry, dict) else None
+        if not isinstance(term, str) or not term.strip():
+            raise RemakerError("Watchlist entries must have a non-empty term")
+        terms.append(term.strip())
     return tuple(terms)
 
 
@@ -154,10 +175,12 @@ class BakeoffReport:
     engine_summaries: tuple[BakeoffEngineSummary, ...]
     samples: tuple[BakeoffSampleMetrics, ...]
     generated_at: str
+    asr_mode: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "output_dir": str(self.output_dir),
+            "asr_mode": self.asr_mode,
             "blind_json_path": str(self.blind_json_path),
             "blind_html_path": str(self.blind_html_path),
             "unblinding_key_path": str(self.unblinding_key_path),
@@ -271,18 +294,28 @@ class BakeoffRunner:
         """Run evaluation across all configured engines & seeds and emit blind review artifacts."""
         if not engines:
             raise ValueError("BakeoffRunner.run requires at least one TTSProvider engine")
-        seed_tuple = tuple(int(s) for s in seeds)
-        if len(seed_tuple) < self.min_seeds:
+        seed_tuple = tuple(seeds)
+        if not all(type(seed) is int for seed in seed_tuple):
+            raise ValueError("Bake-off seeds must be integers")
+        if len(set(seed_tuple)) != len(seed_tuple):
+            raise ValueError("Bake-off seeds must be distinct")
+        corpus = load_eval_corpus(eval_corpus_path)
+        minimum = corpus.get("minimum_generations_per_config", 1)
+        if type(minimum) is not int or minimum < 1:
+            raise RemakerError("Invalid minimum_generations_per_config")
+        required = max(minimum, self.min_seeds)
+        if len(seed_tuple) < required:
             raise ValueError(
-                f"Bake-off requires at least {self.min_seeds} seeds per engine, "
+                f"Bake-off requires at least {required} distinct seeds per engine, "
                 f"got {len(seed_tuple)}"
             )
-
-        corpus = load_eval_corpus(eval_corpus_path)
         locale = str(corpus.get("locale") or "enUS")
         raw_items: list[dict[str, Any]] = list(corpus["items"])
         if item_ids is not None:
             wanted = set(item_ids)
+            missing = wanted.difference(item["id"] for item in raw_items)
+            if missing:
+                raise RemakerError(f"Unknown eval item IDs: {sorted(missing)}")
             raw_items = [item for item in raw_items if str(item.get("id")) in wanted]
         if max_items is not None:
             raw_items = raw_items[: max(0, int(max_items))]
@@ -294,8 +327,25 @@ class BakeoffRunner:
         )
 
         out_root = Path(output_dir).resolve()
-        samples_dir = out_root / "samples"
-        samples_dir.mkdir(parents=True, exist_ok=True)
+        out_root.mkdir(parents=True, exist_ok=True)
+        packet_files = (
+            "blind_review_packet.json", "blind_review.html", "unblinding_key.json",
+            "bakeoff_report.json",
+        )
+        try:
+            if any((out_root / n).exists() or (out_root / n).is_symlink() for n in packet_files):
+                raise FileExistsError
+            (out_root / "samples").mkdir()
+        except FileExistsError:
+            # Reserve a separate run even if an earlier evaluation was interrupted.
+            out_root = Path(tempfile.mkdtemp(dir=out_root, prefix="run-"))
+            (out_root / "samples").mkdir()
+
+        asr_mode = "none"
+        if self.asr_provider is not None:
+            simulated = getattr(self.asr_provider, "requires_reference_for_simulation", False)
+            asr_mode = "simulated" if simulated is True else "transcription"
+        redactor = LogRedactor()
 
         mastering = AudioMasteringPipeline(artifact_store=None, tools=self.tools)
         signal_qc = SignalQCAnalyzer(tools=self.tools)
@@ -369,6 +419,7 @@ class BakeoffRunner:
                     )
                     synth_res = provider.synthesize(synth_req)
                     wall_s = max(0.0, time.monotonic() - started)
+                    verify_synthesis_result(raw_wav, synth_res)
 
                     master_res = mastering.master_audio(
                         synth_res.output_wav_path,
@@ -442,6 +493,7 @@ class BakeoffRunner:
                         }
                     )
                 except Exception as exc:
+                    delivery_abs.unlink(missing_ok=True)
                     metrics = BakeoffSampleMetrics(
                         sample_id=sample_id,
                         engine_id=engine_label,
@@ -450,7 +502,7 @@ class BakeoffRunner:
                         category=category,
                         seed=seed,
                         succeeded=False,
-                        error=f"{type(exc).__name__}: {exc}",
+                        error=redactor.redact_text(f"{type(exc).__name__}: {exc}"),
                         audio_rel_path=None,
                         duration_ms=0,
                         rtf=0.0,
@@ -492,12 +544,9 @@ class BakeoffRunner:
 
             total_ref_entities = sum(s.watchlist_referenced for s in ok)
             total_hit_entities = sum(s.watchlist_hits for s in ok)
-            if self.asr_provider is None:
-                wl_rate: float | None = None
-            elif total_ref_entities > 0:
-                wl_rate = round(total_hit_entities / total_ref_entities, 4)
-            else:
-                wl_rate = 1.0
+            wl_rate = (
+                round(total_hit_entities / total_ref_entities, 4) if total_ref_entities else None
+            )
 
             summaries.append(
                 BakeoffEngineSummary(
@@ -542,6 +591,7 @@ class BakeoffRunner:
             "schema_version": "1.0",
             "generated_at": generated_at,
             "seeds": list(seed_tuple),
+            "asr_mode": asr_mode,
             "engine_summaries": [s.to_dict() for s in summaries],
             "samples": {s.sample_id: s.to_dict() for s in sample_metrics},
         }
@@ -563,6 +613,7 @@ class BakeoffRunner:
             engine_summaries=tuple(summaries),
             samples=tuple(sample_metrics),
             generated_at=generated_at,
+            asr_mode=asr_mode,
         )
         report_json_path.write_text(
             json.dumps(report.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",

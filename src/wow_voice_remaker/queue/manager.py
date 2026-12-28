@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from wow_voice_remaker.audio.worker_wav import inspect_wav_file
+from wow_voice_remaker.audio.worker_wav import verify_synthesis_result
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
@@ -956,14 +956,7 @@ class RenderQueueManager:
         ) -> None:
             try:
                 result = get_result()
-                if Path(result.output_wav_path).resolve() != path.resolve() or path.is_symlink():
-                    raise SecurityError("Worker returned an unexpected WAV path")
-                digest, rate, channels, duration = inspect_wav_file(path)
-                if (
-                    result.sha256 != digest or result.sample_rate_hz != rate
-                    or result.channels != channels or abs(result.duration_ms - duration) > 1
-                ):
-                    raise SecurityError("Worker result does not match the synthesized WAV")
+                rate, channels, duration = verify_synthesis_result(path, result)
                 outcome = self._complete_with_synthesized_master(
                     project_id=project_id,
                     job_id=job["job_id"],

@@ -14,6 +14,7 @@ data/
 projects/
 models/
 outputs/
+bakeoff_output/
 exports/
 project.json
 cookbook_state.json

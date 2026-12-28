@@ -2011,10 +2011,6 @@ class StudioService:
             if watchlist_path is not None
             else repo_root / "fixtures" / "bakeoff_eval" / "entity_watchlist.json"
         )
-        if not wl_file.is_file():
-            wl_file_opt: Path | None = None
-        else:
-            wl_file_opt = wl_file
 
         active_engines: Mapping[str, TTSProvider]
         if engines is not None:
@@ -2048,7 +2044,7 @@ class StudioService:
             eval_corpus_path=corpus_file,
             engines=active_engines,
             output_dir=out_dir,
-            watchlist_path=wl_file_opt,
+            watchlist_path=wl_file,
             seeds=seeds,
             max_items=max_items,
             item_ids=item_ids,

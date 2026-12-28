@@ -555,7 +555,11 @@ class AudioMasteringPipeline:
         loudnorm_filter: str | None,
         preset: MasteringPreset,
     ) -> list[str]:
-        args = ["-i", str(input_path), "-vn"]
+        # Do not publish source or engine names from WAV tags in delivery or blind audio.
+        args = [
+            "-i", str(input_path), "-vn", "-map_metadata", "-1",
+            "-map_metadata:s:a", "-1", "-map_chapters", "-1",
+        ]
         af_parts: list[str] = []
         if loudnorm_filter:
             af_parts.append(loudnorm_filter)

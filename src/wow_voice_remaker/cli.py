@@ -722,20 +722,23 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
             eval_corpus_path=corpus_path,
             engines=engines,
             output_dir=out_dir,
-            watchlist_path=watchlist_path if Path(watchlist_path).is_file() else None,
+            watchlist_path=watchlist_path,
             seeds=seeds,
             max_items=args.max_items,
         )
 
     payload = report.to_dict()
+    failures = sum(summary.failed_runs for summary in report.engine_summaries)
     text = (
         f"Bake-off complete ({report.item_count} items x {len(report.seeds)} seeds)\n"
+        f"  Failed samples: {failures} of {len(report.samples)}\n"
+        f"  ASR mode:       {report.asr_mode}\n"
         f"  Blind HTML:     {report.blind_html_path}\n"
         f"  Blind JSON:     {report.blind_json_path}\n"
         f"  Unblinding key: {report.unblinding_key_path}"
     )
     _emit(payload, as_json=args.json, text=text)
-    return 0
+    return 1 if any(s.succeeded_runs == 0 for s in report.engine_summaries) else 0
 
 
 # ---------------------------------------------------------------------------

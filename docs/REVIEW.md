@@ -393,3 +393,18 @@ counted 17 statements for coverage and 10 for speaker assignment. Using the
 same resolver one speaker at a time took 14,007 and 14,001 statements,
 respectively. The regression test also verifies that results refresh after
 retiring a profile.
+
+## Blind listening and evaluation
+
+FFprobe found a test provider name in the artist and title fields of an
+anonymized MP3. Delivery encoding now removes inherited tags and chapters.
+The evaluation runner checks WAV content, path and worker metadata just
+like the render queue. It rejects duplicate seeds, malformed or duplicate
+items and unknown selections before synthesis. A requested watchlist must
+exist. A repeated run uses a new directory so prior listening sheets still
+point to their original audio.
+
+The report and separate key identify simulated ASR. Watchlist accuracy is
+undefined when no terms were tested. The CLI keeps the diagnostic report
+and exits unsuccessfully if an engine produced no successful samples. Eight
+audio regression tests cover these cases with FFmpeg and synthetic voices.

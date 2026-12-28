@@ -9,9 +9,12 @@ import sys
 import uuid
 import wave
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from wow_voice_remaker.domain import sha256_file
+from wow_voice_remaker.domain import SecurityError, sha256_file
+
+if TYPE_CHECKING:
+    from wow_voice_remaker.providers.contracts import SynthesisResult
 
 
 def to_pcm16(raw_samples: Any) -> array.array:
@@ -83,3 +86,20 @@ def inspect_wav_file(path: Path) -> tuple[str, int, int, int]:
         if len(wav.readframes(1)) != channels * wav.getsampwidth():
             raise ValueError("Truncated WAV data")
     return sha256_file(path), rate, channels, round(frames * 1000 / rate)
+
+
+def verify_synthesis_result(path: Path, result: SynthesisResult) -> tuple[int, int, int]:
+    """Accept only the requested WAV with matching audio and worker metadata."""
+    if Path(result.output_wav_path).resolve() != path.resolve() or path.is_symlink():
+        raise SecurityError("Worker returned an unexpected WAV path")
+    digest, rate, channels, duration = inspect_wav_file(path)
+    if (
+        result.sha256 != digest
+        or type(result.sample_rate_hz) is not int or result.sample_rate_hz != rate
+        or type(result.channels) is not int or result.channels != channels
+        or type(result.duration_ms) is not int or abs(result.duration_ms - duration) > 1
+        or type(result.peak_vram_mb) is not int or result.peak_vram_mb < 0
+        or type(result.rtf) not in (int, float) or not math.isfinite(result.rtf) or result.rtf < 0
+    ):
+        raise SecurityError("Worker result does not match the synthesized WAV")
+    return rate, channels, duration
