@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
-import runpy
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -116,6 +115,19 @@ class TestMingRuntime(unittest.TestCase):
     def test_generated_runner_calls_both_reference_interfaces(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
+            # Each stage is a new process, so the stand-ins have to be importable files.
+            for name, body in {
+                "torch": """from types import SimpleNamespace
+cuda = SimpleNamespace(is_available=lambda: True)
+manual_seed = lambda seed: None
+""",
+                "ming_tts": "from tests.unit.test_ming_runtime import _DenseModel as MingTTS",
+                "ming_tiny": "from tests.unit.test_ming_runtime import _TinyModel as MingTinyTTS",
+            }.items():
+                (directory / f"{name}.py").write_text(body, encoding="utf-8")
+            root = Path(__file__).resolve().parents[2]
+            paths = (directory, root, root / "src")
+            env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, paths)))
             for variant in ("0.5b", "tiny"):
                 request = BatchRequest(
                     request_id="portable",
@@ -127,15 +139,12 @@ class TestMingRuntime(unittest.TestCase):
                 script = directory / "single.py"
                 build_single_file_batch_script(request, script)
                 output = directory / (variant + ".zip")
-                main = runpy.run_path(str(script))["main"]
-                stdout = io.StringIO()
-                with (
-                    contextlib.redirect_stdout(stdout),
-                    patch.object(sys.modules["torch"].cuda, "is_available", return_value=True),
-                ):
-                    result = main(["--output-zip", str(output)])
-                self.assertEqual(result, 0)
-                self.assertEqual(parse_result_json_marker(stdout.getvalue())["status"], "ok")
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--output-zip", str(output)],
+                    env=env, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(parse_result_json_marker(proc.stdout)["status"], "ok")
                 with zipfile.ZipFile(output) as zf:
                     doc = json.loads(zf.read("result.json"))
                     self.assertEqual(doc["device"], "cuda:0")

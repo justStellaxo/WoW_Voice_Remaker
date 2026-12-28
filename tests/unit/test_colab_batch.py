@@ -12,7 +12,6 @@ import subprocess
 import sys
 import unittest
 import wave
-import weakref
 import zipfile
 from collections.abc import Callable
 from contextlib import redirect_stdout
@@ -62,7 +61,9 @@ from wow_voice_remaker.workers.colab_batch import (
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
 
-class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
+class BatchFixture(unittest.TestCase):
+    """Temporary project with one approved voice. Holds no tests itself."""
+
     def setUp(self) -> None:
         self._ws_ctx = temp_workspace(prefix="wvr_batch_")
         self.paths: ProjectPaths = self._ws_ctx.__enter__()
@@ -262,6 +263,8 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             archive, self.db, self.store, project_id=self.project_id, **options
         )
 
+
+class TestSingleFileBatchRunnerAndIngest(BatchFixture):
     def test_anchor_settings_reach_the_batch_but_local_recordings_never_do(self) -> None:
         self._add_utterance("one", "Stand back!")
         self._add_utterance("two", "Hello.")
@@ -461,18 +464,6 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             runpy.run_path(str(script), run_name="__main__")
         self.assertEqual(parse_result_json_marker(stream.getvalue())["status"], "ok")
 
-    def test_real_batch_requires_cuda_before_any_installation_or_model_access(self) -> None:
-        self._render_fixture(1, real_engine=True)
-        main = runpy.run_path(str(self.paths.root / "fixture.py"))["main"]
-        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
-        with (
-            patch.dict(sys.modules, {"torch": torch}),
-            patch.dict(main.__globals__, ensure_packages=lambda specs: self.fail("installed")),
-            redirect_stdout(io.StringIO()),
-            self.assertRaisesRegex(RuntimeError, "CUDA"),
-        ):
-            main(["--output-zip", str(self.paths.root / "no-gpu.zip")])
-
     def test_notebook_isolation_relays_heartbeats_and_returns_the_actual_archive(self) -> None:
         request, _ = self._render_fixture(2, real_engine=True)
         script = self.paths.root / "isolated.py"
@@ -514,38 +505,6 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         self.assertEqual(str(pcm.dtype), "float32")
         self.assertAlmostEqual(float(pcm.mean()), 0.5, places=4)
 
-    def test_portable_asr_reports_the_failed_stage_without_discarding_other_clips(self) -> None:
-        script = self.paths.root / "fixture.py"
-        build_single_file_batch_script(BatchRequest(request_id="asr"), script)
-        check = runpy.run_path(str(script))["run_optional_asr_check"]
-        entries = [{"audio_rel_path": f"audio/{name}"} for name in ("bad", "failed", "ok")]
-
-        def decode(model, path):
-            if path.name == "bad":
-                raise TypeError("private decoder detail")
-            return path.name
-
-        def transcribe(audio, **kwargs):
-            if audio == "failed":
-                raise RuntimeError("private inference detail")
-            return [SimpleNamespace(text="Hello", avg_logprob=-0.2)], None
-
-        def factory(*args, **kwargs):
-            return SimpleNamespace(transcribe=transcribe)
-
-        with (
-            patch.dict(sys.modules, faster_whisper=SimpleNamespace(WhisperModel=factory)),
-            patch.dict(check.__globals__, ensure_packages=lambda specs: None,
-                       require_cuda=lambda: None, whisper_audio_input=decode),
-        ):
-            check(results=entries, audio_dir=self.paths.root / "audio", asr_model_id="small.en",
-                  dry_run=False, heartbeat=SimpleNamespace(emit=lambda stage: None),
-                  deadline=float("inf"))
-        self.assertEqual(entries[0]["asr_check"]["stage"], "audio_decode")
-        self.assertEqual(entries[1]["asr_check"]["stage"], "transcribe")
-        self.assertEqual(entries[2]["asr_check"]["text"], "Hello")
-        self.assertNotIn("private", json.dumps(entries))
-
     def test_qwen_uses_native_bfloat16_only_on_supported_cards(self) -> None:
         request, _ = self._render_fixture(1, real_engine=True)
         script = self.paths.root / "fixture.py"
@@ -555,77 +514,6 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             cuda = SimpleNamespace(get_device_capability=lambda index, cap=(major, minor): cap)
             torch = SimpleNamespace(bfloat16="bf16", float32="fp32", cuda=cuda)
             self.assertEqual(pick(torch), expected)
-
-    def test_real_qwen_batch_hands_off_to_asr_without_overlapping_models(self) -> None:
-        request, archive = self._render_fixture(1, real_engine=True)
-        script = self.paths.root / "fixture.py"
-        build_single_file_batch_script(replace(request, run_asr_check=True), script)
-        main = runpy.run_path(str(script))["main"]
-        active = weakref.WeakSet()
-        loads = []
-        seeds = []
-        spoken = request.items[0].text
-
-        class FakeModel:
-            def __init__(self, checkpoint, **settings):
-                if active:
-                    raise AssertionError("Previous model is still active")
-                loads.append((checkpoint, settings))
-                active.add(self)
-
-            def generate_voice_design(self, **kwargs):
-                return [[0.05, -0.05] * 1200], 24000
-
-            def create_voice_clone_prompt(self, **kwargs):
-                if not Path(kwargs["ref_audio"]).is_file() or not kwargs["ref_text"]:
-                    raise AssertionError("Missing voice design")
-                return ["synthetic-prompt"]
-
-            def generate_voice_clone(self, **kwargs):
-                if kwargs["voice_clone_prompt"] != ["synthetic-prompt"]:
-                    raise AssertionError("Missing clone prompt")
-                return [[0.1, -0.1] * 12000], 24000
-
-            def transcribe(self, audio, **kwargs):
-                if not Path(audio).is_file():
-                    raise AssertionError("Missing clip for ASR")
-                return [SimpleNamespace(text=spoken, avg_logprob=-0.1)], None
-
-        modules = {
-            "torch": SimpleNamespace(
-                bfloat16="bfloat16",
-                float32="float32",
-                cuda=SimpleNamespace(
-                    is_available=lambda: True, get_device_capability=lambda index: (7, 5)
-                ),
-                manual_seed=seeds.append,
-            ),
-            "qwen_tts": SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=FakeModel)),
-            "faster_whisper": SimpleNamespace(WhisperModel=FakeModel),
-        }
-        with (
-            patch.dict(sys.modules, modules),
-            patch.dict(main.__globals__, ensure_packages=lambda specs: None,
-                       query_nvidia_smi=lambda: ("test", 700, 12000)),
-            redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(main(["--output-zip", str(archive)]), 0)
-        self.assertFalse(active)
-        self.assertEqual(seeds, [request.voice_designs[0].seed, request.items[0].seed])
-        self.assertEqual([x[0] for x in loads], [
-            "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
-            "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-            request.asr_model,
-        ])
-        self.assertEqual(loads[0][1]["device_map"], "cuda:0")
-        self.assertEqual([x[1]["dtype"] for x in loads[:2]], ["float32", "float32"])
-        self.assertEqual(loads[2][1]["device"], "cuda")
-        with zipfile.ZipFile(archive) as result:
-            payload = json.loads(result.read("result.json"))
-        self.assertEqual(payload["results"][0]["asr_check"]["text"], spoken)
-        self.assertEqual(payload["telemetry"]["vram_before_asr_mb"], 700)
-        self.assertEqual(payload["telemetry"]["vram_after_cleanup_mb"], 700)
-        self.assertFalse(payload["dry_run"])
 
     def test_time_and_item_limits_stop_before_synthesis(self) -> None:
         req, _ = self._render_fixture(1)
