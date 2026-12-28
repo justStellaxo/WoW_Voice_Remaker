@@ -32,6 +32,10 @@ from wow_voice_remaker.corpus import (
     CoverageReport,
     ImportSourceMeta,
     InspectReport,
+    apply_source_priority,
+    conflict_page,
+    coverage_gaps,
+    gap_lines,
     generate_coverage_report,
     import_display_model_map,
     list_conflicts,
@@ -468,6 +472,49 @@ class StudioService:
             resolution_note=resolution_note,
             project_id=self.project_id,
         )
+
+    def conflict_page(self, **filters: Any) -> dict[str, Any]:
+        """Return one page of conflicts with speaker and source names for review."""
+        return conflict_page(self.db, self.project_id, **filters)
+
+    def resolve_conflicts_by_priority(
+        self,
+        source_priority: Sequence[str],
+        resolved_by: str,
+        *,
+        resolution_note: str | None = None,
+    ) -> list[ConflictRecord]:
+        """Resolve every open conflict between the listed sources, best source first."""
+        known = {str(source["id"]) for source in self.list_sources()}
+        unknown = [source for source in source_priority if source not in known]
+        if len(set(source_priority)) < 2 or unknown:
+            raise ConfigError(
+                f"Unknown corpus source: {unknown[0]!r}" if unknown
+                else "List at least two different corpus sources, best source first"
+            )
+        return apply_source_priority(
+            self.db, self.project_id, source_priority, resolved_by,
+            resolution_note=resolution_note,
+        )
+
+    def _gap_scope(self, filters: Mapping[str, Any]) -> dict[str, Any]:
+        """Apply the project defaults and the delivery preset of the matching client."""
+        flavor = GameFlavor(filters.get("game_flavor") or self.config.game_flavor)
+        spec = get_export_adapter(default_adapter_id_for_flavor(flavor)).spec
+        return {
+            **filters,
+            "game_flavor": flavor,
+            "locale": filters.get("locale") or self.config.locale,
+            "preset_id": spec.required_preset_id,
+        }
+
+    def coverage_gaps(self, **filters: Any) -> dict[str, Any]:
+        """Count missing speakers, voices, scripts and audio per zone, NPC, type or source."""
+        return coverage_gaps(self.db, self.project_id, **self._gap_scope(filters))
+
+    def coverage_gap_lines(self, **filters: Any) -> dict[str, Any]:
+        """Return one page of incomplete lines matching the same filters."""
+        return gap_lines(self.db, self.project_id, **self._gap_scope(filters))
 
     def coverage_report(
         self,

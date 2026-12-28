@@ -43,6 +43,7 @@ from wow_voice_remaker.corpus.reconciliation import (
     resolve_conflict,
     resolve_npc_race_sex_from_display_models,
 )
+from wow_voice_remaker.corpus.review import conflict_page, coverage_gaps, gap_lines
 from wow_voice_remaker.corpus.savedvariables import SavedVariablesImporter
 from wow_voice_remaker.corpus.voiceover_csv import VoiceOverCSVImporter
 
@@ -95,7 +96,10 @@ __all__ = [
     "SavedVariablesImporter",
     "VoiceOverCSVImporter",
     "apply_source_priority",
+    "conflict_page",
+    "coverage_gaps",
     "detect_unsupported_dynamic_variables",
+    "gap_lines",
     "generate_coverage_report",
     "get_effective_utterance_text",
     "get_importer",

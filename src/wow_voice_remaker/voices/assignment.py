@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -637,6 +638,26 @@ class AssignmentResolver:
         if row["npc_id"] is not None:
             return self.resolve_npc(project_id, str(row["npc_id"]))
         return self.resolve_speaker_key_only(project_id, str(row["speaker_key"]))
+
+    def resolve_speakers(
+        self, project_id: str, speakers: Iterable[tuple[str | None, str]]
+    ) -> dict[tuple[str | None, str], dict[str, Any] | None]:
+        """Map each `(npc_id, speaker_key)` to its usable voice profile in one pass."""
+        reader = self.for_batch(project_id)
+        profiles: dict[tuple[str | None, str], dict[str, Any] | None] = {}
+        for npc_id, speaker_key in speakers:
+            try:
+                resolution = (
+                    reader.resolve_npc(project_id, npc_id)
+                    if npc_id is not None
+                    else reader.resolve_speaker_key_only(project_id, speaker_key)
+                )
+            except AssignmentResolutionError:
+                profiles[npc_id, speaker_key] = None
+                continue
+            terminal, _ = reader._lineages[str(resolution.original_profile_id)]
+            profiles[npc_id, speaker_key] = None if resolution.needs_reassignment else terminal
+        return profiles
 
     def resolve_all_npcs(self, project_id: str) -> list[AssignmentResolution]:
         """Resolve every NPC in a project in deterministic speaker order."""

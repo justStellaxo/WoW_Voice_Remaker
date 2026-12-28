@@ -29,7 +29,6 @@ from wow_voice_remaker.domain import (
 )
 from wow_voice_remaker.text.wow_tokens import analyze_tokens
 from wow_voice_remaker.voices.assignment import (
-    AssignmentResolutionError,
     AssignmentResolver,
     normalize_race,
     normalize_sex,
@@ -1470,12 +1469,9 @@ def generate_coverage_report(
     )
 
     # Resolve each speaker once using the same fallback and replacement rules as rendering.
-    assignments: dict[tuple[str | None, str], bool] = {}
-    has_rules = db.fetchone(
-        "SELECT 1 FROM voice_assignment WHERE project_id = ? AND active = 1 LIMIT 1",
-        (project_id,),
-    ) is not None
-    resolver = AssignmentResolver(db).for_batch(project_id) if has_rules and utt_rows else None
+    voices = AssignmentResolver(db).resolve_speakers(
+        project_id, {(utt["npc_id"], str(utt["speaker_key"])) for utt in utt_rows}
+    )
 
     # 5. Latest utterance revisions per utterance
     rev_rows = db.fetchall(
@@ -1545,22 +1541,8 @@ def generate_coverage_report(
             ):
                 records_with_factual_race_sex += 1
 
-        if resolver is not None:
-            speaker_key = str(utt["speaker_key"])
-            speaker = (npc_id, speaker_key)
-            if speaker not in assignments:
-                try:
-                    resolution = (
-                        resolver.resolve_npc(project_id, npc_id)
-                        if npc_id is not None
-                        else resolver.resolve_speaker_key_only(project_id, speaker_key)
-                    )
-                except AssignmentResolutionError:
-                    assignments[speaker] = False
-                else:
-                    assignments[speaker] = not resolution.needs_reassignment
-            if assignments[speaker]:
-                records_with_voice_assignment += 1
+        if voices[npc_id, str(utt["speaker_key"])] is not None:
+            records_with_voice_assignment += 1
 
         # Revisions & dynamic exclusions
         latest_rev = latest_rev_by_utt.get(uid)

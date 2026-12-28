@@ -295,3 +295,86 @@ test("local recognition is opt-in and transcript text cannot create markup", asy
   assert.match(get("qc-tbody").textContent, /Meet <img/);
   assert.equal(get("qc-tbody").querySelector("img"), null);
 });
+
+test("conflicts and missing work can be reviewed through the actual API", { timeout: 60000 }, async (t) => {
+  const { s, win, temp } = await packagedStudio(t);
+  const { get, click, document, idle } = await render(t, (name, args) => s.invoke(win, name, args));
+  const change = async (id, value) => {
+    get(id).value = value;
+    get(id).dispatchEvent(new (document.defaultView.Event)("change"));
+    await idle();
+  };
+  get("init-project-root").value = path.join(temp, "studio");
+  get("init-game-flavor").value = "tbc_anniversary";
+  await click("btn-init-project");
+  for (const [adapter, file] of [
+    ["voiceover_csv", "voiceover_tbc_sample.csv"],
+    ["cmangos_extract", "cmangos_tbc_extract_sample.json"],
+  ]) {
+    get("corpus-adapter").value = adapter;
+    get("corpus-source-path").value = path.join(__dirname, "../../fixtures/tbc_slice", file);
+    await click("btn-corpus-apply");
+  }
+  assert.equal(get("conflict-page").textContent, "1–2 of 2");
+  const subname = () => Array.from(get("conflicts-tbody").rows).find((r) => /subname/.test(r.textContent));
+  assert.match(subname().textContent, /Lampwright Orsuun/);
+  assert.match(subname().cells[2].textContent, /Warden of Lenses/);
+  assert.match(subname().cells[3].textContent, /Keeper of the Last Lamp/);
+  subname().cells[3].querySelector("button").click();
+  await idle();
+  assert.equal(get("conflict-page").textContent, "1–1 of 1");
+  assert.equal(subname(), undefined);
+
+  const group = (label) => Array.from(get("gaps-tbody").rows).find((r) => r.cells[0].textContent === label);
+  assert.equal(group("Umbral Shelf").cells[1].textContent, "6");
+  assert.equal(group("Total").cells[1].textContent, "14");
+  await change("gap-group", "npc");
+  await change("gap-missing", "speaker");
+  assert.equal(group("Total").cells[1].textContent, "1");
+  get("gaps-tbody").querySelector("button[data-gap]").click();
+  await idle();
+  assert.equal(get("gap-lines").classList.contains("hidden"), false);
+  assert.equal(get("gap-line-page").textContent, "1–1 of 1");
+  assert.match(get("gap-lines-tbody").textContent, /quest:9204.*Ring twice/s);
+  await change("gap-group", "zone");
+  assert.equal(get("gap-lines").classList.contains("hidden"), true);
+  assert.equal(document.querySelectorAll(".toast-error").length, 0);
+  const quit = once(s.app, "quit");
+  s.app.quit();
+  await quit;
+});
+
+test("long review lists are paged and source text cannot create markup", async (t) => {
+  const { get, document, click, idle, calls } = await render(t, fakeApi((req) => {
+    const url = new URL(req.endpoint, "http://localhost");
+    const offset = Number(url.searchParams.get("offset"));
+    if (url.pathname === "/api/project/open") return loaded(req.body.project_root);
+    if (url.pathname === "/api/corpus/conflicts") {
+      const all = Array.from({ length: 51 }, (_, i) => ({
+        id: "c" + i, field_name: "source_text", speaker_key: "npc", existing_source_id: "a",
+        incoming_source_id: "b", existing_value: "<img src='x'>", incoming_value: null,
+      }));
+      return { conflicts: all.slice(offset, offset + 50), total: 51 };
+    }
+    if (url.pathname === "/api/corpus/gaps") {
+      const missing = { voice: 0, script: 0, audio: 0, speaker: 0 };
+      return { groups: [], group_count: 0, totals: { lines: 0, ready: 0, excluded: 0, missing } };
+    }
+  }));
+  get("open-project-root").value = "first";
+  await click("btn-open-project");
+  document.querySelector('[data-view="corpus"]').click();
+  await idle();
+  assert.equal(get("conflicts-tbody").rows.length, 50);
+  assert.equal(get("conflicts-tbody").querySelector("img"), null);
+  await click("btn-conflicts-next");
+  assert.equal(get("conflict-page").textContent, "51–51 of 51");
+  assert.ok(get("btn-conflicts-next").disabled);
+  get("conflicts-tbody").querySelector('button[data-source="b"]').click();
+  await idle();
+  const sent = calls.find((c) => c.endpoint === "/api/corpus/conflicts/resolve");
+  assert.deepEqual({ ...sent.body }, { conflict_id: "c50", winning_source_id: "b" });
+  get("open-project-root").value = "second";
+  await click("btn-open-project");
+  assert.equal(get("conflicts-tbody").rows.length, 0);
+});

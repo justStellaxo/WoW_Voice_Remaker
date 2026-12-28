@@ -614,10 +614,66 @@ class StudioAPIServer:
                         source_id=_qstr("source_id"),
                     ).to_dict(),
                     "sources": svc.list_sources(),
-                    "open_conflicts": [c.to_dict() for c in svc.list_conflicts(status="open")],
+                    "open_conflicts": svc.conflict_page(status="open")["conflicts"],
                 }
             )
             return 200, res
+
+        if method == "GET" and path == "/api/corpus/conflicts":
+            status = _qstr("status", "open")
+            page = self._with_service(
+                lambda svc: svc.conflict_page(
+                    status=None if status == "all" else status,
+                    entity_kind=_qstr("entity_kind"),
+                    game_flavor=_qstr("game_flavor"),
+                    locale=_qstr("locale"),
+                    limit=_qint("limit", 100),
+                    offset=_qint("offset", 0),
+                )
+            )
+            return 200, {"ok": True, **page}
+
+        if method == "POST" and path == "/api/corpus/conflicts/resolve":
+            note = _text(body, "resolution_note") if "resolution_note" in body else None
+            reviewer = _text(body, "resolved_by", "studio-user")
+            if "source_priority" in body:
+                sources = _strings(body, "source_priority") or []
+                resolved = self._with_service(
+                    lambda svc: svc.resolve_conflicts_by_priority(
+                        sources, reviewer, resolution_note=note
+                    )
+                )
+            else:
+                resolved = [self._with_service(
+                    lambda svc: svc.resolve_conflict(
+                        _text(body, "conflict_id"),
+                        _text(body, "winning_source_id"),
+                        reviewer,
+                        resolution_note=note,
+                    )
+                )]
+            return 200, {
+                "ok": True,
+                "resolved_count": len(resolved),
+                "conflict_ids": [c.id for c in resolved],
+            }
+
+        if method == "GET" and path in ("/api/corpus/gaps", "/api/corpus/gaps/lines"):
+            filters = {
+                name: _qstr(name) for name in (
+                    "game_flavor", "locale", "missing", "zone", "speaker_key", "content_type",
+                    "source_id",
+                )
+            }
+            filters |= {"limit": _qint("limit", 100), "offset": _qint("offset", 0)}
+            if path.endswith("/lines"):
+                result = self._with_service(lambda svc: svc.coverage_gap_lines(**filters))
+            else:
+                group_by = _qstr("group_by", "zone")
+                result = self._with_service(
+                    lambda svc: svc.coverage_gaps(group_by=group_by, **filters)
+                )
+            return 200, {"ok": True, **result}
 
         if method == "POST" and path == "/api/corpus/inspect":
             adapter_id = _text(body, "adapter_id")

@@ -23,6 +23,7 @@ from wow_voice_remaker.config import (
     save_project_config,
 )
 from wow_voice_remaker.domain import (
+    ContentType,
     DynamicVarPolicy,
     GameFlavor,
     ModelTask,
@@ -320,6 +321,97 @@ def _cmd_corpus_coverage(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
         report = svc.coverage_report(game_flavor=args.flavor, locale=args.locale)
     _emit(report.to_dict(), as_json=args.json, text=report.format_summary())
+    return 0
+
+
+def _shown(page: dict[str, Any], count: int, total: int) -> str:
+    first = page["offset"] + 1 if count else 0
+    return f"{first}-{page['offset'] + count} of {total}"
+
+
+def _cmd_corpus_conflicts(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        page = svc.conflict_page(
+            status=None if args.status == "all" else args.status,
+            entity_kind=args.kind,
+            game_flavor=args.flavor,
+            locale=args.locale,
+            limit=args.limit,
+            offset=args.offset,
+        )
+    rows = page["conflicts"]
+    lines = [f"Conflicts {_shown(page, len(rows), page['total'])}"]
+    for row in rows:
+        event = f" {row['content_type']} {row['source_identifier']}" if row["content_type"] else ""
+        chosen = f" -> {row['winning_source_id']}" if row["winning_source_id"] else ""
+        lines += [
+            f"{row['id']} [{row['status']}{chosen}] {row['npc_name'] or 'Unnamed speaker'} "
+            f"({row['speaker_key']}, {row['locale']}){event}: {row['field_name']}",
+            f"  existing {row['existing_source_id']} ({row['existing_source_name']}): "
+            f"{row['existing_value']}",
+            f"  incoming {row['incoming_source_id']} ({row['incoming_source_name']}): "
+            f"{row['incoming_value']}",
+        ]
+    _emit(page, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
+def _cmd_corpus_resolve(args: argparse.Namespace) -> int:
+    if bool(args.conflict_id) == bool(args.priority) or bool(args.conflict_id) != bool(args.source):
+        raise RemakerError("Pass a conflict ID with --source, or --priority with source IDs")
+    with _open_studio_service(args.project) as svc:
+        if args.priority:
+            resolved = svc.resolve_conflicts_by_priority(
+                [s.strip() for s in args.priority.split(",") if s.strip()], args.reviewer,
+                resolution_note=args.note,
+            )
+        else:
+            resolved = [svc.resolve_conflict(
+                args.conflict_id, args.source, args.reviewer, resolution_note=args.note
+            )]
+    text = f"Resolved {len(resolved)} conflict(s)."
+    if any(c.entity_kind == "utterance" for c in resolved):
+        text += " Prepare the text again for lines whose source changed."
+    _emit([c.to_dict() for c in resolved], as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_corpus_gaps(args: argparse.Namespace) -> int:
+    filters = {
+        "game_flavor": args.flavor, "locale": args.locale, "missing": args.missing,
+        "zone": args.zone, "speaker_key": args.speaker, "content_type": args.type,
+        "source_id": args.source, "limit": args.limit, "offset": args.offset,
+    }
+    with _open_studio_service(args.project) as svc:
+        if args.lines:
+            page = svc.coverage_gap_lines(**filters)
+        else:
+            page = svc.coverage_gaps(group_by=args.by, **filters)
+    if args.lines:
+        rows = page["lines"]
+        lines = [f"Incomplete lines {_shown(page, len(rows), page['total'])}"]
+        lines += [
+            f"{row['utterance_id']} {row['npc_name'] or row['speaker_key']} "
+            f"{row['content_type']} {row['source_identifier']} missing {', '.join(row['missing'])}"
+            for row in rows
+        ]
+    else:
+        def describe(row: dict[str, Any]) -> str:
+            missing = ", ".join(f"{kind}={n}" for kind, n in row["missing"].items())
+            return (
+                f"{row['lines']} lines, ready={row['ready']}, excluded={row['excluded']}, "
+                f"missing {missing}"
+            )
+
+        rows = page["groups"]
+        lines = [
+            f"Total: {describe(page['totals'])}",
+            f"By {args.by} {_shown(page, len(rows), page['group_count'])}",
+        ]
+        for row in rows:
+            name = row["label"] if row["label"] == row["key"] else f"{row['label']} ({row['key']})"
+            lines.append(f"  {name}: {describe(row)}")
+    _emit(page, as_json=args.json, text="\n".join(lines))
     return 0
 
 
@@ -904,7 +996,7 @@ def build_parser() -> argparse.ArgumentParser:
     init_db_parser.add_argument("--json", action="store_true", help="Emit JSON summary.")
     init_db_parser.set_defaults(handler=_cmd_init_db)
 
-    # corpus {inspect, apply, coverage}
+    # corpus {inspect, apply, coverage, conflicts, resolve, gaps}
     corpus_parser = subparsers.add_parser("corpus", help="Inspect, apply, and report on corpora.")
     corpus_sub = corpus_parser.add_subparsers(dest="corpus_cmd", metavar="<subcommand>")
 
@@ -936,6 +1028,46 @@ def build_parser() -> argparse.ArgumentParser:
     c_cov.add_argument("--flavor", choices=[f.value for f in GameFlavor], default=None)
     c_cov.add_argument("--locale", default=None)
     c_cov.set_defaults(handler=_cmd_corpus_coverage)
+
+    def add_page_args(command: argparse.ArgumentParser) -> None:
+        _add_project_and_json_args(command)
+        command.add_argument("--flavor", choices=[f.value for f in GameFlavor], default=None)
+        command.add_argument("--locale", default=None)
+        command.add_argument("--limit", type=int, default=100, help="Page size, up to 500.")
+        command.add_argument("--offset", type=int, default=0)
+
+    c_conf = corpus_sub.add_parser("conflicts", help="List differences between imported sources.")
+    add_page_args(c_conf)
+    c_conf.add_argument("--status", choices=["open", "resolved", "all"], default="open")
+    c_conf.add_argument("--kind", choices=["npc", "utterance"], default=None)
+    c_conf.set_defaults(handler=_cmd_corpus_conflicts)
+
+    c_res = corpus_sub.add_parser("resolve", help="Choose which source a conflict should use.")
+    _add_project_and_json_args(c_res)
+    c_res.add_argument("conflict_id", nargs="?", default=None)
+    c_res.add_argument("--source", default=None, help="Winning source ID for this conflict.")
+    c_res.add_argument(
+        "--priority", default=None,
+        help="Comma-separated source IDs, best first. Resolves all conflicts between them.",
+    )
+    c_res.add_argument("--reviewer", default="studio-user")
+    c_res.add_argument("--note", default=None)
+    c_res.set_defaults(handler=_cmd_corpus_resolve)
+
+    c_gaps = corpus_sub.add_parser(
+        "gaps", help="Count lines without a speaker, voice, approved script or approved audio."
+    )
+    add_page_args(c_gaps)
+    c_gaps.add_argument("--by", choices=["zone", "npc", "type", "source"], default="zone")
+    c_gaps.add_argument(
+        "--missing", choices=["speaker", "voice", "script", "audio"], default=None
+    )
+    c_gaps.add_argument("--zone", default=None, help="Zone name, or - for none recorded.")
+    c_gaps.add_argument("--speaker", default=None, help="Key such as tbc_anniversary:creature:1.")
+    c_gaps.add_argument("--type", choices=[c.value for c in ContentType], default=None)
+    c_gaps.add_argument("--source", default=None, help="Corpus source ID.")
+    c_gaps.add_argument("--lines", action="store_true", help="List the incomplete lines.")
+    c_gaps.set_defaults(handler=_cmd_corpus_gaps)
 
     # text {prepare}
     text_parser = subparsers.add_parser("text", help="Deterministic speech text preparation.")

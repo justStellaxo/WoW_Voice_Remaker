@@ -3,6 +3,7 @@
 (function () {
   const api = window.wvrApi;
   const scriptPageSize = 100;
+  const reviewPageSize = 50;
   const workspaceRoutes = new Set(["/api/project/open", "/api/project/init"]);
 
   const state = {
@@ -15,6 +16,9 @@
     scriptOffset: 0,
     scriptRows: new Map(),
     editing: null,
+    conflictOffset: 0,
+    gapOffset: 0,
+    gapSelection: null,
     draftIds: [],
     activeJobId: null,
     jobPollTimer: null,
@@ -143,6 +147,8 @@
       state.scriptRows.clear();
       closeScriptEditor();
       state.draftIds = [];
+      state.conflictOffset = state.gapOffset = 0;
+      closeGapLines();
       for (const id of [
         "use-local-glimmer", "allow-partial-export", "allow-warning-qc", "use-local-asr", "recheck-qc"
       ]) {
@@ -153,11 +159,15 @@
       }
       for (const id of [
         "corpus-report-box", "voices-tbody", "utterances-tbody", "queue-kpi-grid",
-        "queue-log-box", "qc-tbody", "exports-box", "script-page", "toast-container"
+        "queue-log-box", "qc-tbody", "exports-box", "script-page", "toast-container",
+        "conflicts-tbody", "conflict-page", "gaps-tbody", "gap-page"
       ]) {
         $(id).replaceChildren();
       }
-      for (const id of ["btn-approve-scripts", "btn-scripts-prev", "btn-scripts-next"]) {
+      for (const id of [
+        "btn-approve-scripts", "btn-scripts-prev", "btn-scripts-next", "btn-conflicts-prev",
+        "btn-conflicts-next", "btn-gaps-prev", "btn-gaps-next"
+      ]) {
         $(id).disabled = true;
       }
       state.cookbook = null;
@@ -603,7 +613,119 @@
     }
   }
 
+  function showPager(name, offset, count, total) {
+    $(`btn-${name}s-prev`).disabled = offset === 0;
+    $(`btn-${name}s-next`).disabled = offset + count >= total;
+    $(`${name}-page`).textContent = count ? `${offset + 1}–${offset + count} of ${total}` : "0";
+  }
+
+  async function refreshConflicts(offset = state.conflictOffset) {
+    try {
+      const res = await readView(
+        `/api/corpus/conflicts?limit=${reviewPageSize}&offset=${offset}`
+      );
+      if (!res) return;
+      if (!res.conflicts.length && offset) {
+        return refreshConflicts(Math.max(0, offset - reviewPageSize));
+      }
+      state.conflictOffset = offset;
+      showPager("conflict", offset, res.conflicts.length, res.total);
+      const choice = (row, side) => `
+        <td>${escapeHtml(row[`${side}_value`] ?? "—")}
+          <div class="muted">${escapeHtml(row[`${side}_source_name`] || row[`${side}_source_id`])}</div>
+          <button class="btn btn-secondary btn-sm" data-conflict="${escapeHtml(row.id)}"
+            data-source="${escapeHtml(row[`${side}_source_id`])}">Use this</button></td>`;
+      $("conflicts-tbody").innerHTML = res.conflicts.map((row) => `
+        <tr>
+          <td>${escapeHtml(row.npc_name || row.speaker_key)}
+            <div class="muted">${escapeHtml(row.source_identifier || row.speaker_key)}</div></td>
+          <td>${escapeHtml(row.content_type || row.field_name)}</td>
+          ${choice(row, "existing")}${choice(row, "incoming")}
+        </tr>`).join("") || '<tr><td colspan="4" class="muted">No open conflicts.</td></tr>';
+    } catch (err) {
+      showToast(`Load conflicts failed: ${err.message}`, "error");
+    }
+  }
+
+  async function resolveConflict(button) {
+    const row = button.closest("tr");
+    const buttons = row.querySelectorAll("button");
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      await apiPost("/api/corpus/conflicts/resolve", {
+        conflict_id: button.dataset.conflict, winning_source_id: button.dataset.source,
+      });
+      showToast("Conflict resolved.", "success");
+      await refreshCorpus();
+    } catch (err) {
+      buttons.forEach((b) => { b.disabled = false; });
+      showToast(`Resolve failed: ${err.message}`, "error");
+    }
+  }
+
+  function gapQuery(filters, offset) {
+    const query = new URLSearchParams({ ...filters, limit: reviewPageSize, offset });
+    if ($("gap-missing").value) query.set("missing", $("gap-missing").value);
+    return query;
+  }
+
+  async function refreshGaps(offset = 0) {
+    closeGapLines();
+    const group = $("gap-group").value;
+    try {
+      const res = await readView(`/api/corpus/gaps?${gapQuery({ group_by: group }, offset)}`);
+      if (!res) return;
+      state.gapOffset = offset;
+      showPager("gap", offset, res.groups.length, res.group_count);
+      const counts = (row) => [
+        row.lines, row.ready, row.excluded, row.missing.voice, row.missing.script,
+        row.missing.audio, row.missing.speaker,
+      ].map((n) => `<td>${escapeHtml(n)}</td>`).join("");
+      const rows = res.groups.map((row) => `
+        <tr><td>${escapeHtml(row.label)}</td>${counts(row)}
+          <td><button class="btn btn-secondary btn-sm" data-gap="${escapeHtml(row.key)}"
+            data-label="${escapeHtml(row.label)}">Show lines</button></td></tr>`).join("");
+      $("gaps-tbody").innerHTML = rows
+        ? `${rows}<tr><td><strong>Total</strong></td>${counts(res.totals)}<td></td></tr>`
+        : '<tr><td colspan="9" class="muted">No matching lines.</td></tr>';
+    } catch (err) {
+      showToast(`Load missing work failed: ${err.message}`, "error");
+    }
+  }
+
+  function closeGapLines() {
+    state.gapSelection = null;
+    $("gap-lines").classList.add("hidden");
+    $("gap-lines-tbody").replaceChildren();
+  }
+
+  async function showGapLines(offset = 0) {
+    const selected = state.gapSelection;
+    if (!selected) return;
+    const field = { zone: "zone", npc: "speaker_key", type: "content_type", source: "source_id" };
+    const filters = { [field[$("gap-group").value]]: selected.key };
+    try {
+      const res = await readView(`/api/corpus/gaps/lines?${gapQuery(filters, offset)}`);
+      if (!res || state.gapSelection !== selected) return;
+      selected.offset = offset;
+      showPager("gap-line", offset, res.lines.length, res.total);
+      $("gap-lines-title").textContent = selected.label;
+      $("gap-lines-tbody").innerHTML = res.lines.map((row) => `
+        <tr>
+          <td>${escapeHtml(row.npc_name || row.speaker_key)}</td>
+          <td>${escapeHtml(row.content_type)} <span class="muted">${escapeHtml(row.source_identifier)}</span></td>
+          <td>${escapeHtml(row.source_text)}</td>
+          <td>${escapeHtml(row.missing.join(", "))}</td>
+        </tr>`).join("") || '<tr><td colspan="4" class="muted">Nothing is missing here.</td></tr>';
+      $("gap-lines").classList.remove("hidden");
+    } catch (err) {
+      showToast(`Load lines failed: ${err.message}`, "error");
+    }
+  }
+
   async function refreshCorpus() {
+    refreshConflicts();
+    refreshGaps();
     try {
       const res = await readView("/api/corpus/coverage");
       if (!res) return;
@@ -625,6 +747,10 @@
         source_path: sourcePath,
       });
       $("corpus-report-box").textContent = JSON.stringify(res.report, null, 2);
+      if (endpoint.endsWith("apply")) {
+        refreshConflicts();
+        refreshGaps();
+      }
       showToast(endpoint.endsWith("inspect") ? "Inspect complete." : "Corpus applied!", "success");
     } catch (err) {
       showToast(`Corpus action failed: ${err.message}`, "error");
@@ -963,6 +1089,34 @@
     });
     $("btn-corpus-inspect").addEventListener("click", () => runCorpusAction("/api/corpus/inspect"));
     $("btn-corpus-apply").addEventListener("click", () => runCorpusAction("/api/corpus/apply"));
+    $("conflicts-tbody").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-conflict]");
+      if (button) resolveConflict(button);
+    });
+    $("btn-conflicts-prev").addEventListener("click", () => {
+      refreshConflicts(Math.max(0, state.conflictOffset - reviewPageSize));
+    });
+    $("btn-conflicts-next").addEventListener("click", () => {
+      refreshConflicts(state.conflictOffset + reviewPageSize);
+    });
+    $("gap-group").addEventListener("change", () => refreshGaps());
+    $("gap-missing").addEventListener("change", () => refreshGaps());
+    $("btn-gaps-prev").addEventListener("click", () => {
+      refreshGaps(Math.max(0, state.gapOffset - reviewPageSize));
+    });
+    $("btn-gaps-next").addEventListener("click", () => refreshGaps(state.gapOffset + reviewPageSize));
+    $("gaps-tbody").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-gap]");
+      if (!button) return;
+      state.gapSelection = { key: button.dataset.gap, label: button.dataset.label, offset: 0 };
+      showGapLines();
+    });
+    $("btn-gap-lines-prev").addEventListener("click", () => {
+      showGapLines(Math.max(0, state.gapSelection.offset - reviewPageSize));
+    });
+    $("btn-gap-lines-next").addEventListener("click", () => {
+      showGapLines(state.gapSelection.offset + reviewPageSize);
+    });
 
     // Voices
     $("btn-seed-voices").addEventListener("click", async () => {

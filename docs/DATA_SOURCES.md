@@ -86,6 +86,21 @@ The original template is immutable. A revision contains speech-safe text and the
 - Treat display-model-to-race/sex resolution as versioned data.
 - Do not infer a unique voice from race/sex alone; use it only as a fallback.
 
+### Resolving conflicts
+
+Studio lists each conflict with the speaker, the event and both values. Choose
+a value under Corpus in the app, or use the command line:
+
+```text
+wow-voice-remaker corpus conflicts --project <folder>
+wow-voice-remaker corpus resolve <conflict-id> --source <source-id> --reviewer <name>
+wow-voice-remaker corpus resolve --priority <best-source-id>,<next-source-id>
+```
+
+The last form settles every open conflict between the listed sources and is not
+available in the app. If the choice changes the text of a line, prepare the text
+again. Existing audio for the old text no longer counts.
+
 ## Character descriptions
 
 There is no reliable structured canonical biography for every questgiver. The application builds a concise casting brief from factual database fields and, optionally, a constrained LLM inference.
@@ -137,5 +152,25 @@ For each source/game flavor/locale, report:
 - renders succeeded, failed, and approved
 - conflicts and exclusions
 - known unsupported dynamic variables
+
+`corpus coverage` prints these totals. `corpus gaps` shows where work is missing,
+grouped by zone, NPC, line type or source (`--by zone|npc|type|source`):
+
+- `speaker` no imported source describes the NPC, so the narrator or an exact
+  rule speaks the line
+- `voice` no assigned voice, or the assigned voice is not approved
+- `script` no approved spoken text for the selected source
+- `audio` no approved recording of that text with that voice in the format of
+  the default client for the game version
+
+`--missing <kind>`, `--zone`, `--speaker`, `--type` and `--source` narrow the
+list. `--lines` prints the incomplete lines. An NPC recorded in several zones
+counts in each of them, while the total counts every line once. A line without
+a player event, such as a scripted announcement, can have approved audio and
+still be missing from an export.
+
+The app offers the same view under Corpus. Lists hold up to 500 entries per
+page. The API routes are `/api/corpus/conflicts`, `/api/corpus/conflicts/resolve`,
+`/api/corpus/gaps` and `/api/corpus/gaps/lines`.
 
 Claims such as "complete Vanilla" must name the exact snapshot, locale, included content types, and exclusions.

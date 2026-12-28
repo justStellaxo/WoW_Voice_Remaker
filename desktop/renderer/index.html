@@ -277,6 +277,69 @@
         </div>
 
         <div class="card mt-lg">
+          <h3>Conflicts Between Sources</h3>
+          <p class="subtitle">Choose the source each value should come from. Lines with a changed source need their text prepared again.</p>
+          <div class="button-row">
+            <button class="btn btn-secondary btn-sm" id="btn-conflicts-prev" disabled>Previous</button>
+            <span id="conflict-page" aria-live="polite"></span>
+            <button class="btn btn-secondary btn-sm" id="btn-conflicts-next" disabled>Next</button>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr><th>Speaker</th><th>Field</th><th>Current value</th><th>Imported value</th></tr>
+            </thead>
+            <tbody id="conflicts-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="card mt-lg">
+          <h3>Missing Work</h3>
+          <div class="button-row">
+            <label for="gap-group">Group by</label>
+            <select id="gap-group">
+              <option value="zone">Zone</option>
+              <option value="npc">NPC</option>
+              <option value="type">Line type</option>
+              <option value="source">Source</option>
+            </select>
+            <label for="gap-missing">Show</label>
+            <select id="gap-missing">
+              <option value="">All lines</option>
+              <option value="voice">Missing voice</option>
+              <option value="script">Missing script</option>
+              <option value="audio">Missing audio</option>
+              <option value="speaker">Unknown speaker</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="btn-gaps-prev" disabled>Previous</button>
+            <span id="gap-page" aria-live="polite"></span>
+            <button class="btn btn-secondary btn-sm" id="btn-gaps-next" disabled>Next</button>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Group</th><th>Lines</th><th>Ready</th><th>Excluded</th><th>No voice</th>
+                <th>No script</th><th>No audio</th><th>Unknown speaker</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="gaps-tbody"></tbody>
+          </table>
+          <div class="hidden mt-lg" id="gap-lines">
+            <div class="button-row">
+              <strong id="gap-lines-title"></strong>
+              <button class="btn btn-secondary btn-sm" id="btn-gap-lines-prev" disabled>Previous</button>
+              <span id="gap-line-page" aria-live="polite"></span>
+              <button class="btn btn-secondary btn-sm" id="btn-gap-lines-next" disabled>Next</button>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr><th>NPC</th><th>Line</th><th>Source Text</th><th>Missing</th></tr>
+              </thead>
+              <tbody id="gap-lines-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
           <h3>Coverage &amp; Import Report</h3>
           <pre class="code-box" id="corpus-report-box">Open a workspace to inspect corpus coverage.</pre>
         </div>

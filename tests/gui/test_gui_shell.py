@@ -991,6 +991,44 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_conflicts_and_missing_work_are_reviewed_in_the_corpus_view(self) -> None:
+        assert MainWindow is not None
+        with temp_dir("wvr_qt_conflicts_") as tmp, StudioService.init_project(
+            tmp / "project", game_flavor="tbc_anniversary"
+        ) as svc:
+            for adapter, name in (
+                ("voiceover_csv", "voiceover_tbc_sample.csv"),
+                ("cmangos_extract", "cmangos_tbc_extract_sample.json"),
+            ):
+                svc.apply_corpus(adapter, fixture_path("tbc_slice", name), source_name=adapter)
+            window = MainWindow(service=svc)
+            try:
+                view = window.corpus_view
+                view.refresh(svc)
+                self.assertEqual(view.conflict_page_label.text(), "1–2 of 2")
+                self.assertFalse(view.conflict_next_button.isEnabled())
+                view.keep_existing_button.click()
+                self.assertIn("Select a conflict", view.status_label.text())
+                text = view.conflicts_list.item(0).text()
+                self.assertIn("Current (voiceover_csv): Warden of Lenses", text)
+                self.assertIn("Imported (cmangos_extract): Keeper of the Last Lamp", text)
+                view.conflicts_list.setCurrentRow(0)
+                view.use_incoming_button.click()
+                self.assertEqual(view.conflicts_list.count(), 1)
+                view.conflicts_list.setCurrentRow(0)
+                view.keep_existing_button.click()
+                self.assertEqual(svc.conflict_page()["total"], 0)
+                names = {
+                    r["entity_id"]: r["subname"] for r in svc.db.fetchall("SELECT * FROM npc")
+                }
+                self.assertEqual(names[2101], "Keeper of the Last Lamp")
+
+                self.assertIn("Shal'Veyra: 0 of 6 lines ready", view.gaps_list.item(0).text())
+                view.gap_group_combo.setCurrentIndex(view.gap_group_combo.findData("type"))
+                self.assertEqual(view.gaps_list.count(), 4)
+            finally:
+                window.close()
+
     def test_corrupt_database_does_not_replace_active_workspace(self) -> None:
         import io
         from contextlib import redirect_stderr
