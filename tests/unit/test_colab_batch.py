@@ -257,6 +257,33 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             archive, self.db, self.store, project_id=self.project_id, **options
         )
 
+    def test_anchor_settings_reach_the_batch_but_local_recordings_never_do(self) -> None:
+        self._add_utterance("one", "Stand back!")
+        self._add_utterance("two", "Hello.")
+        self.db.execute(
+            "UPDATE utterance_revision SET delivery_plan_json=? WHERE utterance_id='one'",
+            (json.dumps({"style": "urgent"}),),
+        )
+        self.registry.set_delivery_anchor(self.profile["id"], "urgent", style_params={
+            "pace": 1.2, "energy": 0.9, "instruction": "Call out.", "private": "do not send",
+        })
+        self.registry.set_delivery_anchor(
+            self.profile["id"], "neutral", reference_audio_sha256=sha256_text("local-only")
+        )
+        self.registry.approve_profile(self.profile["id"], "director")
+        self.queue.build_queue(
+            self.project_id, provider_id="synthetic", model_revision="synthetic-dry-run-v1",
+            mastering_preset_id=self.preset_id, mastering_preset_hash=self.preset_hash,
+        )
+        request = build_batch_request_from_queue(
+            self.db, self.project_id, request_id="fixture", engine_id="synthetic",
+        )
+        self.assertEqual(len(request.items), 1)
+        self.assertEqual(request.items[0].delivery["instruction"], "Call out.")
+        self.assertEqual(request.items[0].delivery["energy"], 0.9)
+        self.assertNotIn("do not send", json.dumps(request.to_payload()))
+        self.assertNotIn("Hello.", json.dumps(request.to_payload()))
+
     def test_request_validation_and_selection(self) -> None:
         req, _ = self._render_fixture(2)
         for kwargs in (

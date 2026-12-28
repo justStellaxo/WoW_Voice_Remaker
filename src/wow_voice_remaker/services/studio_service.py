@@ -108,6 +108,7 @@ from wow_voice_remaker.text.llm_reviser import LLMReviser
 from wow_voice_remaker.text.normalizer import TextPreparationService
 from wow_voice_remaker.text.pronunciation import PronunciationDictionary, PronunciationEntry
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.local_models import local_tts_session, worker_spec
@@ -1241,10 +1242,14 @@ class StudioService:
             if should_pause is not None and should_pause():
                 return QueueRunReport(0, 0, 0, 0, 0, True, reclaimed)
             needs_design = engine == "qwen3-tts-1.7b-base" and bool(self.db.fetchone(
-                """SELECT 1 FROM render_job j JOIN voice_profile p ON p.id=j.voice_profile_id
+                f"""SELECT 1 FROM render_job j
+                    JOIN voice_profile vp ON vp.id=j.voice_profile_id
+                    JOIN current_utterance_revision ur ON ur.id=j.utterance_revision_id
+                    {SELECTED_ANCHOR_JOIN}
                     WHERE j.project_id=? AND j.provider_id=? AND j.model_revision=?
-                      AND j.state IN ('pending','running') AND p.reference_audio_sha256 IS NULL
-                      AND p.reusable_prompt_sha256 IS NULL LIMIT 1""",
+                      AND j.state='pending' AND vp.reference_audio_sha256 IS NULL
+                      AND vp.reusable_prompt_sha256 IS NULL
+                      AND va.reference_audio_sha256 IS NULL LIMIT 1""",
                 (self.project_id, engine, revision),
             ))
             with local_tts_session(

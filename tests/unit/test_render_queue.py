@@ -327,6 +327,60 @@ class TestRenderQueue(unittest.TestCase):
         self.assertEqual(len({j["cache_key"] for j in jobs}), 2)
         self.assertEqual(provider.calls[-1].delivery.pace, 1.4)
 
+    def test_delivery_anchor_applies_only_to_the_matching_style(self) -> None:
+        self.registry.set_delivery_anchor(self.profile["id"], "urgent", style_params={
+            "pace": 1.2, "energy": 0.9, "instruction": "Call out.", "tags": ["strong"],
+        })
+        self.registry.approve_profile(self.profile["id"], reviewed_by="director")
+        self._add_utterance("u1", "Stand back!", delivery_plan={
+            "style": "urgent", "pace": 1.1, "instruction": "Brief pause.", "tags": ["pause"],
+        })
+        self._add_utterance("u2", "Hello.")
+        self._build_default()
+        provider = _ScriptedTTSProvider()
+        self.assertEqual(self.queue.run_batch(self.project_id, provider).succeeded, 2)
+        plans = {req.text: req.delivery for req in provider.calls}
+        self.assertEqual(plans["Stand back!"].pace, 1.1)
+        self.assertEqual(plans["Stand back!"].energy, 0.9)
+        self.assertEqual(plans["Stand back!"].instruction, "Call out. Brief pause.")
+        self.assertEqual(plans["Stand back!"].tags, ("strong", "pause"))
+        self.assertEqual(plans["Hello."].energy, 0.5)
+        self.assertEqual(self._build_default().cache_hits, 2)
+
+    def test_anchor_recording_needs_approval_and_never_uses_an_unrelated_transcript(self) -> None:
+        anchor = self.store.store_bytes("references", b"fixture", "wav")
+        self.db.execute(
+            """INSERT INTO artifact
+               (id, project_id, kind, rel_path, sha256, byte_size, format,
+                qc_status, approval_status, created_at)
+               VALUES ('anchor', ?, 'references', ?, ?, ?, 'wav', 'pass','approved', ?)""",
+            (self.project_id, anchor.rel_path, anchor.sha256, anchor.byte_size, utc_now_iso()),
+        )
+        self.registry.set_delivery_anchor(
+            self.profile["id"], "neutral", reference_audio_sha256=anchor.sha256
+        )
+        self._add_utterance("u1", "Watch your step.")
+        with self.subTest("draft"):
+            self.assertEqual(self._build_default().created, 0)
+        self.db.execute(
+            "UPDATE voice_profile SET reference_transcript='Different recording' WHERE id=?",
+            (self.profile["id"],),
+        )
+        self.registry.approve_profile(self.profile["id"], reviewed_by="director")
+        self._build_default()
+        provider = _ScriptedTTSProvider()
+        self.assertEqual(self.queue.run_batch(self.project_id, provider).succeeded, 1)
+        (request,) = provider.calls
+        path = self.store.resolve_path(anchor.rel_path)
+        self.assertEqual(request.reference_audio_path, path)
+        self.assertIsNone(request.reference_transcript)
+        self.assertIsNone(request.reusable_prompt_path)
+        path.write_bytes(b"changed")
+        self._add_utterance("u2", "Start over.")
+        self._build_default()
+        self.assertEqual(self.queue.run_batch(self.project_id, provider).failed, 1)
+        self.assertEqual(len(provider.calls), 1)
+
     def test_pending_provider_or_revision_mismatch_keeps_attempts_available(self) -> None:
         self._add_utterance("u1", "For the watch.")
         self._build_default(provider_id="other-engine")

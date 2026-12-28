@@ -11,10 +11,11 @@ from unittest.mock import patch
 
 from tests.helpers import fixture_path, run_cli_capture, temp_dir
 from wow_voice_remaker.domain import ConfigError, InsufficientVramError, SecurityError, sha256_file
-from wow_voice_remaker.queue import RenderQueueManager
+from wow_voice_remaker.queue import QueueRunReport, RenderQueueManager
 from wow_voice_remaker.security.secrets import MemorySecretStore
 from wow_voice_remaker.server.api import StudioAPIServer
 from wow_voice_remaker.services import StudioService
+from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.gpu_probe import MockGpuProbe
 from wow_voice_remaker.workers.local_models import LocalWorkerSpec, worker_spec
 
@@ -130,6 +131,24 @@ class TestModelRouting(unittest.TestCase):
         start.assert_not_called()
         (job,) = self.svc.list_render_jobs()
         self.assertEqual((job["state"], job["attempt_count"]), ("pending", 0))
+
+    def test_selected_anchor_recording_does_not_require_qwen_voice_design(self) -> None:
+        engine = "qwen3-tts-1.7b-base"
+        self.svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+        self.svc.build_render_queue(provider_id=engine)
+        (job,) = self.svc.list_render_jobs()
+        profile_id = job["voice_profile_id"]
+        registry = VoiceRegistry(self.svc.db)
+        registry.set_delivery_anchor(profile_id, "neutral", reference_audio_sha256="b" * 64)
+        registry.approve_profile(profile_id, "director")
+        self.svc.build_render_queue(provider_id=engine)
+        with (
+            patch("wow_voice_remaker.services.studio_service.local_tts_session") as start,
+            patch.object(self.svc, "run_render_queue",
+                         return_value=QueueRunReport(0, 0, 0, 0, 0, False, 0)),
+        ):
+            self.svc.run_render_queue_subprocess(engine_id=engine)
+        self.assertFalse(start.call_args.kwargs["needs_voice_design"])
 
     def test_lazy_model_load_failure_releases_attempt_and_process(self) -> None:
         self._build()

@@ -29,6 +29,7 @@ from wow_voice_remaker.audio.worker_wav import to_pcm16
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
+    DeliveryPlan,
     JobState,
     QCStatus,
     RemakerError,
@@ -41,6 +42,7 @@ from wow_voice_remaker.domain import (
 from wow_voice_remaker.security.archives import extract_zip_safely
 from wow_voice_remaker.security.paths import portable_name
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN, anchored_delivery
 from wow_voice_remaker.voices.registry import voice_is_eligible
 from wow_voice_remaker.workers.real_worker_templates.ming_runtime import MingRuntime
 
@@ -403,9 +405,10 @@ class BatchIngestReport:
 
 # The standalone runner can design a fresh voice but does not have access to
 # local reference recordings. Never send a transcript or substitute another voice.
-_BATCH_JOB_SQL = """
+_BATCH_JOB_SQL = f"""
     SELECT rj.id AS job_id, rj.cache_key, rj.voice_profile_id, rj.generation_params_json,
            ur.utterance_id, ur.spoken_text, ur.delivery_plan_json, u.locale,
+           va.style_params_json AS anchor_params,
            vp.design_instruction, vp.archetype_id, vp.status, vp.creation_method,
            vp.rights_status, vp.consent_notes, vp.reviewed_by, vp.approved_at,
            vp.reference_audio_sha256, vp.reusable_prompt_sha256, vp.reference_transcript
@@ -413,12 +416,13 @@ _BATCH_JOB_SQL = """
       JOIN current_utterance_revision ur ON ur.id = rj.utterance_revision_id
       JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = rj.project_id
       JOIN voice_profile vp ON vp.id = rj.voice_profile_id AND vp.project_id = rj.project_id
+      {SELECTED_ANCHOR_JOIN}
      WHERE rj.project_id = ? AND rj.state = 'pending' AND rj.lease_owner IS NULL
        AND rj.master_artifact_id IS NULL AND rj.delivery_artifact_id IS NULL
        AND rj.provider_id IN (?, ?) AND rj.model_revision = ?
        AND ur.approval_status = 'approved' AND ur.dynamic_var_status != 'excluded_dynamic'
        AND vp.status = 'approved' AND vp.creation_method = 'voice_design'
-       AND vp.reference_audio_sha256 IS NULL
+       AND vp.reference_audio_sha256 IS NULL AND va.reference_audio_sha256 IS NULL
        AND vp.reusable_prompt_sha256 IS NULL AND trim(vp.design_instruction) != ''
 """
 
@@ -469,6 +473,10 @@ def build_batch_request_from_queue(
         except json.JSONDecodeError:
             delivery = {}
 
+        anchor = json.loads(row["anchor_params"] or "{}")
+        plan = anchored_delivery(
+            DeliveryPlan.from_dict(delivery if isinstance(delivery, dict) else {}), anchor
+        )
         vp_id = str(row["voice_profile_id"])
         locale = str(row["locale"])
         hints: dict[str, str] = {}
@@ -483,7 +491,7 @@ def build_batch_request_from_queue(
                 text=str(row["spoken_text"]),
                 locale=locale,
                 voice_profile_id=vp_id,
-                delivery=delivery if isinstance(delivery, dict) else {},
+                delivery=plan.to_dict(),
                 seed=int(gen_params.get("seed", 0)) if isinstance(gen_params, dict) else 0,
                 archetype_hints=hints,
             )

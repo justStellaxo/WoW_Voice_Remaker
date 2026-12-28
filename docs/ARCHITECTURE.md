@@ -145,6 +145,13 @@ A profile represents identity, not merely a model name. It includes:
 
 Assignments resolve through explicit precedence. Changes to a voice profile invalidate only utterances that resolve to that profile.
 
+A line selects a delivery anchor by style. The anchor supplies pace and
+energy when the line uses their default values. Anchor instructions precede
+line instructions and tags are combined. A recording attached to the chosen
+anchor requires an approved profile and a matching local reference hash.
+It replaces the base prompt. The base transcript is only valid for the same
+recording. Portable batches omit lines that need a local recording.
+
 ## Generation and review
 
 Job states are `pending`, `running`, `succeeded`, `failed`, `cancelled`, and `approved`. A succeeded render is not automatically approved.

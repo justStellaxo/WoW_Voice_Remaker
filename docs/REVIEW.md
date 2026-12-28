@@ -508,3 +508,13 @@ now validates anchor values, clears the profile approval and cancels its
 old jobs in the same transaction. Existing audio remains on disk. Identical
 edits preserve approvals and a subsequent invalidation pass is idempotent.
 A version explicitly approved with inherited anchors retains its reviewer.
+
+## Applying delivery anchors
+
+The stored anchor values were absent from local synthesis requests. The
+batch builder also included lines whose selected style depended on a local
+recording. The two paths now share delivery defaults. Only named delivery
+fields are forwarded. Tests cover a per-line tempo override, matching and
+unrelated styles, damaged local reference bytes, a different transcript,
+and Qwen's optional design model. A local fixture verifies the portable
+request omits the private recording's line and unrelated anchor metadata.

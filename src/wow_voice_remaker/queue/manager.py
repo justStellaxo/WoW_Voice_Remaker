@@ -30,6 +30,7 @@ from wow_voice_remaker.queue.cache_key import revision_cache_key
 from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN, anchored_delivery
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
 
 _EXCLUDED_DYNAMIC_STATUS = "excluded_dynamic"
@@ -377,16 +378,19 @@ class RenderQueueManager:
                     profile = self.registry.require_profile(profile_id)
                     profile_cache[profile_id] = profile
 
+                delivery = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
+                anchor = profile["delivery_anchors"].get(delivery.style.strip().lower(), {})
                 if (
                     resolution.needs_reassignment
                     or profile["project_id"] != project_id
-                    or not voice_is_eligible(profile, allow_preview=True)
+                    or not voice_is_eligible(
+                        profile, allow_preview=not anchor.get("reference_audio_sha256")
+                    )
                 ):
                     skipped_excluded += 1
                     continue
 
                 revision_id = str(row["revision_id"])
-                delivery = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
                 cache_key = revision_cache_key(
                     game_flavor=str(row["game_flavor"]),
                     locale=str(row["locale"]),
@@ -612,18 +616,23 @@ class RenderQueueManager:
         with self.db.transaction():
             # Recheck before spending an attempt, including cache-only jobs.
             ctx = self.db.fetchone(
-                """
-                SELECT vp.*, ur.approval_status AS text_status, ur.dynamic_var_status
+                f"""
+                SELECT vp.*, ur.approval_status AS text_status, ur.dynamic_var_status,
+                       va.reference_audio_sha256 AS anchor_audio_sha256,
+                       va.style_params_json AS anchor_params
                 FROM render_job j
                 JOIN voice_profile vp ON vp.id = j.voice_profile_id AND vp.project_id = j.project_id
                 JOIN current_utterance_revision ur ON ur.id = j.utterance_revision_id
                 JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = j.project_id
+                {SELECTED_ANCHOR_JOIN}
                 WHERE j.id = ? AND j.state = 'pending'
                 """,
                 (job_id,),
             )
             if (
-                ctx is None or not voice_is_eligible(dict(ctx), allow_preview=True)
+                ctx is None or not voice_is_eligible(
+                    dict(ctx), allow_preview=not ctx["anchor_audio_sha256"]
+                )
                 or ctx["text_status"] == ApprovalStatus.REJECTED
                 or ctx["dynamic_var_status"] == _EXCLUDED_DYNAMIC_STATUS
             ):
@@ -697,7 +706,18 @@ class RenderQueueManager:
                 """,
                 (job_id,),
             )
-            return dict(row) if row is not None else None
+            if row is None:
+                return None
+            job = dict(row)
+            job["anchor_params"] = ctx["anchor_params"]
+            anchor_audio = ctx["anchor_audio_sha256"]
+            if anchor_audio:
+                # A base prompt and transcript describe a specific recording.
+                if job["reference_audio_sha256"] != anchor_audio:
+                    job["reference_transcript"] = None
+                job["reference_audio_sha256"] = anchor_audio
+                job["reusable_prompt_sha256"] = None
+            return job
 
     def _build_synthesis_request(
         self,
@@ -721,7 +741,9 @@ class RenderQueueManager:
         }
 
         delivery_data = _parse_json_object(job_ctx["delivery_plan_json"])
-        delivery = DeliveryPlan.from_dict(delivery_data) if delivery_data else DeliveryPlan()
+        delivery = anchored_delivery(
+            DeliveryPlan.from_dict(delivery_data), _parse_json_object(job_ctx.get("anchor_params"))
+        )
 
         archetype_hints: dict[str, str] = {}
         if job_ctx.get("archetype_id"):
