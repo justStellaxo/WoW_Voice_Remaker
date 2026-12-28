@@ -6,8 +6,11 @@ import array
 import dataclasses
 import math
 import shutil
+import subprocess
 import unittest
 import wave
+from pathlib import Path
+from unittest.mock import patch
 
 from tests.helpers import temp_dir, temp_workspace
 from wow_voice_remaker.audio.mastering import (
@@ -78,6 +81,60 @@ class TestMasteringPresets(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FFMPEG, "System ffmpeg/ffprobe binaries are required for Layer 4 tests")
 class TestFFmpegMasteringPipeline(unittest.TestCase):
+    def test_failed_checks_and_archival_preserve_previous_delivery(self) -> None:
+        with temp_dir("wvr_publish_") as tmp:
+            src = tmp / "source.wav"
+            dst = tmp / "result.mp3"
+            store = ArtifactStore(tmp / "store")
+            pipeline = AudioMasteringPipeline(artifact_store=store)
+            SyntheticTTSProvider().synthesize(
+                SynthesisRequest("job", "Listen to the bell.", "enUS", "voice", src)
+            )
+            for stage in ("decode", "archive"):
+                with self.subTest(stage=stage):
+                    dst.write_bytes(b"retained delivery")
+                    if stage == "decode":
+                        failure = patch(
+                            "wow_voice_remaker.audio.mastering.verify_decode_back",
+                            side_effect=[True, False],
+                        )
+                    else:
+                        failure = patch.object(
+                            store, "store_file", side_effect=OSError("disk full")
+                        )
+                    with failure, self.assertRaises((AudioMasteringError, OSError)):
+                        pipeline.master_audio(src, dst, CLASSIC_VOICEOVER_MP3_64K)
+                    self.assertEqual(dst.read_bytes(), b"retained delivery")
+                    self.assertEqual(list(tmp.glob(".tmp-*")), [])
+
+    def test_mastering_cannot_replace_the_source_wav(self) -> None:
+        with temp_dir("wvr_same_") as tmp:
+            src = tmp / "voice.wav"
+            result = SyntheticTTSProvider().synthesize(
+                SynthesisRequest("job", "Wait here.", "enUS", "voice", src)
+            )
+            with self.assertRaises(AudioMasteringError):
+                AudioMasteringPipeline().master_audio(src, src, CLASSIC_VOICEOVER_MP3_64K)
+            self.assertEqual(result.sha256, sha256_file(src))
+
+    def test_partial_decoder_output_is_never_published(self) -> None:
+        def fail(cmd):
+            Path(cmd[-1]).write_bytes(b"partial output")
+            return subprocess.CompletedProcess(cmd, 1, stderr="interrupted")
+
+        with temp_dir("wvr_decode_") as tmp:
+            src = tmp / "source.mp3"
+            src.write_bytes(b"mock source")
+            dst = tmp / "decoded.wav"
+            dst.write_bytes(b"previous")
+            with (
+                patch("wow_voice_remaker.audio.mastering._run_subprocess", side_effect=fail),
+                self.assertRaises(AudioMasteringError),
+            ):
+                decode_to_wav(src, dst)
+            self.assertEqual(dst.read_bytes(), b"previous")
+            self.assertEqual(list(tmp.glob(".tmp-*")), [])
+
     def test_master_audio_across_sample_rates_24k_44k1_48k(self) -> None:
         pipeline = AudioMasteringPipeline()
         text = (

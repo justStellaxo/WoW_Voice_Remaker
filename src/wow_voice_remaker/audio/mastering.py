@@ -420,6 +420,8 @@ def decode_to_wav(
     if not src.is_file():
         raise AudioMasteringError(f"Audio file does not exist: {src}")
 
+    if src.resolve() == dst.resolve():
+        raise AudioMasteringError("Decoded output must be separate from its source")
     resolved = tools or FFmpegTools.resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -437,12 +439,17 @@ def decode_to_wav(
         cmd.extend(["-ar", str(sample_rate_hz)])
     if channels is not None:
         cmd.extend(["-ac", str(channels)])
-    cmd.append(str(dst))
+    temporary = dst.parent / f".tmp-{uuid.uuid4().hex}.wav"
+    cmd.append(str(temporary))
 
-    proc = _run_subprocess(cmd)
-    if proc.returncode != 0 or not dst.is_file():
-        detail = proc.stderr.strip() or f"exit code {proc.returncode}"
-        raise AudioMasteringError(f"Failed to decode {src} to PCM WAV: {detail}")
+    try:
+        proc = _run_subprocess(cmd)
+        if proc.returncode != 0 or not temporary.is_file():
+            detail = proc.stderr.strip() or f"exit code {proc.returncode}"
+            raise AudioMasteringError(f"Failed to decode {src} to PCM WAV: {detail}")
+        os.replace(temporary, dst)
+    finally:
+        temporary.unlink(missing_ok=True)
     return dst
 
 
@@ -602,6 +609,8 @@ class AudioMasteringPipeline:
         """Run full FFmpeg mastering chain and verify the final encoded output."""
         src_path = Path(input_wav)
         dst_path = Path(output_path)
+        if src_path.resolve() == dst_path.resolve():
+            raise AudioMasteringError("Mastered output must be separate from its source")
 
         # 1. Probe and decode-verify input WAV
         input_probe = probe_audio(src_path, tools=self.tools)
@@ -674,45 +683,54 @@ class AudioMasteringPipeline:
                     encode_args, context=f"mastering encode ({preset.preset_id})"
                 )
 
-            # Atomic publish of final encoded output
+            # 4. Measure final encoded duration strictly from the encoded file
+            final_probe = probe_audio(tmp_output, tools=self.tools)
+            if (
+                final_probe.sample_rate_hz != preset.sample_rate_hz
+                or final_probe.channels != preset.channels
+                or preset.format not in final_probe.format_name.split(",")
+            ):
+                raise AudioMasteringError("Encoded audio does not match the mastering preset")
+
+            # 5. Decode-back verification on the encoded output
+            decode_ok = verify_decode_back(tmp_output, tools=self.tools)
+            if not decode_ok:
+                raise AudioMasteringError(
+                    f"Mastered audio failed decode-back verification: {dst_path}"
+                )
+
+            final_loudness = measure_loudness(
+                tmp_output,
+                target_lufs=preset.target_lufs,
+                true_peak_dbtp=preset.true_peak_dbtp,
+                loudness_range_lra=preset.loudness_range_lra,
+                tools=self.tools,
+            )
+            measured_lufs = (
+                final_loudness.input_i if math.isfinite(final_loudness.input_i) else None
+            )
+            measured_tp = (
+                final_loudness.input_tp if math.isfinite(final_loudness.input_tp) else None
+            )
+
+            digest = sha256_file(tmp_output)
+            byte_size = tmp_output.stat().st_size
+
+            # 6. Optional archival into ArtifactStore
+            should_archive = self.artifact_store is not None if archive is None else bool(archive)
+            master_artifact: StoredArtifact | None = None
+            delivery_artifact: StoredArtifact | None = None
+            if should_archive and self.artifact_store is not None:
+                src_ext = src_path.suffix.lstrip(".").lower() or "wav"
+                master_artifact = self.artifact_store.store_file("masters", src_path, ext=src_ext)
+                delivery_artifact = self.artifact_store.store_file(
+                    "delivery", tmp_output, ext=preset.format, expected_sha256=digest
+                )
+
+            # Publish only after every requested check and archival operation succeeds.
             os.replace(tmp_output, dst_path)
-        except BaseException:
+        finally:
             tmp_output.unlink(missing_ok=True)
-            raise
-
-        # 4. Measure final encoded duration strictly from the encoded file
-        final_probe = probe_audio(dst_path, tools=self.tools)
-
-        # 5. Decode-back verification on the encoded output
-        decode_ok = verify_decode_back(dst_path, tools=self.tools)
-        if not decode_ok:
-            raise AudioMasteringError(
-                f"Mastered delivery artifact failed decode-back verification: {dst_path}"
-            )
-
-        final_loudness = measure_loudness(
-            dst_path,
-            target_lufs=preset.target_lufs,
-            true_peak_dbtp=preset.true_peak_dbtp,
-            loudness_range_lra=preset.loudness_range_lra,
-            tools=self.tools,
-        )
-        measured_lufs = final_loudness.input_i if math.isfinite(final_loudness.input_i) else None
-        measured_tp = final_loudness.input_tp if math.isfinite(final_loudness.input_tp) else None
-
-        digest = sha256_file(dst_path)
-        byte_size = dst_path.stat().st_size
-
-        # 6. Optional archival into ArtifactStore
-        should_archive = self.artifact_store is not None if archive is None else bool(archive)
-        master_artifact: StoredArtifact | None = None
-        delivery_artifact: StoredArtifact | None = None
-        if should_archive and self.artifact_store is not None:
-            src_ext = src_path.suffix.lstrip(".").lower() or "wav"
-            master_artifact = self.artifact_store.store_file("masters", src_path, ext=src_ext)
-            delivery_artifact = self.artifact_store.store_file(
-                "delivery", dst_path, ext=preset.format
-            )
 
         return MasteringResult(
             output_path=dst_path,

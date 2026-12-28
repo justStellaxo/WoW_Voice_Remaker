@@ -408,3 +408,13 @@ The report and separate key identify simulated ASR. Watchlist accuracy is
 undefined when no terms were tested. The CLI keeps the diagnostic report
 and exits unsuccessfully if an engine produced no successful samples. Eight
 audio regression tests cover these cases with FFmpeg and synthetic voices.
+
+## Mastering output safety
+
+Mastering formerly replaced the existing delivery before decoding and
+measuring the new file. Tests reproduced the loss after failed verification,
+an archival error, an interrupted WAV decode and an in-place request.
+Encoding and decoding now publish from temporary files. Mastering checks
+the requested channel count, sample rate and container and finishes any
+requested archive operations before replacing the target. An input WAV
+cannot also be its delivery path.
