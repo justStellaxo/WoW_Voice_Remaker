@@ -317,6 +317,16 @@ def analyze_tokens(text: str) -> TokenAnalysis:
     )
 
 
+def unresolved_spoken_fields(*scripts: str) -> tuple[str, ...]:
+    """Find placeholders left in final speech, where no later replacement will run."""
+    return tuple(dict.fromkeys(
+        token.raw
+        for script in scripts
+        if any(marker in script for marker in "$%<{")
+        for token in analyze_tokens(script).dynamic_tokens
+    ))
+
+
 def _substitute_supported_dynamic(
     text: str,
     analysis: TokenAnalysis,

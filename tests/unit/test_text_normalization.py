@@ -140,6 +140,12 @@ class TestWowTokensAndPolicies(unittest.TestCase):
         self.assertFalse(analysis.has_dynamic_vars)
         self.assertEqual(analysis.unsupported_tokens, ())
 
+    def test_pronunciation_entry_cannot_hide_a_new_placeholder(self) -> None:
+        rules = PronunciationDictionary([PronunciationEntry("Kelm", "$N")])
+        result = normalize_text("Hail Kelm.", pronunciation_dict=rules)
+        self.assertEqual(result.dynamic_var_status, "unsupported_dynamic")
+        self.assertEqual(result.unsupported_tokens, ("$N",))
+
     def test_strict_neutral_policy_substitutions_and_logs(self) -> None:
         raw = "$N, a proud $R $C! Well met, $Gbrother:sister; and $Glord:lady;."
         analysis = analyze_tokens(raw)

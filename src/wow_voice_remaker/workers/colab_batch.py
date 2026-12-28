@@ -432,6 +432,7 @@ _BATCH_JOB_SQL = f"""
        AND rj.master_artifact_id IS NULL AND rj.delivery_artifact_id IS NULL
        AND rj.provider_id IN (?, ?) AND rj.model_revision = ?
        AND ur.approval_status = 'approved' AND ur.dynamic_var_status != 'excluded_dynamic'
+       AND trim(ur.spoken_text) != ''
        AND vp.status = 'approved' AND vp.creation_method = 'voice_design'
        AND vp.reference_audio_sha256 IS NULL AND va.reference_audio_sha256 IS NULL
        AND vp.reusable_prompt_sha256 IS NULL AND trim(vp.design_instruction) != ''
@@ -473,7 +474,7 @@ def build_batch_request_from_queue(
     for row in rows:
         if limit is not None and len(items) >= limit:
             break
-        if not voice_is_eligible(dict(row)):
+        if not row["spoken_text"].strip() or not voice_is_eligible(dict(row)):
             continue
         gen_params = normalize_generation_params(strict_json_object(row["generation_params_json"]))
         delivery = DeliveryPlan.from_dict(strict_json_object(row["delivery_plan_json"]))

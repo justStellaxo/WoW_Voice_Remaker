@@ -203,7 +203,7 @@ def query_approved_export_records(
             """,
             (utt_id, ApprovalStatus.APPROVED.value),
         )
-        if approved_rev is None:
+        if approved_rev is None or not approved_rev["spoken_text"].strip():
             missing_utterance_ids.append(utt_id)
             continue
 

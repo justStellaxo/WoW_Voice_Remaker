@@ -27,6 +27,26 @@ class TestScriptEdits(unittest.TestCase):
         )
         return self.svc.apply_corpus("voiceover_csv", self.csv).source_id
 
+    def test_markup_only_line_requires_a_script_before_approval_or_rendering(self) -> None:
+        self.csv.write_text(
+            "source,quest,text,id,name\naccept,2,|Ticon:24|t$B|n,25,Keeper\n", encoding="utf-8"
+        )
+        self.svc.apply_corpus("voiceover_csv", self.csv)
+        uid, = [r["id"] for r in self.svc.list_utterances() if r["id"] != self.uid]
+        result = self.svc.prepare_text(utterance_ids=[uid], auto_approve_deterministic=True)
+        self.assertEqual((result["approved_count"], result["needs_review_count"]), (0, 1))
+        revision_id, = result["revision_ids"]
+        self.assertEqual(self.svc.approve_revisions("editor", include_needs_review=True,
+                                                   revision_ids=[revision_id]), 0)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            self.svc.approve_revision(revision_id, "editor")
+        self.svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+        self.assertEqual(self.svc.build_render_queue().skipped_excluded, 1)
+        self.assertFalse(any(j["utterance_revision_id"] == revision_id
+                             for j in self.svc.list_render_jobs()))
+        self.svc.update_revision_text(uid, "Look here.", "tester")
+        self.assertEqual(self.svc.build_render_queue(only_approved_revisions=True).created, 1)
+
     def test_correcting_a_placeholder_preserves_style_but_clears_the_flag(self) -> None:
         plan = DeliveryPlan(style="urgent", pace=1.2, energy=0.8, tags=("warning",))
         self.svc.update_revision_text(

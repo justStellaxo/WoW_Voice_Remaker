@@ -315,6 +315,7 @@ class RenderQueueManager:
                 u.npc_id AS npc_id,
                 u.speaker_key AS speaker_key,
                 ur.id AS revision_id,
+                ur.spoken_text AS spoken_text,
                 ur.spoken_text_sha256 AS spoken_text_sha256,
                 ur.delivery_plan_json AS delivery_plan_json,
                 ur.dynamic_var_status AS dynamic_var_status
@@ -347,7 +348,10 @@ class RenderQueueManager:
             for row in rows:
                 total_considered += 1
 
-                if str(row["dynamic_var_status"]) == _EXCLUDED_DYNAMIC_STATUS:
+                if (
+                    row["dynamic_var_status"] == _EXCLUDED_DYNAMIC_STATUS
+                    or not row["spoken_text"].strip()
+                ):
                     skipped_excluded += 1
                     continue
 
@@ -608,6 +612,7 @@ class RenderQueueManager:
             ctx = self.db.fetchone(
                 f"""
                 SELECT vp.*, ur.approval_status AS text_status, ur.dynamic_var_status,
+                       ur.spoken_text,
                        va.reference_audio_sha256 AS anchor_audio_sha256,
                        va.style_params_json AS anchor_params
                 FROM render_job j
@@ -625,6 +630,7 @@ class RenderQueueManager:
                 )
                 or ctx["text_status"] == ApprovalStatus.REJECTED
                 or ctx["dynamic_var_status"] == _EXCLUDED_DYNAMIC_STATUS
+                or not ctx["spoken_text"].strip()
             ):
                 self.db.execute(
                     """

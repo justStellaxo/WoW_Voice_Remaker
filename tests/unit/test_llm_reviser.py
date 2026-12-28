@@ -354,6 +354,43 @@ class TestLLMReviser(unittest.TestCase):
         self.assertTrue(fallback.fallback_used)
         self.assertFalse(fallback.used_llm)
 
+    def test_silent_texture_does_not_prompt_invented_dialogue(self) -> None:
+        raw = "|Ticon:24|t$B"
+        self.db.execute(
+            """
+            INSERT INTO utterance (
+                id, project_id, game_flavor, locale, content_type, source_identifier, npc_id,
+                speaker_key, source_text, source_text_sha256,
+                raw_payload_json, source_id, created_at
+            )
+            SELECT 'utt-icon', project_id, game_flavor, locale, content_type, 'quest:302', npc_id,
+                   speaker_key, ?, ?, '{}', source_id, created_at
+            FROM utterance WHERE id='utt-1'
+            """,
+            (raw, sha256_text(raw)),
+        )
+        provider = _StubTextProvider(revision_error=AssertionError("unexpected speech request"))
+        outcome = LLMReviser(self.db, provider).propose_revision("utt-icon")
+        self.assertFalse(provider.revision_calls)
+        self.assertFalse(outcome.used_llm)
+        self.assertEqual(outcome.approval_status, ApprovalStatus.NEEDS_REVIEW.value)
+        self.assertEqual(outcome.spoken_text, "")
+
+    def test_model_reintroduced_player_fields_require_review(self) -> None:
+        proposal = SpeechRevisionProposal(
+            spoken_text="Greetings, $N! Bring the %s.",
+            delivery_labels=("urgent",), changes=(), confidence=0.99,
+            evidence=("utterance.content_type",), model_id="stub",
+        )
+        provider = _StubTextProvider(revision_proposal=proposal)
+        outcome = LLMReviser(self.db, provider).propose_revision("utt-1")
+        self.assertTrue(outcome.used_llm)
+        self.assertEqual(outcome.approval_status, "needs_review")
+        row = self.db.fetchone(
+            "SELECT dynamic_var_status FROM utterance_revision WHERE id=?", (outcome.revision_id,)
+        )
+        self.assertEqual(row["dynamic_var_status"], "unsupported_dynamic")
+
     def test_omit_dynamic_skips_llm_call_and_persists_excluded_status(self) -> None:
         provider = _StubTextProvider(revision_error=AssertionError("LLM must not be called"))
         reviser = LLMReviser(self.db, provider)

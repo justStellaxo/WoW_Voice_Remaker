@@ -651,19 +651,23 @@ class StudioService:
             raise ValueError("reviewed_by must be non-empty")
         now = utc_now_iso()
         with self.db.transaction():
-            if require_latest and not self.db.fetchone(
+            target = self.db.fetchone(
                 """
-                SELECT 1 FROM current_utterance_revision r
-                JOIN utterance u ON u.id = r.utterance_id
-                WHERE r.id = ? AND u.project_id = ? AND NOT EXISTS (
+                SELECT r.spoken_text, NOT EXISTS (
                     SELECT 1 FROM current_utterance_revision newer
                     WHERE newer.utterance_id = r.utterance_id
                       AND newer.revision_number > r.revision_number
-                )
+                ) AS is_latest
+                FROM current_utterance_revision r
+                JOIN utterance u ON u.id = r.utterance_id
+                WHERE r.id = ? AND u.project_id = ?
                 """,
                 (revision_id, self.project_id),
-            ):
+            )
+            if require_latest and (target is None or not target["is_latest"]):
                 raise RemakerError("Script changed. Refresh and review the current revision.")
+            if target is not None and not target["spoken_text"].strip():
+                raise ValueError("Cannot approve an empty spoken script")
             cur = self.db.execute(
                 """
                 UPDATE utterance_revision
@@ -703,7 +707,7 @@ class StudioService:
         with self.db.transaction():
             rows = self.db.fetchall(
                 f"""
-                SELECT ur.id, ur.utterance_id
+                SELECT ur.id, ur.utterance_id, ur.spoken_text
                 FROM current_utterance_revision ur
                 JOIN utterance u ON u.id = ur.utterance_id
                 WHERE u.project_id = ?
@@ -721,6 +725,8 @@ class StudioService:
             now = utc_now_iso()
             approved = 0
             for row in rows:
+                if not row["spoken_text"].strip():
+                    continue
                 if allowed_utt_set is not None and str(row["utterance_id"]) not in allowed_utt_set:
                     continue
                 if allowed_rev_set is not None and str(row["id"]) not in allowed_rev_set:

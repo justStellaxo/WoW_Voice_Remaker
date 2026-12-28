@@ -746,3 +746,17 @@ token and formatting examples in all 1,728 ordered triples. The primary
 spoken text and every generated variant were free of unresolved variables
 and presentation controls. Existing project revisions retain their saved
 script until the user prepares a new revision.
+
+## Final spoken text review
+
+A texture and two line breaks produced an empty approved script. Such rows
+now require editing. They bypass optional model calls, single and bulk
+approval, synthesis and export until a nonempty script is available. The
+original source stays intact. A regression test follows this sequence through
+a manual correction and requeue.
+
+The deterministic and optional model paths also check the final spoken words
+for new player or format fields introduced after initial parsing. A dictionary
+entry containing `$N` and a model proposal with 99% confidence containing
+`$N` and `%s` now require review. All four regressions reproduced on the
+previous version.

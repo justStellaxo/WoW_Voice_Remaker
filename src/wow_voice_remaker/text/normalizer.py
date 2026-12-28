@@ -23,6 +23,7 @@ from wow_voice_remaker.text.wow_tokens import (
     analyze_tokens,
     resolve_dynamic_tokens,
     strip_presentation_markup,
+    unresolved_spoken_fields,
 )
 
 RULESET_VERSION: str = "det-v1.3"
@@ -769,12 +770,27 @@ class TextNormalizer:
         if normalized_variants:
             variant_meta["neutral_fallback_text"] = spoken_text
 
+        status = dyn_res.dynamic_var_status
+        unresolved = list(analysis.unsupported_tokens)
+        if status != "excluded_dynamic":
+            # A dictionary entry or custom neutral substitution can introduce
+            # fields after the initial variable replacement has finished.
+            for field_name in unresolved_spoken_fields(spoken_text, *normalized_variants.values()):
+                if field_name not in unresolved:
+                    unresolved.append(field_name)
+                    logs.append({
+                        "stage": 5, "rule_id": "unresolved_spoken_field",
+                        "unsupported_token": field_name,
+                    })
+            if unresolved:
+                status = "unsupported_dynamic"
+
         return NormalizationResult(
             spoken_text=spoken_text,
             spoken_text_sha256=sha256_text(spoken_text),
             chunks=chunks,
-            dynamic_var_status=dyn_res.dynamic_var_status,
-            unsupported_tokens=analysis.unsupported_tokens,
+            dynamic_var_status=status,
+            unsupported_tokens=tuple(unresolved),
             transformation_log=tuple(logs),
             variants=normalized_variants,
             ruleset_version=self.ruleset_version,
@@ -882,7 +898,7 @@ class TextPreparationService:
 
         approval_status = (
             ApprovalStatus.NEEDS_REVIEW.value
-            if result.unsupported_tokens
+            if result.unsupported_tokens or not result.spoken_text.strip()
             else ApprovalStatus.DRAFT.value
         )
         plan = delivery_plan or DeliveryPlan()

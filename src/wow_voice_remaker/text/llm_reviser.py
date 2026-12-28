@@ -37,6 +37,7 @@ from wow_voice_remaker.text.normalizer import (
     TextNormalizer,
 )
 from wow_voice_remaker.text.pronunciation import PronunciationDictionary
+from wow_voice_remaker.text.wow_tokens import unresolved_spoken_fields
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,8 +372,10 @@ class LLMReviser:
             max_chunk_chars=max_chunk_chars,
         )
 
-        # If excluded by OMIT_DYNAMIC policy, do not send to LLM; persist deterministic status
-        if det_result.dynamic_var_status == "excluded_dynamic":
+        # A texture or line break alone provides no dialogue for a model to revise.
+        empty = not det_result.spoken_text.strip()
+        if det_result.dynamic_var_status == "excluded_dynamic" or empty:
+            status = ApprovalStatus.NEEDS_REVIEW.value if empty else ApprovalStatus.DRAFT.value
             rev_id, rev_num, spoken_sha, created_at = self._insert_revision(
                 utterance_id=utterance_id,
                 selected_conflict_id=utt_row["selected_conflict_id"],
@@ -384,7 +387,7 @@ class LLMReviser:
                 dynamic_var_status=det_result.dynamic_var_status,
                 confidence=None,
                 evidence_payload=None,
-                approval_status=ApprovalStatus.DRAFT.value,
+                approval_status=status,
             )
             return LLMRevisionOutcome(
                 revision_id=rev_id,
@@ -392,10 +395,10 @@ class LLMReviser:
                 revision_number=rev_num,
                 spoken_text=det_result.spoken_text,
                 spoken_text_sha256=spoken_sha,
-                approval_status=ApprovalStatus.DRAFT.value,
+                approval_status=status,
                 used_llm=False,
                 fallback_used=False,
-                fallback_reason="excluded_dynamic",
+                fallback_reason="empty_spoken_text" if empty else "excluded_dynamic",
                 llm_model_id=None,
                 confidence=None,
                 evidence=(),
@@ -497,9 +500,11 @@ class LLMReviser:
             )
 
         # Step 3b: Persist validated LLM revision with strict confidence gating
+        remaining = unresolved_spoken_fields(proposal.spoken_text)
         needs_review = (
             proposal.confidence < self.confidence_threshold
             or bool(det_result.unsupported_tokens)
+            or bool(remaining)
         )
         approval_status = (
             ApprovalStatus.NEEDS_REVIEW.value if needs_review else ApprovalStatus.DRAFT.value
@@ -512,6 +517,11 @@ class LLMReviser:
         )
 
         combined_log = list(det_result.transformation_log)
+        for field_name in remaining:
+            combined_log.append({
+                "stage": "llm", "rule_id": "unresolved_spoken_field",
+                "unsupported_token": field_name,
+            })
         if proposal.changes:
             for change in proposal.changes:
                 combined_log.append(
@@ -553,7 +563,9 @@ class LLMReviser:
             llm_model_id=proposal.model_id,
             delivery_plan=delivery_plan,
             transformation_log=combined_log,
-            dynamic_var_status=det_result.dynamic_var_status,
+            dynamic_var_status=(
+                "unsupported_dynamic" if remaining else det_result.dynamic_var_status
+            ),
             confidence=proposal.confidence,
             evidence_payload=evidence_payload,
             approval_status=approval_status,
