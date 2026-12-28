@@ -63,9 +63,26 @@ information.
 | Classic Era 1.15.9 | 1.4.5 |
 | TBC Anniversary 2.5.6 | 1.4.5 with `addons/WVR_PlayerFix`. Without it, every gossip window causes an error, because `Compatibility.lua` maps the old gossip functions on all modern clients but this one |
 | 1.12.1 and 2.4.3 | 1.4.5 with the TOC for that client |
-| World of Warcraft: Forever | 1.4.5 does not work. See below |
+| World of Warcraft: Forever | The fork by Johan-p. 1.4.5 does not work. See below |
 
 ### World of Warcraft: Forever
+
+Use the [fork by Johan-p](https://github.com/Johan-p/wow-voiceover/tree/923c379bd008d4e11fd6379b2b3da85aa5be8607/AI_VoiceOver)
+(checked at commit 923c379). It keeps the public domain licence of the original. We ran
+its Lua offline against our Forever test build. It played 10 of 11 lines, and the last one is
+quest progress, which no player asks for. Its windows and the real game are still untested.
+
+The game can hide the ID and the name of an NPC from addons. We simulated that too:
+
+| Hidden | Lines played |
+| --- | --- |
+| Name only | 10 of 11 |
+| ID only | 9 of 11. Two NPCs share a name, so the player picks one for both |
+| ID and name | None. The fork stays silent without an error |
+
+We do not know yet when the real game hides both.
+
+The original 1.4.5 fails for these reasons:
 
 - No TOC file has interface 16001. The game treats the player as incompatible.
 - `Version.lua`, lines 14 to 17, does not know the project ID of this client. The
