@@ -11,7 +11,7 @@ Qwen3.8-27B belongs to the first category. Dedicated local TTS engines such as M
 
 ## RTX 4090 deployment policy
 
-Use BF16 or FP16 for primary local TTS models. Four-bit quantization is not required for the core default candidates (`Ming-3.0-tts-0.5B`, `Ming-3.0-tts-tiny`, `VoxCPM2`, `Qwen3-TTS 1.7B`, `OmniVoice`, and `MOSS-TTS-Local-Transformer-v1.5`) because they fit comfortably at standard precision on 24 GB VRAM and unofficial quantization may alter audio quality. Optional heavy MoE tiers such as `Fish Audio Drama 3` (35.9B MoE) are the exception and require INT4 (~20-21 GB) or CPU expert offloading on a single 24 GB card.
+Use BF16 or FP16 for primary local TTS models. Four-bit quantization is not required for the core default candidates (`Ming-3.0-tts-0.5B`, `Ming-3.0-tts-tiny`, `VoxCPM2`, `Qwen3-TTS 1.7B`, `OmniVoice`, and `MOSS-TTS-Local-Transformer-v1.5`) because they fit at standard precision on 24 GB VRAM and unofficial quantization may alter audio quality. For OmniVoice and MOSS-TTS this is calculated, not measured. Optional heavy MoE tiers such as `Fish Audio Drama 3` (35.9B MoE) are the exception and require INT4 (~20-21 GB) or CPU expert offloading on a single 24 GB card.
 
 Qwen3.8-27B Q4 weights occupy roughly 18 GB in the current Ollama package before context and runtime overhead. Limit context to the amount required for one NPC or a bounded batch, normally 8K-16K, and unload the text server before loading TTS. The scheduler must measure actual free VRAM instead of assuming a model will fit.
 
@@ -32,7 +32,7 @@ servers and custom commands must coordinate their own GPU usage.
 Machine-readable metadata lives in `recipes/models.json`. A recipe records:
 
 - stable application ID
-- task and capabilities
+- task and capabilities (`codec` marks companion weights that are not a voice engine)
 - upstream project and model identifier
 - license and license URL
 - recommended dtype/runtime
@@ -83,17 +83,55 @@ The official vLLM-Omni documentation describes offline Qwen3-TTS inference. The 
 
 ### MOSS-TTS v1.5 (OpenMOSS)
 
-Apache-2.0 family offering strong pronunciation and timing controls across 31 languages:
+**Status:** the worker and its tests exist, but no real inference has been run with it.
+Memory figures below are calculated from the parameter counts, not measured.
 
-- `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` (48 kHz stereo via `MOSS-Audio-Tokenizer-v2`, compact GPU footprint) for local studio quality.
-- `OpenMOSS-Team/MOSS-TTS-v1.5` (8B delay-pattern, 24 kHz) for heavy production narration.
-- Companion `MOSS-VoiceGenerator` (text-prompt voice design) and `MOSS-TTS-Nano` (~100M CPU-only edge testing).
+Apache-2.0 family with 31 languages. `moss_tts_worker` serves three checkpoints:
 
-Supports zero-shot cloning, IPA/Pinyin pronunciation guidance, token-level duration control, and explicit inline pause markup (`[pause 3.2s]`). Note that `MOSS-TTS-2.0-Pro-Preview` is currently a hosted API preview without open weights.
+| Recipe | Checkpoint | Output | Codec recipe | Estimated VRAM |
+| --- | --- | --- | --- | --- |
+| `moss-tts-local-v1.5` | [Local-Transformer v1.5](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5) (4.55B) | 48 kHz | `moss-audio-tokenizer-v2` | 14 GB |
+| `moss-tts-8b-v1.5` | [MOSS-TTS v1.5](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5) (8.49B) | 24 kHz | `moss-audio-tokenizer` | 18 GB |
+| `moss-voice-generator` | [VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator) (2.11B) | 24 kHz | `moss-audio-tokenizer` | 12 GB |
+
+- **Install the codec too.** Each engine needs its separate codec recipe. The worker does not start without a verified copy.
+- **The checkpoints run their own Python code.** They only load with `trust_remote_code=True`, so installing them requires a separate acknowledgement. The recipes pin the reviewed revision.
+- **8B on a 24 GB card:** the model and codec weights together take about 22.4 GiB. The worker therefore keeps the codec in system memory, about 7 GB. `--codec-device cuda:0` changes that on a larger card.
+- **48 kHz output is stored as mono.** The codec produces stereo. The worker averages both channels because dialogue masters are mono.
+- **Cloning** uses the reference recording only. Upstream uses a transcript only when it continues a recording, which the worker does not do.
+- **Pronunciation and pauses** are written in the text: IPA between slashes, Pinyin, and `[pause 3.2s]`.
+- **Instructions and pace** are not applied by the two speech engines. Their model card documents no instruction input, and duration control needs a token count that upstream only estimates for Chinese and English. The worker returns a warning when a line sets them.
+- **VoiceGenerator** creates a voice from a description in English or Chinese and cannot clone. Use an approved recording as the reference for a cloning engine.
+
+A line that reaches 4,096 audio tokens (about 5.5 minutes) fails instead of being saved as a truncated recording.
+
+Upstream's setup uses Python 3.12 and these packages from its `torch-runtime` extra. Install them with the studio into `<worker-venvs>/moss-tts`, which all three engines share:
+
+```bash
+python -m pip install --extra-index-url https://download.pytorch.org/whl/cu128 \
+  torch==2.9.1+cu128 torchaudio==2.9.1+cu128 torchcodec==0.8.1 transformers==5.0.0 "accelerate>=1.10.1"
+```
+
+Sources: [OpenMOSS/MOSS-TTS](https://github.com/OpenMOSS/MOSS-TTS/tree/6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0) and the revisions pinned in `recipes/models.json`. `MOSS-TTS-Nano` has no worker. `MOSS-TTS-2.0-Pro-Preview` is a hosted API preview without open weights.
 
 ### OmniVoice (k2-fsa)
 
-Compact 0.6B engine (`k2-fsa/OmniVoice`) with massive multilingual breadth (600+ languages), voice design, zero-shot cloning, speed controls, and inline pronunciation/non-verbal controls. Source code is Apache-2.0; confirm exact weight/dataset terms before any redistribution. Remains a strong contender for broad locale coverage and low WER.
+**Status:** the worker and its tests exist, but no real inference has been run with it.
+
+Compact 0.6B engine with 24 kHz output and 600+ languages.
+
+**The weights are not for commercial use.** The source code is Apache-2.0, but the [model card](https://huggingface.co/k2-fsa/OmniVoice#license) licenses the weights under CC-BY-NC because of their training data. It names no CC version. The bundled audio tokenizer is under the Boson Higgs Audio 2 Community License, which adds attribution and usage limits. The recipe is marked non-commercial and no preset uses it.
+
+- **Cloning needs the transcript** of the reference recording. Without one, upstream would download a Whisper model, so the worker rejects the request. Upstream recommends 3 to 10 seconds of reference audio.
+- **Voice design accepts a fixed list, not free prose:** gender, age, pitch, whisper, and accents for English text. The worker picks clear matches from an English description, such as "elderly" or "baritone", and ignores the rest. A design request without a match fails and lists the options. Upstream trained this mode on Chinese and English only.
+- **Other instructions** are reduced the same way, with a warning. With reference audio only `whisper` is passed on, because the recording sets the identity.
+- **Pace** maps to the upstream `speed` value.
+- **Tags in the text:** `[laughter]`, `[sigh]` and similar tags, CMU phonemes such as `[B EY1 S]`, and Pinyin with tone numbers. There is no pause markup.
+- **Short lines** of one to two seconds are unreliable without reference audio.
+
+Install `omnivoice==0.2.1` with PyTorch and the studio into `<worker-venvs>/omnivoice`. Upstream recommends FP16.
+
+Sources: [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice/tree/e3c7218c3b4ed7271d712a47f88085bda802bada) and the revision pinned in `recipes/models.json`.
 
 ### Fish Audio Drama 3 (optional heavy acting tier)
 
