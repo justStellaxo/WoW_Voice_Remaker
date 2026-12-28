@@ -13,6 +13,7 @@ setup(
     package_data={
         "wow_voice_remaker._data.recipes": [
             "archetypes.json", "cookbook_presets.json", "models.json", "sample_pronunciations.json",
+            "speech_cultures.json",
         ],
         "wow_voice_remaker._data.fixtures.bakeoff_eval": [
             "entity_watchlist.json", "eval_corpus.json",

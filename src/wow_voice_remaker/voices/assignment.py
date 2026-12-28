@@ -1,10 +1,10 @@
-"""5-tier deterministic fallback voice assignment resolver."""
+"""Deterministic fallback voice assignment resolver with six precedence tiers."""
 
 from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +15,12 @@ from wow_voice_remaker.domain import (
     RemakerError,
     sha256_text,
     utc_now_iso,
+)
+from wow_voice_remaker.voices.cultures import (
+    ANY,
+    CultureCatalog,
+    CultureMatch,
+    load_project_catalog,
 )
 from wow_voice_remaker.voices.registry import VoiceRegistry
 
@@ -52,7 +58,7 @@ class AssignmentResolutionError(RemakerError, LookupError):
 
 @dataclass(frozen=True, slots=True)
 class AssignmentResolution:
-    """Explainable result of resolving an NPC or speaker through the 5-tier hierarchy."""
+    """Explainable result of resolving an NPC or speaker through the precedence tiers."""
 
     npc_id: str
     speaker_key: str
@@ -143,7 +149,64 @@ def _normalize_scope_key(scope_type: AssignmentScope, scope_key: str) -> str:
             for part, normalize in zip(parts, normalizers, strict=True)
         ]
         return ":".join(norm_parts)
+    if scope_type == AssignmentScope.CULTURE:
+        parts = [p.strip().lower() for p in stripped.split(":")]
+        if len(parts) == 2:
+            parts += [ANY, ANY]
+        if len(parts) != 4 or not all(parts):
+            raise ValueError(
+                "culture scope_key must be '{culture}:{sex}' or "
+                f"'{{culture}}:{{sex}}:{{age_band}}:{{role}}', got {scope_key!r}"
+            )
+        sex = normalize_sex(parts[1])
+        if sex not in ("male", "female", "neutral"):
+            raise ValueError(f"culture scope_key needs male, female or neutral, got {scope_key!r}")
+        rest = [
+            ANY if part in _WILDCARDS else (_normalize_token(part) or part) for part in parts[2:]
+        ]
+        return ":".join((parts[0], sex, *rest))
     return stripped.lower()
+
+
+# The catalog with its rules by culture and sex: (age band, role, rule).
+_CultureIndex = tuple[CultureCatalog, dict[tuple[str, str], list[tuple[str, str, dict[str, Any]]]]]
+
+
+def culture_rule_id(project_id: str, voice_id: str, role: str) -> str:
+    """Name a catalog rule so that seeding again finds it, even after its voice changed."""
+    return f"{project_id}/culture/{voice_id}/{role}"
+
+
+def npc_places(npc: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the zones and the more precise subzones recorded for an NPC."""
+    try:
+        zones = json.loads(npc.get("zones_json") or "[]")
+    except json.JSONDecodeError:
+        zones = []
+    meta = _parse_json_dict(npc.get("factual_meta_json"))
+    listed = meta.get("subzones")
+    subzones = [meta.get("subzone"), *(listed if isinstance(listed, list) else ())]
+
+    def names(values: Any) -> tuple[str, ...]:
+        if not isinstance(values, list):
+            return ()
+        return tuple(sorted({v.strip() for v in values if isinstance(v, str) and v.strip()}))
+
+    return names(zones), names(subzones)
+
+
+def identify_culture(catalog: CultureCatalog, npc: Mapping[str, Any]) -> CultureMatch:
+    """Derive the speech culture from the facts stored for an NPC row."""
+    if str(npc["entity_type"]) != "creature":
+        return CultureMatch(None, "not_a_creature", "objects and items are read by the narrator")
+    zones, subzones = npc_places(npc)
+    return catalog.identify(
+        race=normalize_race(npc.get("race")),
+        faction=npc.get("faction"),
+        zones=zones,
+        subzones=subzones,
+        npc_key=f"{npc['entity_type']}:{npc['entity_id']}",
+    )
 
 
 def _parse_json_dict(raw: Any) -> dict[str, Any]:
@@ -217,7 +280,7 @@ def _match_archetype_specificity(
 
 
 class AssignmentResolver:
-    """Deterministic 5-tier fallback resolver for NPC and utterance voice assignment."""
+    """Deterministic fallback resolver for NPC and utterance voice assignment."""
 
     def __init__(self, db: ProjectDatabase) -> None:
         self.db = db
@@ -226,6 +289,7 @@ class AssignmentResolver:
         self._npcs: dict[str, dict[str, Any]] = {}
         self._rules: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
         self._lineages: dict[str, tuple[dict[str, Any], list[str]]] = {}
+        self._culture_index: _CultureIndex | None = None
 
     def for_batch(self, project_id: str) -> AssignmentResolver:
         """Return a short-lived reader for one pass. Never cache across workspace edits."""
@@ -238,8 +302,8 @@ class AssignmentResolver:
             reader._rules.setdefault((scope, None), []).append(rule)
         rows = self.db.fetchall(
             """
-            SELECT id, game_flavor, entity_type, entity_id, name, race, sex,
-                   factual_meta_json, inferred_brief_json
+            SELECT id, game_flavor, entity_type, entity_id, name, race, sex, faction,
+                   zones_json, factual_meta_json, inferred_brief_json
             FROM npc WHERE project_id = ?
             ORDER BY game_flavor, entity_type, entity_id, locale, id
             """,
@@ -349,6 +413,14 @@ class AssignmentResolver:
             ),
         )
 
+    def _lineage(self, profile_id: str) -> tuple[dict[str, Any], list[str]]:
+        cached = self._lineages.get(profile_id)
+        if cached is None:
+            cached = self.registry.trace_replacement_lineage(profile_id)
+            if self._batch_project is not None:
+                self._lineages[profile_id] = cached
+        return cached
+
     def _build_resolution(
         self,
         *,
@@ -359,12 +431,7 @@ class AssignmentResolver:
         match_detail: str,
     ) -> AssignmentResolution:
         original_profile_id = str(rule["voice_profile_id"])
-        cached = self._lineages.get(original_profile_id)
-        if cached is None:
-            cached = self.registry.trace_replacement_lineage(original_profile_id)
-            if self._batch_project is not None:
-                self._lineages[original_profile_id] = cached
-        terminal_profile, lineage = cached
+        terminal_profile, lineage = self._lineage(original_profile_id)
         resolved_profile_id = str(terminal_profile["id"])
 
         explanation_parts = [
@@ -432,8 +499,83 @@ class AssignmentResolver:
             )
         return [dict(r) for r in rows]
 
+    def _culture_rules(self, project_id: str) -> _CultureIndex | None:
+        """Read the catalog only for projects that cast by culture."""
+        if self._culture_index is not None:
+            return self._culture_index
+        rules = self._fetch_active_rules_by_scope(project_id, AssignmentScope.CULTURE)
+        if not rules:
+            return None
+        grouped: dict[tuple[str, str], list[tuple[str, str, dict[str, Any]]]] = {}
+        for rule in rules:
+            culture_id, sex, age_band, role = str(rule["scope_key"]).split(":")
+            grouped.setdefault((culture_id, sex), []).append((age_band, role, rule))
+        index = (load_project_catalog(self.db.db_path), grouped)
+        if self._batch_project is not None:
+            self._culture_index = index
+        return index
+
+    def _pick_culture_rule(
+        self,
+        project_id: str,
+        npc: Mapping[str, Any],
+        *,
+        speaker_key: str,
+        sex: str | None,
+        age_band: str | None,
+        role: str | None,
+    ) -> tuple[dict[str, Any], str] | None:
+        """Choose a voice of the speaker's culture, or of the nearest more general one."""
+        index = self._culture_rules(project_id)
+        if index is None:
+            return None
+        catalog, rules = index
+        match = identify_culture(catalog, npc)
+        if match.culture_id is None:
+            return None
+
+        roles = catalog.roles_for(role)
+        wanted_sexes = (sex, "neutral") if sex in ("male", "female") else ("neutral",)
+        for culture_id in catalog.chain(match.culture_id):
+            for wanted in wanted_sexes:
+                ranked: dict[tuple[int, int], list[dict[str, Any]]] = {}
+                for rule_age, rule_role, rule in rules.get((culture_id, wanted), ()):
+                    if rule_age not in (ANY, age_band) or rule_role not in (ANY, *roles):
+                        continue
+                    # A voice of the wrong age is more noticeable than one of another trade.
+                    rank = (
+                        int(rule_age == ANY),
+                        len(roles) if rule_role == ANY else roles.index(rule_role),
+                    )
+                    ranked.setdefault(rank, []).append(rule)
+                for rank in sorted(ranked):
+                    # Leave out rejected voices while the group still has others.
+                    usable = [
+                        rule for rule in ranked[rank]
+                        if self._lineage(str(rule["voice_profile_id"]))[0]["status"]
+                        != ProfileStatus.RETIRED.value
+                    ]
+                    if not usable:
+                        continue
+                    winner = min(usable, key=lambda rule: (
+                        int(rule["priority"]),
+                        sha256_text(
+                            f"{speaker_key}:{str(rule['id']).removeprefix(project_id + '/')}"
+                        ),
+                    ))
+                    detail = (
+                        f"culture {match.culture_id!r} because {match.explanation} "
+                        f"(sex={sex}, age_band={age_band}, role={role})"
+                    )
+                    if culture_id != match.culture_id:
+                        detail += f"; no voice there yet, using {culture_id!r}"
+                    if wanted != sex:
+                        detail += "; using the voice for speakers without a known or matching sex"
+                    return winner, detail
+        return None
+
     def resolve_npc(self, project_id: str, npc_id: str) -> AssignmentResolution:
-        """Resolve an NPC strictly through the 5-tier deterministic fallback hierarchy."""
+        """Resolve an NPC through the precedence tiers in strict order."""
         if self._batch_project == project_id:
             npc_row = self._npcs.get(npc_id)
         else:
@@ -494,7 +636,20 @@ class AssignmentResolver:
             inferred_brief.get("role")
         )
 
-        # Tier 3: archetype ({race}:{sex}:{age_band}:{role} + partial wildcards)
+        # Tier 3: speech culture, only in projects that have culture rules
+        cultural = self._pick_culture_rule(
+            project_id, npc, speaker_key=speaker_key, sex=sex, age_band=age_band, role=role
+        )
+        if cultural is not None:
+            return self._build_resolution(
+                npc_id=npc_id,
+                speaker_key=speaker_key,
+                winning_scope=AssignmentScope.CULTURE,
+                rule=cultural[0],
+                match_detail=cultural[1],
+            )
+
+        # Tier 4: archetype ({race}:{sex}:{age_band}:{role} + partial wildcards)
         archetype_rules = self._fetch_active_rules_by_scope(
             project_id, AssignmentScope.ARCHETYPE
         )
@@ -541,7 +696,7 @@ class AssignmentResolver:
                     ),
                 )
 
-        # Tier 4: race_sex_baseline ({race}:{sex})
+        # Tier 5: race_sex_baseline ({race}:{sex})
         if race and sex:
             baseline_key = f"{race}:{sex}"
             baseline_rules = self._fetch_active_rules_by_scope(
@@ -557,7 +712,7 @@ class AssignmentResolver:
                     match_detail=f"fell back to race_sex_baseline {baseline_key!r}",
                 )
 
-        # Tier 5: narrator
+        # Tier 6: narrator
         narrator_rules = self._fetch_active_rules_by_scope(
             project_id, AssignmentScope.NARRATOR, "narrator"
         )

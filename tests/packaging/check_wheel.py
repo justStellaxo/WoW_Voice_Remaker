@@ -44,6 +44,7 @@ def main() -> None:
             "recipes/archetypes.json",
             "recipes/cookbook_presets.json",
             "recipes/sample_pronunciations.json",
+            "recipes/speech_cultures.json",
         }
         files = {path.relative_to(assets).as_posix() for path in assets.rglob("*.json")}
         assert files == expected, files ^ expected

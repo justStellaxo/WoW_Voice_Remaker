@@ -22,6 +22,7 @@ extraResources:
       - "cookbook_presets.json"
       - "models.json"
       - "sample_pronunciations.json"
+      - "speech_cultures.json"
   - from: "../fixtures"
     to: "backend/fixtures"
     filter:

@@ -80,6 +80,7 @@ class CreationMethod(StrEnum):
 class AssignmentScope(StrEnum):
     EXACT_NPC = "exact_npc"
     NAMED_OVERRIDE = "named_override"
+    CULTURE = "culture"
     ARCHETYPE = "archetype"
     RACE_SEX_BASELINE = "race_sex_baseline"
     NARRATOR = "narrator"

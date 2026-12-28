@@ -1,4 +1,4 @@
-"""Voice registry, fantasy archetype catalog, 5-tier assignment resolver, and invalidation."""
+"""Voice registry, archetype and speech culture catalogs, voice assignment, and invalidation."""
 
 from wow_voice_remaker.voices.assignment import (
     AssignmentResolution,

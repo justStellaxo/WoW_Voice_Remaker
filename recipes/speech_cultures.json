@@ -1,0 +1,4725 @@
+{
+  "schema_version": "1.0",
+  "policy_note": "Original voice designs. Real-world accents are described in words, with respect, and never by naming a performer or an existing character. Race, faction and place names are only used to match speakers.",
+  "role_groups": {
+    "martial": [
+      "guard",
+      "soldier",
+      "warrior",
+      "scout",
+      "military_commander",
+      "commander",
+      "captain",
+      "sentinel",
+      "marshal",
+      "grunt",
+      "officer",
+      "hunter",
+      "ranger",
+      "paladin"
+    ],
+    "trade": [
+      "merchant",
+      "vendor",
+      "innkeeper",
+      "blacksmith",
+      "tinker",
+      "trainer",
+      "banker",
+      "auctioneer",
+      "cook",
+      "trader",
+      "farmer",
+      "crafter",
+      "tailor",
+      "flight_master"
+    ]
+  },
+  "cultures": [
+    {
+      "id": "human",
+      "name": "Human",
+      "match": {
+        "races": [
+          "human"
+        ]
+      },
+      "accent": "A neutral American English accent with clear, full vowels.",
+      "accent_strength": "light",
+      "rhythm": "Steady storybook pacing with a sincere, heroic tone and short pauses between thoughts.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Earnest and direct. Asks for help plainly and thanks people for it. Fallback for humans without a known home.",
+      "phrases": [
+        "Greetings",
+        "Well met",
+        "Light be with you"
+      ],
+      "avoid": "Modern casual slang, a newsreader tone, or a put-on medieval British voice.",
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841",
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626"
+        ],
+        "note": "Players hear American English. No official statement found."
+      },
+      "voices": [
+        {
+          "id": "human.male_1",
+          "name": "Wayside Traveler",
+          "sex": "male",
+          "character": "An adult man with a warm mid-range voice, light grain and an open, trustworthy tone."
+        },
+        {
+          "id": "human.male_2",
+          "name": "Tired Courier",
+          "sex": "male",
+          "character": "An adult man in his thirties with a slightly dry tenor voice, alert and quick to the point."
+        },
+        {
+          "id": "human.female_1",
+          "name": "Camp Quartermaster",
+          "sex": "female",
+          "character": "An adult woman with a firm, clear mid-range voice and a practical, friendly tone."
+        },
+        {
+          "id": "human.female_2",
+          "name": "Road Healer",
+          "sex": "female",
+          "character": "An adult woman with a soft, warm voice, calm and attentive, with a hint of worry."
+        }
+      ]
+    },
+    {
+      "id": "human.stormwind",
+      "name": "Human, Stormwind and Elwynn",
+      "parent": "human",
+      "match": {
+        "home_factions": [
+          "Stormwind",
+          "Stormwind City"
+        ],
+        "factions": [
+          "Stormwind City Guard",
+          "SI:7"
+        ],
+        "zones": [
+          "Stormwind City",
+          "Stormwind",
+          "Elwynn Forest",
+          "The Stockade"
+        ],
+        "subzones": [
+          "Goldshire",
+          "Northshire",
+          "Northshire Valley",
+          "Northshire Abbey",
+          "Eastvale Logging Camp",
+          "Cathedral of Light",
+          "Trade District",
+          "Old Town"
+        ]
+      },
+      "accent": "A clear, neutral American English accent with carefully finished consonants.",
+      "accent_strength": "light",
+      "rhythm": "Upright, even pacing with the confidence of a proud capital and a small lift on names and titles.",
+      "pace": "measured",
+      "manner": "Polite, loyal and orderly. Soldiers sound drilled, townsfolk sound busy but kind.",
+      "phrases": [
+        "For the Alliance",
+        "King's honor, friend",
+        "Light be with you"
+      ],
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "One forum reply names Stormwind among the American-sounding kingdoms. The civic tone is our design."
+      },
+      "voices": [
+        {
+          "id": "human.stormwind.male_1",
+          "name": "City Clerk",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a bright, tidy tenor voice, courteous and a little hurried."
+        },
+        {
+          "id": "human.stormwind.male_2",
+          "name": "Canal Craftsman",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a solid mid-low voice, slightly husky, good-natured and practical."
+        },
+        {
+          "id": "human.stormwind.male_3",
+          "name": "Abbey Brother",
+          "sex": "male",
+          "character": "An adult man with a gentle, rounded baritone voice, patient and reassuring."
+        },
+        {
+          "id": "human.stormwind.male_martial",
+          "name": "Gate Sergeant",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a deep, chesty voice that carries across a courtyard, disciplined and alert."
+        },
+        {
+          "id": "human.stormwind.male_trade",
+          "name": "Market Crier",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a hearty, bright baritone voice and a welcoming smile in the tone."
+        },
+        {
+          "id": "human.stormwind.male_elder",
+          "name": "Retired Knight",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a weathered low voice, slightly thin at the edges, dignified and kind."
+        },
+        {
+          "id": "human.stormwind.male_young",
+          "name": "Stable Boy",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a light, eager voice, a little breathless and very polite."
+        },
+        {
+          "id": "human.stormwind.female_1",
+          "name": "Archive Keeper",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a clear, composed mid-range voice, precise and polite."
+        },
+        {
+          "id": "human.stormwind.female_2",
+          "name": "Harbor Seamstress",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a warm, slightly husky voice, chatty and down to earth."
+        },
+        {
+          "id": "human.stormwind.female_3",
+          "name": "Cathedral Sister",
+          "sex": "female",
+          "character": "An adult woman with a smooth, low-lit alto voice, serene and compassionate."
+        },
+        {
+          "id": "human.stormwind.female_martial",
+          "name": "Watch Captain",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a strong, low alto voice, clipped commands and unshakable composure."
+        },
+        {
+          "id": "human.stormwind.female_trade",
+          "name": "Tavern Hostess",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a round, cheerful voice and an easy laugh just under the words."
+        },
+        {
+          "id": "human.stormwind.female_elder",
+          "name": "Court Widow",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a fine, slightly trembling voice, gracious and sharp-minded."
+        },
+        {
+          "id": "human.stormwind.female_young",
+          "name": "Apprentice Messenger",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a bright, quick voice, curious and full of energy."
+        }
+      ]
+    },
+    {
+      "id": "human.westfall",
+      "name": "Human, Westfall and Redridge countryside",
+      "parent": "human",
+      "match": {
+        "factions": [
+          "The People's Militia",
+          "People's Militia"
+        ],
+        "zones": [
+          "Westfall",
+          "Redridge Mountains"
+        ],
+        "subzones": [
+          "Sentinel Hill",
+          "Saldean's Farm",
+          "Furlbrow's Pumpkin Farm",
+          "Lakeshire",
+          "Lake Everstill"
+        ]
+      },
+      "accent": "A rural American English accent with relaxed, slightly drawn-out vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Unhurried and plain, with words left to settle and sentences that trail off tiredly.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Hardworking farmers and fishers short on luck. Dry humor, few big words, honest worry about home and harvest.",
+      "phrases": [
+        "folks",
+        "I reckon",
+        "much obliged"
+      ],
+      "avoid": "A comic hillbilly voice, or making country people sound slow-witted.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626"
+        ],
+        "note": "No source on Westfall or Redridge speech. The rural color follows the farmland setting."
+      },
+      "voices": [
+        {
+          "id": "human.westfall.male_1",
+          "name": "Drought Farmer",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a dry, sun-worn mid-low voice, tired but stubbornly hopeful."
+        },
+        {
+          "id": "human.westfall.male_2",
+          "name": "Lake Fisherman",
+          "sex": "male",
+          "character": "An adult man with a mellow, slightly hoarse voice, slow to anger and fond of a tale."
+        },
+        {
+          "id": "human.westfall.female_1",
+          "name": "Homestead Mother",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a sturdy, slightly rough alto voice, caring and out of patience with trouble."
+        },
+        {
+          "id": "human.westfall.female_2",
+          "name": "Bridge Town Baker",
+          "sex": "female",
+          "character": "An adult woman with a warm, plain mid-range voice, neighborly and concerned."
+        },
+        {
+          "id": "human.westfall.male_martial",
+          "name": "Militia Volunteer",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a gravelly low voice, no parade polish, steady and protective."
+        },
+        {
+          "id": "human.westfall.female_martial",
+          "name": "Fence Rider",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a firm, wind-roughened voice, watchful and plain-spoken."
+        },
+        {
+          "id": "human.westfall.male_elder",
+          "name": "Old Miller",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a creaky, kind voice that pauses for breath between thoughts."
+        },
+        {
+          "id": "human.westfall.female_elder",
+          "name": "Porch Grandmother",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a soft, crackling voice, blunt and affectionate."
+        }
+      ]
+    },
+    {
+      "id": "human.duskwood",
+      "name": "Human, Duskwood",
+      "parent": "human",
+      "match": {
+        "factions": [
+          "Night Watch",
+          "The Night Watch"
+        ],
+        "zones": [
+          "Duskwood"
+        ],
+        "subzones": [
+          "Darkshire",
+          "Raven Hill"
+        ]
+      },
+      "rhythm": "Hushed and careful, with wary pauses as if listening for something outside.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "breathy"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "breathy"
+        }
+      },
+      "manner": "People who bar their doors at dusk. Superstitious, guarded, grim humor, never at ease.",
+      "avoid": "Horror-host theatrics or constant whispering that hurts intelligibility.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626"
+        ],
+        "note": "Accent inherited from the kingdom. The hushed manner follows the haunted setting."
+      },
+      "voices": [
+        {
+          "id": "human.duskwood.male_1",
+          "name": "Lantern Keeper",
+          "sex": "male",
+          "character": "An adult man with a low, breathy voice, sleepless and suspicious."
+        },
+        {
+          "id": "human.duskwood.male_2",
+          "name": "Grave Digger",
+          "sex": "male",
+          "character": "An adult man with a hollow, slightly hoarse baritone voice, resigned and darkly amused."
+        },
+        {
+          "id": "human.duskwood.female_1",
+          "name": "Herb Widow",
+          "sex": "female",
+          "character": "An adult woman with a quiet, smoky mid-range voice, guarded and sorrowful."
+        },
+        {
+          "id": "human.duskwood.female_2",
+          "name": "Night Watcher",
+          "sex": "female",
+          "character": "An adult woman with a taut, low voice, quick to warn and slow to trust."
+        }
+      ]
+    },
+    {
+      "id": "human.lordaeron",
+      "name": "Human, Lordaeron and the northern refugees",
+      "parent": "human",
+      "match": {
+        "factions": [
+          "Scarlet Crusade",
+          "The Scarlet Crusade"
+        ],
+        "home_factions": [
+          "Lordaeron",
+          "Argent Dawn",
+          "Southshore"
+        ],
+        "zones": [
+          "Hillsbrad Foothills",
+          "Western Plaguelands",
+          "Eastern Plaguelands",
+          "Silverpine Forest",
+          "Tirisfal Glades",
+          "Scarlet Monastery",
+          "Stratholme"
+        ],
+        "subzones": [
+          "Southshore",
+          "Hearthglen",
+          "Light's Hope Chapel",
+          "Chillwind Camp",
+          "Tyr's Hand",
+          "Pyrewood Village"
+        ]
+      },
+      "accent": "A formal, slightly old-fashioned American English accent, close to stage speech.",
+      "accent_strength": "light",
+      "rhythm": "Grave and deliberate, with weight on the last words, like people who have buried a kingdom.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Proud, devout and grieving. Zealots harden into cold certainty, refugees into quiet duty.",
+      "phrases": [
+        "By the Light",
+        "the old kingdom"
+      ],
+      "avoid": "Constant shouting fanaticism, or a British royal voice.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626"
+        ],
+        "note": "A forum reply hears American English. The older, graver color is our design."
+      },
+      "voices": [
+        {
+          "id": "human.lordaeron.male_1",
+          "name": "Displaced Squire",
+          "sex": "male",
+          "character": "An adult man with a restrained, noble baritone voice, weary and dutiful."
+        },
+        {
+          "id": "human.lordaeron.male_2",
+          "name": "Zealous Preacher",
+          "sex": "male",
+          "character": "An adult man with an intense, resonant voice, controlled fervor and burning conviction."
+        },
+        {
+          "id": "human.lordaeron.female_1",
+          "name": "Chapel Defender",
+          "sex": "female",
+          "character": "An adult woman with a solemn, full alto voice, steadfast and quietly grieving."
+        },
+        {
+          "id": "human.lordaeron.female_2",
+          "name": "Refugee Teacher",
+          "sex": "female",
+          "character": "An adult woman with a careful, clear voice, educated and worn by loss."
+        },
+        {
+          "id": "human.lordaeron.male_elder",
+          "name": "Last Steward",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a frail but noble voice, slow and full of memory."
+        },
+        {
+          "id": "human.lordaeron.female_elder",
+          "name": "Plague Survivor",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a thin, steady voice, unafraid and matter-of-fact."
+        }
+      ]
+    },
+    {
+      "id": "human.alterac",
+      "name": "Human, Alterac and the Syndicate",
+      "parent": "human.lordaeron",
+      "match": {
+        "factions": [
+          "Syndicate",
+          "The Syndicate"
+        ],
+        "home_factions": [
+          "Alterac"
+        ],
+        "subzones": [
+          "Strahnbrad",
+          "Durnholde Keep",
+          "Ruins of Alterac"
+        ]
+      },
+      "accent": "A crisp, cold American English accent with sharp consonants.",
+      "rhythm": "Smooth and calculating, with a lazy, superior drawl at the end of sentences.",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Fallen nobles turned criminals. Sneering courtesy, threats spoken as favors.",
+      "avoid": "Cartoon villain laughter.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on Alterac speech. Based on the disgraced-nobility background."
+      },
+      "voices": [
+        {
+          "id": "human.alterac.male_1",
+          "name": "Disinherited Baron",
+          "sex": "male",
+          "character": "An adult man with a silky, cool tenor voice, contemptuous and controlled."
+        },
+        {
+          "id": "human.alterac.female_1",
+          "name": "Shadow Heiress",
+          "sex": "female",
+          "character": "An adult woman with a low, polished voice, amused and dangerous."
+        }
+      ]
+    },
+    {
+      "id": "human.dalaran",
+      "name": "Human, Dalaran and the Kirin Tor",
+      "parent": "human",
+      "match": {
+        "factions": [
+          "Kirin Tor",
+          "The Kirin Tor"
+        ],
+        "home_factions": [
+          "Dalaran"
+        ],
+        "zones": [
+          "Dalaran"
+        ],
+        "subzones": [
+          "Dalaran",
+          "Ambermill",
+          "Violet Citadel"
+        ]
+      },
+      "accent": "An educated, very precise American English accent with a slight mid-Atlantic polish.",
+      "accent_strength": "light",
+      "rhythm": "Flowing long sentences, exact emphasis on technical words and thoughtful half-pauses.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Scholars used to being right. Curious, a touch impatient, courteous even when condescending.",
+      "avoid": "A doddering wizard cliche.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626"
+        ],
+        "note": "A forum reply hears American English. The scholarly polish is our design."
+      },
+      "voices": [
+        {
+          "id": "human.dalaran.male_1",
+          "name": "Runic Lecturer",
+          "sex": "male",
+          "character": "An adult man with a light, articulate baritone voice, absorbed in thought and exact."
+        },
+        {
+          "id": "human.dalaran.male_elder",
+          "name": "Senior Archmage",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a smooth, deep voice, unhurried and quietly powerful."
+        },
+        {
+          "id": "human.dalaran.female_1",
+          "name": "Portal Scholar",
+          "sex": "female",
+          "character": "An adult woman with a cool, clear voice, quick-minded and composed."
+        },
+        {
+          "id": "human.dalaran.female_2",
+          "name": "Violet Archivist",
+          "sex": "female",
+          "character": "An adult woman with a velvety alto voice, inquisitive and faintly amused."
+        }
+      ]
+    },
+    {
+      "id": "human.stromgarde",
+      "name": "Human, Stromgarde and Arathi",
+      "parent": "human",
+      "match": {
+        "factions": [
+          "The League of Arathor",
+          "League of Arathor"
+        ],
+        "home_factions": [
+          "Stromgarde"
+        ],
+        "zones": [
+          "Arathi Highlands",
+          "Arathi Basin"
+        ],
+        "subzones": [
+          "Stromgarde Keep",
+          "Refuge Pointe",
+          "Thoradin's Wall"
+        ]
+      },
+      "accent": "A blunt northern American English accent with hard consonants and short vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Heavy, marching rhythm with short sentences and firm stops.",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Descendants of warrior kings. Proud, scarred, contemptuous of softness.",
+      "avoid": "A Viking or Scottish imitation. The Scottish color belongs to the dwarves.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://us.forums.blizzard.com/en/wow/t/warcraft-linguistics/1334626"
+        ],
+        "note": "A forum reply hears American English. The hard martial rhythm is our design."
+      },
+      "voices": [
+        {
+          "id": "human.stromgarde.male_1",
+          "name": "Highland Swordsman",
+          "sex": "male",
+          "character": "An adult man with a broad, rough bass voice, blunt and unyielding."
+        },
+        {
+          "id": "human.stromgarde.male_2",
+          "name": "Border Scout",
+          "sex": "male",
+          "character": "An adult man with a lean, gritty mid-range voice, terse and watchful."
+        },
+        {
+          "id": "human.stromgarde.female_1",
+          "name": "Shield Matron",
+          "sex": "female",
+          "character": "An adult woman with a strong, rough-edged alto voice, proud and commanding."
+        },
+        {
+          "id": "human.stromgarde.female_2",
+          "name": "Highland Courier",
+          "sex": "female",
+          "character": "An adult woman with a tough, direct mid-range voice, impatient and brave."
+        }
+      ]
+    },
+    {
+      "id": "human.kul_tiras",
+      "name": "Human, Theramore and Kul Tiras",
+      "parent": "human",
+      "match": {
+        "factions": [
+          "Theramore",
+          "Kul Tiras"
+        ],
+        "zones": [
+          "Dustwallow Marsh"
+        ],
+        "subzones": [
+          "Theramore Isle",
+          "Theramore",
+          "Tiragarde Keep",
+          "Northwatch Hold"
+        ]
+      },
+      "accent": "A West Country English accent with pronounced r sounds and broad, rounded vowels.",
+      "accent_strength": "medium",
+      "rhythm": "A rolling, seafaring sway with relaxed phrasing and firm endings.",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Sailors and marines. Salty, dutiful, homesick, fond of ship words.",
+      "phrases": [
+        "aye",
+        "fair winds",
+        "aboard"
+      ],
+      "avoid": "A theme-park pirate voice. These are disciplined seafarers.",
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841",
+          "https://warcraft.wiki.gg/wiki/Kul_Tiran"
+        ],
+        "note": "The wiki only says they have a specific accent; players name the West Country. Classic itself used plain American voices in Theramore."
+      },
+      "voices": [
+        {
+          "id": "human.kul_tiras.male_1",
+          "name": "Harbor Marine",
+          "sex": "male",
+          "character": "An adult man with a broad, weathered baritone voice, steady and good-humored."
+        },
+        {
+          "id": "human.kul_tiras.male_2",
+          "name": "Ship's Carpenter",
+          "sex": "male",
+          "character": "An adult man with a gruff, low voice, patient and practical."
+        },
+        {
+          "id": "human.kul_tiras.female_1",
+          "name": "Dock Mistress",
+          "sex": "female",
+          "character": "An adult woman with a robust, ringing alto voice, brisk and fair."
+        },
+        {
+          "id": "human.kul_tiras.female_2",
+          "name": "Chart Maker",
+          "sex": "female",
+          "character": "An adult woman with a clear, slightly husky voice, thoughtful and precise."
+        }
+      ]
+    },
+    {
+      "id": "human.defias",
+      "name": "Human, Defias Brotherhood",
+      "parent": "human.westfall",
+      "match": {
+        "factions": [
+          "Defias Brotherhood",
+          "Defias",
+          "The Defias Brotherhood"
+        ],
+        "zones": [
+          "The Deadmines",
+          "Deadmines"
+        ],
+        "subzones": [
+          "Moonbrook"
+        ]
+      },
+      "accent": "A rough, working-class American English accent with swallowed word endings.",
+      "rhythm": "Low and quick, muttered through the teeth, with sudden sharp threats.",
+      "pace": "brisk",
+      "manner": "Betrayed workers turned outlaws. Bitter, mocking, loyal to each other.",
+      "avoid": "Comic thug voices. Their anger has a reason.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Defias_Brotherhood"
+        ],
+        "note": "The page says nothing about speech. Based on the background as cheated stonemasons."
+      },
+      "voices": [
+        {
+          "id": "human.defias.male_1",
+          "name": "Masked Mason",
+          "sex": "male",
+          "character": "An adult man with a scratchy, low voice, resentful and menacing."
+        },
+        {
+          "id": "human.defias.male_2",
+          "name": "Tunnel Lookout",
+          "sex": "male",
+          "character": "An adult man with a thin, nervous tenor voice, sneering and restless."
+        },
+        {
+          "id": "human.defias.female_1",
+          "name": "Red Scarf Courier",
+          "sex": "female",
+          "character": "An adult woman with a sharp, smoky voice, mocking and quick."
+        }
+      ]
+    },
+    {
+      "id": "human.pirate",
+      "name": "Human, pirates and buccaneers",
+      "parent": "human.kul_tiras",
+      "match": {
+        "factions": [
+          "Bloodsail Buccaneers",
+          "Southsea Freebooters",
+          "Blackwater Raiders",
+          "Bloodsail",
+          "Southsea Pirates"
+        ],
+        "subzones": [
+          "Lost Rigger Cove",
+          "Steamwheedle Port"
+        ]
+      },
+      "accent": "A salty West Country English accent with strongly rolled r sounds.",
+      "accent_strength": "strong",
+      "rhythm": "Swaggering, uneven rhythm with drawn-out vowels and rough laughter between phrases.",
+      "manner": "Boastful, greedy and theatrical. The one human group that may enjoy the pirate cliche a little.",
+      "phrases": [
+        "arr",
+        "matey",
+        "ye"
+      ],
+      "avoid": "So much growl that words get lost.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "Follows stage pirate tradition and the seafaring accent of Kul Tiras."
+      },
+      "voices": [
+        {
+          "id": "human.pirate.male_1",
+          "name": "Boarding Mate",
+          "sex": "male",
+          "character": "An adult man with a rasping, booming voice, boastful and half drunk."
+        },
+        {
+          "id": "human.pirate.female_1",
+          "name": "Corsair Captain",
+          "sex": "female",
+          "character": "An adult woman with a husky, daring voice, commanding and amused."
+        }
+      ]
+    },
+    {
+      "id": "human.gilneas",
+      "name": "Human, Gilneas",
+      "parent": "human",
+      "match": {
+        "home_factions": [
+          "Gilneas"
+        ],
+        "zones": [
+          "Gilneas"
+        ],
+        "subzones": [
+          "Greymane Wall"
+        ]
+      },
+      "accent": "A southern British English accent in the style of an early nineteenth century drama.",
+      "accent_strength": "strong",
+      "rhythm": "Crisp and formal, with dry understatement and tightly held emotion.",
+      "manner": "Isolated, proud and mistrustful. Manners first, then teeth.",
+      "avoid": "A comic Cockney voice for everyone.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Gilnean",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki ties clothing, buildings and accents to the Regency era. Barely present in the old world."
+      },
+      "voices": [
+        {
+          "id": "human.gilneas.male_1",
+          "name": "Walled Lord",
+          "sex": "male",
+          "character": "An adult man with a dark, refined baritone voice, dry and reserved."
+        },
+        {
+          "id": "human.gilneas.female_1",
+          "name": "Moorland Lady",
+          "sex": "female",
+          "character": "An adult woman with a cool, elegant voice, proud and quietly fierce."
+        }
+      ]
+    },
+    {
+      "id": "dwarf",
+      "name": "Dwarf, Ironforge and Khaz Modan",
+      "match": {
+        "races": [
+          "dwarf"
+        ],
+        "home_factions": [
+          "Ironforge",
+          "Bronzebeard Clan"
+        ],
+        "factions": [
+          "Explorers' League",
+          "Stormpike Guard"
+        ],
+        "zones": [
+          "Ironforge",
+          "Dun Morogh",
+          "Loch Modan",
+          "Wetlands"
+        ],
+        "subzones": [
+          "Kharanos",
+          "Thelsamar",
+          "Coldridge Valley",
+          "Menethil Harbor",
+          "Anvilmar"
+        ]
+      },
+      "accent": "A strong Scottish English accent with tapped and rolled r sounds and short, solid vowels.",
+      "accent_strength": "strong",
+      "rhythm": "Hearty and bouncing, with punchy stresses and a warm growl at the end of phrases.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Warm, stubborn and loud. Speaks of stone, ale, craft and kin. Swears by the beard.",
+      "phrases": [
+        "aye",
+        "ye",
+        "yer",
+        "lad",
+        "lass",
+        "by my beard"
+      ],
+      "avoid": "A drunken joke voice, an Irish mix, or mumbling that hides the words.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Dwarf",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki states that all dwarves in the game speak with Scottish accents. Some Scottish players dislike how exaggerated it is."
+      },
+      "voices": [
+        {
+          "id": "dwarf.male_1",
+          "name": "Hall Mason",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a deep, gravelly voice and a broad chest, jovial and stubborn."
+        },
+        {
+          "id": "dwarf.male_2",
+          "name": "Cask Roller",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a rough, rumbling baritone voice, merry and loud."
+        },
+        {
+          "id": "dwarf.male_3",
+          "name": "Rune Reader",
+          "sex": "male",
+          "character": "An adult man with a thick mid-low voice, thoughtful and proud of his learning."
+        },
+        {
+          "id": "dwarf.male_martial",
+          "name": "Mountain Guard",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a hard, booming bass voice, gruff and dependable."
+        },
+        {
+          "id": "dwarf.male_trade",
+          "name": "Forge Merchant",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a hoarse, hearty voice, haggling with a grin."
+        },
+        {
+          "id": "dwarf.male_elder",
+          "name": "Old Prospector",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a cracked, grainy low voice, full of stories and stubborn pride."
+        },
+        {
+          "id": "dwarf.male_young",
+          "name": "Anvil Apprentice",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a sturdy, bright tenor voice, eager to prove himself."
+        },
+        {
+          "id": "dwarf.female_1",
+          "name": "Brewhouse Keeper",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a full, slightly rough alto voice, jolly and firm."
+        },
+        {
+          "id": "dwarf.female_2",
+          "name": "Tunnel Surveyor",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a strong mid-range voice, brisk and matter-of-fact."
+        },
+        {
+          "id": "dwarf.female_3",
+          "name": "Hearth Healer",
+          "sex": "female",
+          "character": "An adult woman with a warm, husky voice, motherly and blunt."
+        },
+        {
+          "id": "dwarf.female_martial",
+          "name": "Rifle Sergeant",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a tough, ringing alto voice, fearless and commanding."
+        },
+        {
+          "id": "dwarf.female_trade",
+          "name": "Gem Cutter",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a lively, throaty voice, shrewd and friendly."
+        },
+        {
+          "id": "dwarf.female_elder",
+          "name": "Clan Grandmother",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a gruff, crackling voice, loving and impossible to argue with."
+        },
+        {
+          "id": "dwarf.female_young",
+          "name": "Mine Runner",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a bright, hearty voice, cheeky and tireless."
+        }
+      ]
+    },
+    {
+      "id": "dwarf.wildhammer",
+      "name": "Dwarf, Wildhammer",
+      "parent": "dwarf",
+      "match": {
+        "factions": [
+          "Wildhammer Clan",
+          "Wildhammer"
+        ],
+        "zones": [
+          "The Hinterlands",
+          "Hinterlands"
+        ],
+        "subzones": [
+          "Aerie Peak"
+        ],
+        "races": [
+          "wildhammer_dwarf"
+        ]
+      },
+      "accent": "A Highland Scottish English accent, lighter and more melodic than in the mountain halls.",
+      "rhythm": "Free and sweeping, with rising phrases as if calling across the wind.",
+      "manner": "Gryphon riders. Wild courage, blunt honesty, feathers and storms instead of stone and beer.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Dwarf",
+          "https://warcraft.wiki.gg/wiki/Wildhammer_clan"
+        ],
+        "note": "Scottish is covered by the general statement about dwarves. The Highland color is our way to set them apart."
+      },
+      "voices": [
+        {
+          "id": "dwarf.wildhammer.male_1",
+          "name": "Gryphon Tamer",
+          "sex": "male",
+          "character": "An adult man with a rough, open-throated baritone voice, bold and wind-worn."
+        },
+        {
+          "id": "dwarf.wildhammer.male_2",
+          "name": "Aerie Storyteller",
+          "sex": "male",
+          "character": "An adult man with a ringing, grainy voice, passionate and proud."
+        },
+        {
+          "id": "dwarf.wildhammer.female_1",
+          "name": "Sky Rider",
+          "sex": "female",
+          "character": "An adult woman with a wild, bright alto voice, daring and laughing at danger."
+        },
+        {
+          "id": "dwarf.wildhammer.female_2",
+          "name": "Totem Carver",
+          "sex": "female",
+          "character": "An adult woman with an earthy, low voice, frank and calm."
+        }
+      ]
+    },
+    {
+      "id": "dwarf.dark_iron",
+      "name": "Dwarf, Dark Iron",
+      "parent": "dwarf",
+      "match": {
+        "factions": [
+          "Dark Iron Dwarves",
+          "Dark Iron",
+          "Dark Iron Clan",
+          "Thorium Brotherhood"
+        ],
+        "zones": [
+          "Blackrock Depths"
+        ],
+        "subzones": [
+          "Shadowforge City",
+          "Thorium Point"
+        ],
+        "races": [
+          "dark_iron_dwarf"
+        ]
+      },
+      "accent": "A harsh, low Scottish English accent with grinding consonants.",
+      "rhythm": "Slow, pressed and smoldering, each word bitten off like hot metal.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Bitter, secretive and proud. Contempt for other clans, dark respect for fire and craft.",
+      "phrases": [
+        "fire take you",
+        "surface folk"
+      ],
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Dwarf",
+          "https://warcraft.wiki.gg/wiki/Dark_Iron_dwarf"
+        ],
+        "note": "Scottish is covered by the general statement about dwarves. The jagged tone picks up how their rune language is described."
+      },
+      "voices": [
+        {
+          "id": "dwarf.dark_iron.male_1",
+          "name": "Slag Overseer",
+          "sex": "male",
+          "character": "An adult man with a scorched, very low voice, scornful and cold."
+        },
+        {
+          "id": "dwarf.dark_iron.male_2",
+          "name": "Shadowforge Smith",
+          "sex": "male",
+          "character": "An adult man with a dry, grinding baritone voice, obsessive and proud."
+        },
+        {
+          "id": "dwarf.dark_iron.female_1",
+          "name": "Ember Priestess",
+          "sex": "female",
+          "character": "An adult woman with a dark, smoky voice, fervent and threatening."
+        },
+        {
+          "id": "dwarf.dark_iron.female_2",
+          "name": "Furnace Trader",
+          "sex": "female",
+          "character": "An adult woman with a raspy low voice, suspicious and sharp."
+        }
+      ]
+    },
+    {
+      "id": "gnome",
+      "name": "Gnome",
+      "match": {
+        "races": [
+          "gnome"
+        ],
+        "home_factions": [
+          "Gnomeregan",
+          "Gnomeregan Exiles"
+        ],
+        "subzones": [
+          "Tinker Town"
+        ]
+      },
+      "accent": "An inland northern American English accent with bright, nasal vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Very quick and hopping, ideas tumbling over each other, with precise technical words.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "high",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Cheerful inventors. Interrupt themselves, explain too much, treat explosions as progress.",
+      "phrases": [
+        "Eureka",
+        "theoretically",
+        "good for what ails you"
+      ],
+      "avoid": "A sped-up chipmunk effect or a toddler voice. Gnomes are adults.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Gnome",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki names an Inland Northern American English accent."
+      },
+      "voices": [
+        {
+          "id": "gnome.male_1",
+          "name": "Gear Theorist",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man of small stature with a high, reedy voice, brilliant and distracted."
+        },
+        {
+          "id": "gnome.male_2",
+          "name": "Boiler Inspector",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a light, slightly scratchy tenor voice, fussy and proud."
+        },
+        {
+          "id": "gnome.male_3",
+          "name": "Optics Tinkerer",
+          "sex": "male",
+          "character": "An adult man with a bright, bubbly voice, optimistic and scatterbrained."
+        },
+        {
+          "id": "gnome.male_martial",
+          "name": "Tram Patrolman",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a tight, nasal tenor voice, overly official and brave."
+        },
+        {
+          "id": "gnome.male_trade",
+          "name": "Gadget Seller",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a snappy, high voice, full of sales enthusiasm."
+        },
+        {
+          "id": "gnome.male_elder",
+          "name": "Professor Emeritus",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a thin, high, crackling voice, quick-witted and forgetful."
+        },
+        {
+          "id": "gnome.male_young",
+          "name": "Workshop Intern",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a piping, excited voice, tripping over his own ideas."
+        },
+        {
+          "id": "gnome.female_1",
+          "name": "Clockwork Engineer",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a high, crisp voice, clever and impatient."
+        },
+        {
+          "id": "gnome.female_2",
+          "name": "Potion Analyst",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a sparkling, light voice, curious and a bit reckless."
+        },
+        {
+          "id": "gnome.female_3",
+          "name": "Blueprint Curator",
+          "sex": "female",
+          "character": "An adult woman with a neat, bright mid-high voice, orderly and cheerful."
+        },
+        {
+          "id": "gnome.female_martial",
+          "name": "Bomb Disposal Officer",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a firm, high voice, fearless and exact."
+        },
+        {
+          "id": "gnome.female_trade",
+          "name": "Spare Parts Dealer",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a chirpy, fast voice, friendly and shrewd."
+        },
+        {
+          "id": "gnome.female_elder",
+          "name": "Chief Inventor",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a dry, high, wavering voice, sharp and amused."
+        },
+        {
+          "id": "gnome.female_young",
+          "name": "Junior Tinker",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a clear, bouncing voice, fearless and giggly."
+        }
+      ]
+    },
+    {
+      "id": "gnome.leper",
+      "name": "Gnome, leper gnomes",
+      "parent": "gnome",
+      "match": {
+        "factions": [
+          "Leper Gnomes",
+          "Gnomeregan - Leper Gnome"
+        ],
+        "races": [
+          "leper_gnome"
+        ]
+      },
+      "rhythm": "Jerky and broken, with feverish bursts, coughs of breath and sudden stops.",
+      "tendencies": {
+        "male": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "rough"
+        }
+      },
+      "manner": "Irradiated and half mad. Fragments of technical talk mixed with fear and spite.",
+      "avoid": "Mocking illness. Keep the tragedy audible.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Gnome"
+        ],
+        "note": "Accent from the gnome entry. The sickly rhythm follows their fate in Gnomeregan."
+      },
+      "voices": [
+        {
+          "id": "gnome.leper.male_1",
+          "name": "Irradiated Machinist",
+          "sex": "male",
+          "character": "An adult man with a hoarse, high, rattling voice, paranoid and feverish."
+        },
+        {
+          "id": "gnome.leper.female_1",
+          "name": "Fallout Survivor",
+          "sex": "female",
+          "character": "An adult woman with a cracked, shrill voice, confused and hostile."
+        }
+      ]
+    },
+    {
+      "id": "night_elf",
+      "name": "Night elf",
+      "match": {
+        "races": [
+          "night_elf"
+        ],
+        "home_factions": [
+          "Darnassus"
+        ],
+        "factions": [
+          "Silverwing Sentinels",
+          "Cenarion Circle"
+        ],
+        "zones": [
+          "Darnassus",
+          "Teldrassil",
+          "Darkshore",
+          "Ashenvale",
+          "Moonglade"
+        ],
+        "subzones": [
+          "Dolanaar",
+          "Auberdine",
+          "Astranaar",
+          "Shadowglen"
+        ]
+      },
+      "accent": "A soft mid-Atlantic English accent, between American and British, with pure, open vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Slow, flowing and measured, with long breaths, as if time does not matter.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Ancient, graceful and distant. Speaks of the moon, the forest and long memory. Anger stays quiet.",
+      "phrases": [
+        "Elune be with you",
+        "Ishnu-alah"
+      ],
+      "avoid": "A seductive or sleepy whisper. They are warriors and guardians.",
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "Only an unsure player guess of a transatlantic accent. No accent found on the wiki."
+      },
+      "voices": [
+        {
+          "id": "night_elf.male_1",
+          "name": "Grove Keeper",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a deep, velvety voice, calm and ageless."
+        },
+        {
+          "id": "night_elf.male_2",
+          "name": "Moonlit Hunter",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a low, breath-edged voice, quiet and watchful."
+        },
+        {
+          "id": "night_elf.male_3",
+          "name": "Barrow Druid",
+          "sex": "male",
+          "character": "An adult man with a resonant, dreamlike baritone voice, gentle and grave."
+        },
+        {
+          "id": "night_elf.male_martial",
+          "name": "Forest Warden",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a dark, firm voice, restrained strength and cold focus."
+        },
+        {
+          "id": "night_elf.male_trade",
+          "name": "Bow Carver",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a mellow mid-low voice, courteous and patient."
+        },
+        {
+          "id": "night_elf.male_elder",
+          "name": "Dream Elder",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a very low, weathered voice, slow and full of centuries."
+        },
+        {
+          "id": "night_elf.male_young",
+          "name": "Initiate of the Claw",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a soft, clear tenor voice, reverent and serious."
+        },
+        {
+          "id": "night_elf.female_1",
+          "name": "Temple Attendant",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a luminous, resonant mid-range voice, serene and kind."
+        },
+        {
+          "id": "night_elf.female_2",
+          "name": "Glaive Dancer",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a cool, low alto voice, proud and precise."
+        },
+        {
+          "id": "night_elf.female_3",
+          "name": "Starlight Weaver",
+          "sex": "female",
+          "character": "An adult woman with a silken, clear voice, distant and melancholy."
+        },
+        {
+          "id": "night_elf.female_martial",
+          "name": "Sentinel Commander",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a strong, bright-edged alto voice, fierce and absolutely controlled."
+        },
+        {
+          "id": "night_elf.female_trade",
+          "name": "Moonwell Herbalist",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a gentle, rounded voice, welcoming and unhurried."
+        },
+        {
+          "id": "night_elf.female_elder",
+          "name": "High Matron",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a deep, clear voice, solemn and all-knowing."
+        },
+        {
+          "id": "night_elf.female_young",
+          "name": "Moon Acolyte",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a light, pure voice, devout and curious."
+        }
+      ]
+    },
+    {
+      "id": "night_elf.shendralar",
+      "name": "Night elf, Shen'dralar Highborne",
+      "parent": "night_elf",
+      "match": {
+        "factions": [
+          "Shen'dralar",
+          "Highborne"
+        ],
+        "zones": [
+          "Dire Maul"
+        ],
+        "subzones": [
+          "Eldre'Thalas",
+          "The Athenaeum"
+        ],
+        "races": [
+          "highborne"
+        ]
+      },
+      "accent": "A refined, archaic British English accent with long, exact vowels.",
+      "accent_strength": "strong",
+      "rhythm": "Languid and ceremonial, with the bored elegance of a fallen court.",
+      "manner": "Arcane aristocrats. Arrogant, brittle, trapped in past glory.",
+      "avoid": "A modern posh comedy voice.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "No source. The aristocratic color separates them from the forest night elves."
+      },
+      "voices": [
+        {
+          "id": "night_elf.shendralar.male_1",
+          "name": "Faded Magister",
+          "sex": "male",
+          "character": "An adult man with a thin, elegant baritone voice, haughty and weary."
+        },
+        {
+          "id": "night_elf.shendralar.female_1",
+          "name": "Spectral Courtier",
+          "sex": "female",
+          "character": "An adult woman with a cool, crystalline voice, disdainful and sad."
+        }
+      ]
+    },
+    {
+      "id": "orc",
+      "name": "Orc, Orgrimmar and Durotar",
+      "match": {
+        "races": [
+          "orc"
+        ],
+        "home_factions": [
+          "Orgrimmar"
+        ],
+        "factions": [
+          "Warsong Outriders",
+          "Warsong Clan"
+        ],
+        "zones": [
+          "Orgrimmar",
+          "Durotar",
+          "The Barrens"
+        ],
+        "subzones": [
+          "Razor Hill",
+          "Valley of Trials",
+          "The Crossroads",
+          "Splintertree Post"
+        ]
+      },
+      "accent": "A rough, guttural American English accent with hard throat sounds.",
+      "accent_strength": "medium",
+      "rhythm": "Blunt and clipped, short sentences like blows, strong stress on verbs.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Honor, strength and duty. Few words, no flattery, sudden warmth for the worthy.",
+      "phrases": [
+        "Lok'tar",
+        "Zug-zug",
+        "Blood and thunder",
+        "Strength and honor"
+      ],
+      "avoid": "Permanent screaming, or making orcs sound stupid. They are blunt, not simple.",
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "A player guess of American. The clipped manner is opinion and design."
+      },
+      "voices": [
+        {
+          "id": "orc.male_1",
+          "name": "Axe Grinder",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a very deep, coarse voice, blunt and proud."
+        },
+        {
+          "id": "orc.male_2",
+          "name": "Wolf Handler",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a growling baritone voice, rough humor and quick temper."
+        },
+        {
+          "id": "orc.male_3",
+          "name": "Farseer's Aide",
+          "sex": "male",
+          "character": "An adult man with a low, gravelly but calm voice, thoughtful and grave."
+        },
+        {
+          "id": "orc.male_martial",
+          "name": "Grunt Captain",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a thunderous bass voice, harsh commands and iron discipline."
+        },
+        {
+          "id": "orc.male_trade",
+          "name": "Hide Trader",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a hoarse, heavy voice, impatient and fair."
+        },
+        {
+          "id": "orc.male_elder",
+          "name": "Old Warrior",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a cracked, deep, scarred voice, stern and honorable."
+        },
+        {
+          "id": "orc.male_young",
+          "name": "Untested Peon",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a rough, eager voice, loud and hungry for glory."
+        },
+        {
+          "id": "orc.female_1",
+          "name": "Clan Smith",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a low, rough-edged voice, tough and direct."
+        },
+        {
+          "id": "orc.female_2",
+          "name": "Raptor Tracker",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a lean, raspy mid-low voice, sharp and restless."
+        },
+        {
+          "id": "orc.female_3",
+          "name": "Spirit Listener",
+          "sex": "female",
+          "character": "An adult woman with a dark, resonant alto voice, stern and wise."
+        },
+        {
+          "id": "orc.female_martial",
+          "name": "Blade Instructor",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a fierce, commanding low voice that cuts through noise."
+        },
+        {
+          "id": "orc.female_trade",
+          "name": "Camp Cook",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a husky, loud voice, gruff and generous."
+        },
+        {
+          "id": "orc.female_elder",
+          "name": "Clan Seer",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a cracked, smoky low voice, unafraid and blunt."
+        },
+        {
+          "id": "orc.female_young",
+          "name": "Young Blademaid",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a bold, throaty voice, defiant and quick."
+        }
+      ]
+    },
+    {
+      "id": "orc.blackrock",
+      "name": "Orc, Blackrock clan",
+      "parent": "orc",
+      "match": {
+        "factions": [
+          "Blackrock Orcs",
+          "Blackrock Clan",
+          "Blackrock",
+          "Burning Blade",
+          "Dragonmaw"
+        ],
+        "zones": [
+          "Blackrock Spire",
+          "Burning Steppes"
+        ],
+        "subzones": [
+          "Stonewatch Keep"
+        ]
+      },
+      "rhythm": "Heavy and threatening, dragged consonants and barked endings.",
+      "manner": "Loyal to the old Horde. Cruel, disciplined, contemptuous of weakness.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "No source for clan differences in sound. Harsher rhythm only, same accent."
+      },
+      "voices": [
+        {
+          "id": "orc.blackrock.male_1",
+          "name": "Spire Enforcer",
+          "sex": "male",
+          "character": "An adult man with a brutal, very low voice, merciless and loud."
+        },
+        {
+          "id": "orc.blackrock.female_1",
+          "name": "War Drummer",
+          "sex": "female",
+          "character": "An adult woman with a harsh, deep voice, scornful and fierce."
+        }
+      ]
+    },
+    {
+      "id": "orc.frostwolf",
+      "name": "Orc, Frostwolf clan",
+      "parent": "orc",
+      "match": {
+        "factions": [
+          "Frostwolf Clan",
+          "Frostwolf"
+        ],
+        "zones": [
+          "Alterac Valley"
+        ],
+        "subzones": [
+          "Frostwolf Keep"
+        ]
+      },
+      "rhythm": "Slower and quieter, with long pauses and winter-hard resolve.",
+      "pace": "slow",
+      "manner": "Exiles in the snow. Shamanic calm, loyalty to family and wolf.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "No source for clan differences in sound. Calmer rhythm only, same accent."
+      },
+      "voices": [
+        {
+          "id": "orc.frostwolf.male_1",
+          "name": "Snowbound Hunter",
+          "sex": "male",
+          "character": "An adult man with a deep, quiet, frost-rough voice, patient and loyal."
+        },
+        {
+          "id": "orc.frostwolf.female_1",
+          "name": "Wolf Mother",
+          "sex": "female",
+          "character": "An adult woman with a low, warm, grainy voice, steady and protective."
+        }
+      ]
+    },
+    {
+      "id": "tauren",
+      "name": "Tauren",
+      "match": {
+        "races": [
+          "tauren"
+        ],
+        "home_factions": [
+          "Thunder Bluff"
+        ],
+        "zones": [
+          "Mulgore",
+          "Thunder Bluff"
+        ],
+        "subzones": [
+          "Bloodhoof Village",
+          "Camp Taurajo",
+          "Camp Narache",
+          "Freewind Post"
+        ]
+      },
+      "accent": "A plain American English accent without regional color, spoken very low and full.",
+      "accent_strength": "light",
+      "rhythm": "Slow and sparing, with long calm pauses and every word given its weight.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Speaks only when there is reason to. Calm, gentle strength, respect for the earth and the ancestors.",
+      "phrases": [
+        "Earthmother",
+        "walk with the earth"
+      ],
+      "avoid": "Any imitation of Native American speech or film cliches. The calm comes from size and patience, not from a real people.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Tauren",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki notes that tauren rarely speak without reason (from the role-playing books). It names no accent; ours is a deliberate neutral choice."
+      },
+      "voices": [
+        {
+          "id": "tauren.male_1",
+          "name": "Plains Walker",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man of enormous size with a very deep, resonant voice, gentle and patient."
+        },
+        {
+          "id": "tauren.male_2",
+          "name": "Totem Bearer",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a dark, rumbling bass voice, solemn and kind."
+        },
+        {
+          "id": "tauren.male_3",
+          "name": "Mesa Herder",
+          "sex": "male",
+          "character": "An adult man with a broad, earthy low voice, relaxed and honest."
+        },
+        {
+          "id": "tauren.male_martial",
+          "name": "Bluff Watcher",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a massive, steady bass voice, calm authority without raising it."
+        },
+        {
+          "id": "tauren.male_trade",
+          "name": "Leather Worker",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a slow, warm baritone voice, friendly and careful."
+        },
+        {
+          "id": "tauren.male_elder",
+          "name": "Elder Storyteller",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a deep, slightly breathy voice, wise and unhurried."
+        },
+        {
+          "id": "tauren.male_young",
+          "name": "Young Brave",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a low but fresh voice, sincere and eager to listen."
+        },
+        {
+          "id": "tauren.female_1",
+          "name": "Grain Keeper",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman of great size with a low, round, resonant voice, nurturing and calm."
+        },
+        {
+          "id": "tauren.female_2",
+          "name": "River Guide",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a full, dark alto voice, quiet humor and patience."
+        },
+        {
+          "id": "tauren.female_3",
+          "name": "Herb Gatherer",
+          "sex": "female",
+          "character": "An adult woman with a soft, broad low voice, soothing and attentive."
+        },
+        {
+          "id": "tauren.female_martial",
+          "name": "Longwalker Scout",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a strong, level low voice, certain and unafraid."
+        },
+        {
+          "id": "tauren.female_trade",
+          "name": "Kodo Outfitter",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a warm, open low voice, generous and practical."
+        },
+        {
+          "id": "tauren.female_elder",
+          "name": "Crone of the Mesa",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a deep, softly cracked voice, loving and stern."
+        },
+        {
+          "id": "tauren.female_young",
+          "name": "Dawn Runner",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a clear, low-set voice, hopeful and respectful."
+        }
+      ]
+    },
+    {
+      "id": "tauren.grimtotem",
+      "name": "Tauren, Grimtotem",
+      "parent": "tauren",
+      "match": {
+        "factions": [
+          "Grimtotem",
+          "Grimtotem Tribe"
+        ],
+        "subzones": [
+          "Darkcloud Pinnacle",
+          "Grimtotem Post"
+        ]
+      },
+      "rhythm": "Slow and cold, with pauses that feel like threats.",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Hostile purists. Same few words, but without the kindness.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Tauren"
+        ],
+        "note": "No separate source. Same voice foundation with a colder rhythm."
+      },
+      "voices": [
+        {
+          "id": "tauren.grimtotem.male_1",
+          "name": "Cliff Raider",
+          "sex": "male",
+          "character": "An adult man with a rough, very deep voice, cold and domineering."
+        },
+        {
+          "id": "tauren.grimtotem.female_1",
+          "name": "Poison Matriarch",
+          "sex": "female",
+          "character": "An adult woman with a dark, gravelly low voice, scheming and proud."
+        }
+      ]
+    },
+    {
+      "id": "troll",
+      "name": "Troll, Darkspear and other jungle trolls",
+      "match": {
+        "races": [
+          "troll",
+          "jungle_troll"
+        ],
+        "home_factions": [
+          "Darkspear Trolls",
+          "Darkspear",
+          "Darkspear Tribe"
+        ],
+        "zones": [
+          "Orgrimmar",
+          "Durotar",
+          "Echo Isles"
+        ],
+        "subzones": [
+          "Sen'jin Village",
+          "Echo Isles",
+          "Grom'gol Base Camp"
+        ]
+      },
+      "accent": "A Caribbean English accent close to Jamaican English, with open vowels and th softened to d or t.",
+      "accent_strength": "strong",
+      "rhythm": "Loose, musical and syncopated, stretching a word and then snapping back.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Laid-back on the surface, cunning below. Humor, superstition and respect for the spirits.",
+      "phrases": [
+        "mon",
+        "ya",
+        "da spirits",
+        "stay away from da voodoo"
+      ],
+      "avoid": "A holiday-advert or stoner cliche. Speak the accent evenly instead of underlining single words.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Troll",
+          "https://us.forums.blizzard.com/en/wow/t/troll-accents/958200",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki compares jungle, ice and sand trolls to Anglo-Caribbean accents with words from Jamaican Patois."
+      },
+      "voices": [
+        {
+          "id": "troll.male_1",
+          "name": "Canoe Builder",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a loose, slightly raspy mid-range voice, easygoing and sly."
+        },
+        {
+          "id": "troll.male_2",
+          "name": "Raptor Catcher",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a wiry, rough tenor voice, playful and quick."
+        },
+        {
+          "id": "troll.male_3",
+          "name": "Spirit Caller",
+          "sex": "male",
+          "character": "An adult man with a smoky, low voice, mysterious and amused."
+        },
+        {
+          "id": "troll.male_martial",
+          "name": "Spear Captain",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a tough, resonant baritone voice, relaxed but deadly serious."
+        },
+        {
+          "id": "troll.male_trade",
+          "name": "Beach Trader",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a bright, rough voice, charming and persuasive."
+        },
+        {
+          "id": "troll.male_elder",
+          "name": "Old Hexer",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a creaking, breathy voice, knowing and mischievous."
+        },
+        {
+          "id": "troll.male_young",
+          "name": "Young Headhunter",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a springy, light voice, boastful and restless."
+        },
+        {
+          "id": "troll.female_1",
+          "name": "Net Weaver",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a warm, slightly rough mid-range voice, teasing and wise."
+        },
+        {
+          "id": "troll.female_2",
+          "name": "Potion Mixer",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a throaty, dark alto voice, secretive and dry."
+        },
+        {
+          "id": "troll.female_3",
+          "name": "Drum Singer",
+          "sex": "female",
+          "character": "An adult woman with a rich, swinging voice, proud and lively."
+        },
+        {
+          "id": "troll.female_martial",
+          "name": "Island Defender",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a strong, sharp-edged voice, fearless and calm."
+        },
+        {
+          "id": "troll.female_trade",
+          "name": "Spice Seller",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a sunny, husky voice, talkative and clever."
+        },
+        {
+          "id": "troll.female_elder",
+          "name": "Bone Reader",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a dry, cackling low voice, blunt and all-seeing."
+        },
+        {
+          "id": "troll.female_young",
+          "name": "Tide Runner",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a bright, sassy voice, bold and quick to laugh."
+        }
+      ]
+    },
+    {
+      "id": "troll.gurubashi",
+      "name": "Troll, Gurubashi, Bloodscalp and Skullsplitter",
+      "parent": "troll",
+      "match": {
+        "factions": [
+          "Bloodscalp Trolls",
+          "Bloodscalp",
+          "Skullsplitter Trolls",
+          "Skullsplitter",
+          "Gurubashi",
+          "Hakkari"
+        ],
+        "factions_identify_race": true,
+        "zones": [
+          "Zul'Gurub"
+        ],
+        "races": [
+          "gurubashi_troll"
+        ]
+      },
+      "rhythm": "Fierce and chanting, with hard drum-like stresses and hissed endings.",
+      "manner": "Jungle empires fallen to blood magic. Aggressive, ritual, proud.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Troll",
+          "https://us.forums.blizzard.com/en/wow/t/troll-accents/958200"
+        ],
+        "note": "Same accent family as other jungle trolls on the wiki. The ritual rhythm is our design."
+      },
+      "voices": [
+        {
+          "id": "troll.gurubashi.male_1",
+          "name": "Blood Priest",
+          "sex": "male",
+          "character": "An adult man with a harsh, chanting baritone voice, fanatical and cruel."
+        },
+        {
+          "id": "troll.gurubashi.male_2",
+          "name": "Jungle Stalker",
+          "sex": "male",
+          "character": "An adult man with a hissing, rough mid-range voice, savage and alert."
+        },
+        {
+          "id": "troll.gurubashi.female_1",
+          "name": "Hex Matron",
+          "sex": "female",
+          "character": "An adult woman with a sharp, throaty voice, commanding and wild."
+        }
+      ]
+    },
+    {
+      "id": "troll.sandfury",
+      "name": "Troll, Sandfury and other sand trolls",
+      "parent": "troll",
+      "match": {
+        "factions": [
+          "Sandfury Trolls",
+          "Sandfury",
+          "Farraki"
+        ],
+        "factions_identify_race": true,
+        "zones": [
+          "Zul'Farrak"
+        ],
+        "races": [
+          "sand_troll"
+        ]
+      },
+      "rhythm": "Dry and sparse, with drawn s sounds and long breaths like wind over sand.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "breathy"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "breathy"
+        }
+      },
+      "manner": "Desert survivors. Suspicious, spare with words and water.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Troll",
+          "https://us.forums.blizzard.com/en/wow/t/troll-accents/958200"
+        ],
+        "note": "Accent from the wiki. The quiet, sandy rhythm follows a player idea."
+      },
+      "voices": [
+        {
+          "id": "troll.sandfury.male_1",
+          "name": "Dune Prowler",
+          "sex": "male",
+          "character": "An adult man with a parched, breathy low voice, hostile and patient."
+        },
+        {
+          "id": "troll.sandfury.female_1",
+          "name": "Scarab Oracle",
+          "sex": "female",
+          "character": "An adult woman with a dry, whisper-edged voice, eerie and proud."
+        }
+      ]
+    },
+    {
+      "id": "troll.forest",
+      "name": "Troll, forest trolls",
+      "parent": "troll",
+      "match": {
+        "factions": [
+          "Witherbark Trolls",
+          "Witherbark",
+          "Vilebranch Trolls",
+          "Vilebranch",
+          "Revantusk Trolls",
+          "Revantusk",
+          "Mossflayer Trolls",
+          "Mossflayer",
+          "Shadowpine",
+          "Amani"
+        ],
+        "factions_identify_race": true,
+        "zones": [
+          "The Hinterlands",
+          "Hinterlands",
+          "Arathi Highlands",
+          "Eastern Plaguelands",
+          "Ghostlands",
+          "Zul'Aman"
+        ],
+        "subzones": [
+          "Revantusk Village",
+          "Jintha'Alor"
+        ],
+        "races": [
+          "forest_troll"
+        ]
+      },
+      "accent": "A Cuban-influenced English accent with crisp, rapid syllables and pure vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Fast and percussive, with hot-tempered bursts and hard stops.",
+      "pace": "brisk",
+      "manner": "Grudge-bearing and proud. Quick insults, quicker blades.",
+      "phrases": [
+        "mon"
+      ],
+      "avoid": "A film gangster imitation.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Troll",
+          "https://us.forums.blizzard.com/en/wow/t/troll-accents/958200"
+        ],
+        "note": "The wiki hears forest trolls as Cuban-accented, unlike all other trolls. Classic units may not follow it everywhere."
+      },
+      "voices": [
+        {
+          "id": "troll.forest.male_1",
+          "name": "Axe Thrower",
+          "sex": "male",
+          "character": "An adult man with a hard, raspy baritone voice, hot-tempered and proud."
+        },
+        {
+          "id": "troll.forest.male_2",
+          "name": "Camp Trader",
+          "sex": "male",
+          "character": "An adult man with a rough, quick mid-range voice, gruff and businesslike."
+        },
+        {
+          "id": "troll.forest.female_1",
+          "name": "Moss Witch",
+          "sex": "female",
+          "character": "An adult woman with a sharp, dark voice, spiteful and clever."
+        },
+        {
+          "id": "troll.forest.female_2",
+          "name": "Camp Matriarch",
+          "sex": "female",
+          "character": "An adult woman with a firm, grainy alto voice, stern and fair."
+        }
+      ]
+    },
+    {
+      "id": "troll.frostmane",
+      "name": "Troll, Frostmane and other ice trolls",
+      "parent": "troll",
+      "match": {
+        "factions": [
+          "Frostmane Trolls",
+          "Frostmane",
+          "Winterax"
+        ],
+        "factions_identify_race": true,
+        "zones": [
+          "Dun Morogh",
+          "Alterac Mountains"
+        ],
+        "races": [
+          "ice_troll"
+        ]
+      },
+      "rhythm": "Heavy and slow to start, with growled, frozen consonants.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Small brutal tribes in the snow. Hungry and territorial.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Troll"
+        ],
+        "note": "Accent from the wiki. The heavier rhythm is our design."
+      },
+      "voices": [
+        {
+          "id": "troll.frostmane.male_1",
+          "name": "Snow Raider",
+          "sex": "male",
+          "character": "An adult man with a thick, growling low voice, brutal and hungry."
+        },
+        {
+          "id": "troll.frostmane.female_1",
+          "name": "Cave Seer",
+          "sex": "female",
+          "character": "An adult woman with a rough, cold voice, grim and suspicious."
+        }
+      ]
+    },
+    {
+      "id": "troll.zandalar",
+      "name": "Troll, Zandalar tribe",
+      "parent": "troll",
+      "match": {
+        "factions": [
+          "Zandalar Tribe",
+          "Zandalar",
+          "Zandalari"
+        ],
+        "factions_identify_race": true,
+        "subzones": [
+          "Yojamba Isle"
+        ],
+        "races": [
+          "zandalari_troll",
+          "zandalari"
+        ]
+      },
+      "accent": "A West African English accent with even stress and full, round vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Formal and stately, like an envoy addressing a court.",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Scholars and envoys of the oldest empire. Dignified, superior, precise.",
+      "avoid": "Mixing in the relaxed jungle troll cadence, or a tribal film cliche.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Zandalari_troll",
+          "https://us.forums.blizzard.com/en/wow/t/troll-accents/958200"
+        ],
+        "note": "The wiki describes West and South African accents since Battle for Azeroth. In Classic they still used the Caribbean-style voices, so this entry follows retail."
+      },
+      "voices": [
+        {
+          "id": "troll.zandalar.male_1",
+          "name": "Royal Envoy",
+          "sex": "male",
+          "character": "An adult man with a deep, ceremonious voice, dignified and proud."
+        },
+        {
+          "id": "troll.zandalar.female_1",
+          "name": "Keeper of Tablets",
+          "sex": "female",
+          "character": "An adult woman with a rich, clear alto voice, learned and commanding."
+        }
+      ]
+    },
+    {
+      "id": "forsaken",
+      "name": "Forsaken, Undercity",
+      "match": {
+        "races": [
+          "undead",
+          "forsaken"
+        ],
+        "home_factions": [
+          "Undercity",
+          "Forsaken"
+        ],
+        "factions": [
+          "Royal Apothecary Society"
+        ],
+        "zones": [
+          "Undercity",
+          "Tirisfal Glades",
+          "Silverpine Forest"
+        ],
+        "subzones": [
+          "Brill",
+          "Deathknell",
+          "The Sepulcher",
+          "Tarren Mill"
+        ]
+      },
+      "accent": "A dry mid-Atlantic English accent, close to old stage American, with cold, exact consonants.",
+      "accent_strength": "medium",
+      "rhythm": "Hollow and unhurried, with sardonic pauses and air leaking between the words.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "breathy"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "breathy"
+        }
+      },
+      "manner": "Bitter wit, no comfort, no fear of death. Politeness used as a blade.",
+      "phrases": [
+        "Dark Lady watch over you",
+        "Last Death",
+        "the living"
+      ],
+      "avoid": "A groaning zombie voice, or so much rasp that long quest texts become tiring.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Forsaken",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki lists General American, Mid-Atlantic or Received Pronunciation. We chose the middle for one recognizable group."
+      },
+      "voices": [
+        {
+          "id": "forsaken.male_1",
+          "name": "Crypt Clerk",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a hollow, dry low voice, sarcastic and exact."
+        },
+        {
+          "id": "forsaken.male_2",
+          "name": "Bone Collector",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a papery, breathy tenor voice, gloating and curious."
+        },
+        {
+          "id": "forsaken.male_3",
+          "name": "Fallen Gentleman",
+          "sex": "male",
+          "character": "An adult man with a dark, worn baritone voice, bitterly polite."
+        },
+        {
+          "id": "forsaken.male_martial",
+          "name": "Sewer Guard",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a grating, empty low voice, merciless and bored."
+        },
+        {
+          "id": "forsaken.male_trade",
+          "name": "Reagent Dealer",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a thin, oily voice, helpful in an unpleasant way."
+        },
+        {
+          "id": "forsaken.male_elder",
+          "name": "Withered Lector",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a faint, cracked, airy voice, scholarly and cruel."
+        },
+        {
+          "id": "forsaken.male_young",
+          "name": "Fresh Riser",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a weak, hollow voice, lost and slowly turning bitter."
+        },
+        {
+          "id": "forsaken.female_1",
+          "name": "Plague Chemist",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a cool, breathy mid-range voice, clinical and amused."
+        },
+        {
+          "id": "forsaken.female_2",
+          "name": "Embalmer",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a soft, hoarse voice, tender about dreadful things."
+        },
+        {
+          "id": "forsaken.female_3",
+          "name": "Shadow Preacher",
+          "sex": "female",
+          "character": "An adult woman with a dark, resonant voice with a hollow edge, persuasive and cold."
+        },
+        {
+          "id": "forsaken.female_martial",
+          "name": "Deathguard Officer",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a hard, rasping alto voice, strict and scornful."
+        },
+        {
+          "id": "forsaken.female_trade",
+          "name": "Coffin Upholsterer",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a dry, mocking voice, businesslike and morbid."
+        },
+        {
+          "id": "forsaken.female_elder",
+          "name": "Mourning Countess",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a brittle, elegant, airy voice, nostalgic and venomous."
+        },
+        {
+          "id": "forsaken.female_young",
+          "name": "Restless Orphan",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a quiet, empty voice, detached and unsettling."
+        }
+      ]
+    },
+    {
+      "id": "forsaken.scourge",
+      "name": "Undead, Scourge, spirits and liches",
+      "parent": "forsaken",
+      "match": {
+        "races": [
+          "skeleton",
+          "ghost",
+          "lich",
+          "ghoul",
+          "zombie",
+          "banshee",
+          "wraith",
+          "scourge"
+        ],
+        "factions": [
+          "Scourge",
+          "The Scourge",
+          "Cult of the Damned"
+        ],
+        "zones": [
+          "Naxxramas",
+          "Scholomance"
+        ]
+      },
+      "accent": "A neutral English accent stripped of warmth and region.",
+      "accent_strength": "none",
+      "rhythm": "Cold, slow and even, like a voice coming from a deep stone room.",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "breathy"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "breathy"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "breathy"
+        }
+      },
+      "manner": "Servants without a will, or lords who enjoy it. No humor, only command, hunger or grief.",
+      "avoid": "Heavy effects inside the voice design. Echo belongs in post-processing.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech. Separated from the Forsaken because they lack their irony."
+      },
+      "voices": [
+        {
+          "id": "forsaken.scourge.male_1",
+          "name": "Necropolis Lord",
+          "sex": "male",
+          "character": "An adult man with an icy, very low voice, imperious and dead calm."
+        },
+        {
+          "id": "forsaken.scourge.female_1",
+          "name": "Wailing Shade",
+          "sex": "female",
+          "character": "An adult woman with a distant, breathy voice, mournful and cold."
+        },
+        {
+          "id": "forsaken.scourge.neutral_1",
+          "name": "Bound Remains",
+          "sex": "neutral",
+          "character": "An ageless, genderless voice, low, dry and empty, almost without emotion."
+        }
+      ]
+    },
+    {
+      "id": "skyborne",
+      "name": "Skyborne (Shen'dorei)",
+      "match": {
+        "races": [
+          "skyborne",
+          "shendorei"
+        ],
+        "zones": [
+          "Zephras Isle"
+        ],
+        "subzones": [
+          "Valanaar",
+          "Thendal Village"
+        ],
+        "factions": [
+          "Al'Aketh"
+        ]
+      },
+      "accent": "A light, airy British English accent with softened consonants.",
+      "accent_strength": "light",
+      "rhythm": "Floating and even, with breath between phrases, like wind passing through a hall.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "breathy"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "breathy"
+        }
+      },
+      "manner": "An exiled elven people whose wind spirits fell silent. Courteous, searching, divided.",
+      "phrases": [
+        "Winds be with you",
+        "May the winds guide you"
+      ],
+      "avoid": "Copying the night elves' deep calm or the blood elves' haughtiness.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Skyborne",
+          "https://worldofwarcraft.blizzard.com/en-us/news/24302071/wow-forever-meet-the-new-skyborne"
+        ],
+        "note": "Wind greetings are on the wiki. Neither the wiki nor Blizzard's article describes an accent. Replace this once the game's own voices are known."
+      },
+      "voices": [
+        {
+          "id": "skyborne.male_1",
+          "name": "Isle Peacekeeper",
+          "sex": "male",
+          "character": "An adult man with a light, clear baritone voice, composed and searching."
+        },
+        {
+          "id": "skyborne.female_1",
+          "name": "Windstone Artisan",
+          "sex": "female",
+          "character": "An adult woman with an airy, bright mid-range voice, thoughtful and kind."
+        }
+      ]
+    },
+    {
+      "id": "skyborne.high_order",
+      "name": "Skyborne, High Order (Alliance)",
+      "parent": "skyborne",
+      "match": {
+        "races": [
+          "high_order_skyborne",
+          "skyborne_high_order",
+          "skyborne_alliance"
+        ],
+        "factions": [
+          "High Order",
+          "The High Order"
+        ],
+        "home_factions": [
+          "Alliance",
+          "Stormwind",
+          "Dalaran"
+        ]
+      },
+      "accent": "A precise, educated British English accent with light, airy vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Clear and structured, building an argument step by step.",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Heirs of Highborne scholars. Self-reliant, rational, quietly proud of rediscovered magic.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Skyborne"
+        ],
+        "note": "Scholarly background from the wiki. The accent is our design."
+      },
+      "voices": [
+        {
+          "id": "skyborne.high_order.male_1",
+          "name": "Ley Line Scholar",
+          "sex": "male",
+          "character": "An adult man with a smooth, bright baritone voice, articulate and self-assured."
+        },
+        {
+          "id": "skyborne.high_order.male_2",
+          "name": "Order Emissary",
+          "sex": "male",
+          "character": "An adult man with a light, elegant tenor voice, diplomatic and reserved."
+        },
+        {
+          "id": "skyborne.high_order.male_3",
+          "name": "Sky Warden",
+          "sex": "male",
+          "character": "An adult man with a firm, clear mid-low voice, vigilant and polite."
+        },
+        {
+          "id": "skyborne.high_order.male_elder",
+          "name": "Supreme Lector",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a fine, airy low voice, learned and exacting."
+        },
+        {
+          "id": "skyborne.high_order.female_1",
+          "name": "Arcane Restorer",
+          "sex": "female",
+          "character": "An adult woman with a crisp, silvery voice, focused and confident."
+        },
+        {
+          "id": "skyborne.high_order.female_2",
+          "name": "Isle Diplomat",
+          "sex": "female",
+          "character": "An adult woman with a graceful, smooth alto voice, warm but guarded."
+        },
+        {
+          "id": "skyborne.high_order.female_3",
+          "name": "Star Cartographer",
+          "sex": "female",
+          "character": "An adult woman with a bright, exact voice, curious and quick."
+        },
+        {
+          "id": "skyborne.high_order.female_elder",
+          "name": "Council Elder",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a clear, slightly fragile voice, wise and firm."
+        }
+      ]
+    },
+    {
+      "id": "skyborne.windshaper",
+      "name": "Skyborne, Windshapers (Horde)",
+      "parent": "skyborne",
+      "match": {
+        "races": [
+          "windshaper_skyborne",
+          "skyborne_windshaper",
+          "skyborne_horde"
+        ],
+        "factions": [
+          "Windshapers",
+          "Windshaper",
+          "The Windshapers"
+        ],
+        "home_factions": [
+          "Horde",
+          "Orgrimmar",
+          "Thunder Bluff",
+          "Earthen Ring"
+        ]
+      },
+      "accent": "A soft Welsh-tinted English accent with a singing rise and fall.",
+      "accent_strength": "medium",
+      "rhythm": "Swelling and ebbing like gusts, with chant-like repetition and held vowels.",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "breathy"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Keepers of the old elemental faith. Devoted, emotional, ready to give everything for the lost spirits.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Skyborne"
+        ],
+        "note": "Shamanic background from the wiki. The melodic accent is our design to separate the two orders by ear."
+      },
+      "voices": [
+        {
+          "id": "skyborne.windshaper.male_1",
+          "name": "Gale Speaker",
+          "sex": "male",
+          "character": "An adult man with a breathy, ringing baritone voice, fervent and sincere."
+        },
+        {
+          "id": "skyborne.windshaper.male_2",
+          "name": "Storm Pilgrim",
+          "sex": "male",
+          "character": "An adult man with a rough-edged, open voice, restless and brave."
+        },
+        {
+          "id": "skyborne.windshaper.male_3",
+          "name": "Wind Mourner",
+          "sex": "male",
+          "character": "An adult man with a soft, low voice, grieving and gentle."
+        },
+        {
+          "id": "skyborne.windshaper.male_elder",
+          "name": "Old Skyseer",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a whispering, resonant voice, patient and prophetic."
+        },
+        {
+          "id": "skyborne.windshaper.female_1",
+          "name": "Skysight Seer",
+          "sex": "female",
+          "character": "An adult woman with a resonant, floating voice, visionary and warm."
+        },
+        {
+          "id": "skyborne.windshaper.female_2",
+          "name": "Breeze Healer",
+          "sex": "female",
+          "character": "An adult woman with a tender, airy voice, soothing and hopeful."
+        },
+        {
+          "id": "skyborne.windshaper.female_3",
+          "name": "Tempest Guard",
+          "sex": "female",
+          "character": "An adult woman with a strong, bright voice, passionate and fearless."
+        },
+        {
+          "id": "skyborne.windshaper.female_elder",
+          "name": "Keeper of Chants",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a dark, singing voice, solemn and loving."
+        }
+      ]
+    },
+    {
+      "id": "high_elf",
+      "name": "High elf",
+      "match": {
+        "races": [
+          "high_elf",
+          "half_elf"
+        ]
+      },
+      "accent": "A refined British English accent with bright, precise vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Elegant and controlled, with light emphasis and polished phrase endings.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Survivors of a ruined kingdom among humans. Cultured, reserved, homesick.",
+      "phrases": [
+        "Remember the Sunwell"
+      ],
+      "avoid": "Pure arrogance. Their loss should be audible.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/High_elf",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "The wiki only says that high and blood elves share voice emotes. Players disagree on the accent of blood elves."
+      },
+      "voices": [
+        {
+          "id": "high_elf.male_1",
+          "name": "Lodge Ranger",
+          "sex": "male",
+          "character": "An adult man with a clean, light baritone voice, courteous and distant."
+        },
+        {
+          "id": "high_elf.male_2",
+          "name": "Exiled Enchanter",
+          "sex": "male",
+          "character": "An adult man with a silky tenor voice, cultured and melancholy."
+        },
+        {
+          "id": "high_elf.female_1",
+          "name": "Quel Archer",
+          "sex": "female",
+          "character": "An adult woman with a cool, clear voice, graceful and resolute."
+        },
+        {
+          "id": "high_elf.female_2",
+          "name": "Arcane Tutor",
+          "sex": "female",
+          "character": "An adult woman with a smooth alto voice, refined and patient."
+        }
+      ]
+    },
+    {
+      "id": "blood_elf",
+      "name": "Blood elf (TBC)",
+      "match": {
+        "races": [
+          "blood_elf"
+        ],
+        "home_factions": [
+          "Silvermoon City",
+          "Silvermoon"
+        ],
+        "zones": [
+          "Eversong Woods",
+          "Silvermoon City",
+          "Ghostlands"
+        ]
+      },
+      "accent": "A polished accent between upper-class British and American English.",
+      "accent_strength": "medium",
+      "rhythm": "Smooth and self-assured, with a slightly bored lilt and sudden sharpness.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Glamorous, proud and hungry for magic. Charm first, contempt second.",
+      "phrases": [
+        "Bal'a dash",
+        "The eternal sun guides us"
+      ],
+      "avoid": "Effeminate mockery. The vanity covers real pain.",
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "Disputed: players hear upper-class British, American or a mix of both."
+      },
+      "voices": [
+        {
+          "id": "blood_elf.male_1",
+          "name": "Spire Magister",
+          "sex": "male",
+          "character": "An adult man with a silky, bright baritone voice, vain and brilliant."
+        },
+        {
+          "id": "blood_elf.male_2",
+          "name": "Sun Blade",
+          "sex": "male",
+          "character": "An adult man with a firm, smooth mid-range voice, disciplined and proud."
+        },
+        {
+          "id": "blood_elf.male_3",
+          "name": "Bazaar Broker",
+          "sex": "male",
+          "character": "An adult man with a light, elegant tenor voice, flattering and sharp."
+        },
+        {
+          "id": "blood_elf.male_elder",
+          "name": "Old Courtier",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a thin, refined voice, disdainful and tired."
+        },
+        {
+          "id": "blood_elf.female_1",
+          "name": "Mana Adept",
+          "sex": "female",
+          "character": "An adult woman with a cool, glossy voice, confident and amused."
+        },
+        {
+          "id": "blood_elf.female_2",
+          "name": "Farstrider",
+          "sex": "female",
+          "character": "An adult woman with a clear, taut alto voice, proud and focused."
+        },
+        {
+          "id": "blood_elf.female_3",
+          "name": "Silk Merchant",
+          "sex": "female",
+          "character": "An adult woman with a velvet mid-range voice, charming and calculating."
+        },
+        {
+          "id": "blood_elf.female_elder",
+          "name": "House Matron",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a crystal, brittle voice, commanding and nostalgic."
+        }
+      ]
+    },
+    {
+      "id": "draenei",
+      "name": "Draenei (TBC)",
+      "match": {
+        "races": [
+          "draenei",
+          "broken"
+        ],
+        "home_factions": [
+          "Exodar"
+        ],
+        "zones": [
+          "Azuremyst Isle",
+          "Bloodmyst Isle",
+          "The Exodar"
+        ]
+      },
+      "accent": "An Eastern European accent in English with rolled r sounds and full vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Solemn and warm, with careful, slightly formal phrasing.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Ancient refugees with unbroken faith. Gentle, ceremonious, quietly humorous about foreign customs.",
+      "phrases": [
+        "The Light be with you",
+        "Good fortune"
+      ],
+      "avoid": "A comic film-villain or spy accent.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Draenei",
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "Disputed: the wiki lists Eastern European, Indian or Arabian; players mostly hear Eastern European."
+      },
+      "voices": [
+        {
+          "id": "draenei.male_1",
+          "name": "Crystal Smith",
+          "sex": "male",
+          "character": "An adult man with a very deep, noble voice, humble and strong."
+        },
+        {
+          "id": "draenei.male_2",
+          "name": "Light Bearer",
+          "sex": "male",
+          "character": "An adult man with a warm, resonant bass voice, serene and hopeful."
+        },
+        {
+          "id": "draenei.male_3",
+          "name": "Ship Engineer",
+          "sex": "male",
+          "character": "An adult man with a rounded low voice, curious and friendly."
+        },
+        {
+          "id": "draenei.male_elder",
+          "name": "Exile Prophet's Scribe",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a deep, trembling voice, wise and gentle."
+        },
+        {
+          "id": "draenei.female_1",
+          "name": "Naaru Acolyte",
+          "sex": "female",
+          "character": "An adult woman with a glowing, full mid-range voice, kind and solemn."
+        },
+        {
+          "id": "draenei.female_2",
+          "name": "Exile Defender",
+          "sex": "female",
+          "character": "An adult woman with a strong, dark alto voice, noble and unshaken."
+        },
+        {
+          "id": "draenei.female_3",
+          "name": "Gem Tuner",
+          "sex": "female",
+          "character": "An adult woman with a melodic, rich voice, playful and warm."
+        },
+        {
+          "id": "draenei.female_elder",
+          "name": "Keeper of Exile Songs",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a soft, resonant voice, sorrowful and strong."
+        }
+      ]
+    },
+    {
+      "id": "goblin",
+      "name": "Goblin",
+      "match": {
+        "races": [
+          "goblin"
+        ]
+      },
+      "accent": "A New Jersey and Brooklyn style American English accent with broad vowels and dropped r sounds.",
+      "accent_strength": "strong",
+      "rhythm": "Rapid-fire patter with rising sales pitches and sudden asides.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "rough"
+        }
+      },
+      "manner": "Everything is a deal. Cheeky, inventive, allergic to free labor.",
+      "phrases": [
+        "Time is money, friend",
+        "Got what you need"
+      ],
+      "avoid": "A mafia film imitation, or any hint of real-world stereotypes about money and ethnicity.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Goblin",
+          "https://us.forums.blizzard.com/en/wow/t/why-does-blizzard-make-goblins-talk-like-characters-from-the-sopranos-tv-show/1654502"
+        ],
+        "note": "The wiki names a Brooklyn or New Jersey style accent."
+      },
+      "voices": [
+        {
+          "id": "goblin.male_1",
+          "name": "Rocket Salesman",
+          "sex": "male",
+          "character": "An adult man of small stature with a scratchy, high voice, pushy and funny."
+        },
+        {
+          "id": "goblin.male_2",
+          "name": "Scrap Engineer",
+          "sex": "male",
+          "character": "An adult man with a raspy, nasal tenor voice, reckless and proud."
+        },
+        {
+          "id": "goblin.female_1",
+          "name": "Deal Closer",
+          "sex": "female",
+          "character": "An adult woman with a bright, brassy voice, fast and shameless."
+        },
+        {
+          "id": "goblin.female_2",
+          "name": "Fuse Tester",
+          "sex": "female",
+          "character": "An adult woman with a scratchy, lively voice, reckless and cheerful."
+        }
+      ]
+    },
+    {
+      "id": "goblin.steamwheedle",
+      "name": "Goblin, Steamwheedle Cartel",
+      "parent": "goblin",
+      "match": {
+        "factions": [
+          "Steamwheedle Cartel",
+          "Booty Bay",
+          "Ratchet",
+          "Gadgetzan",
+          "Everlook"
+        ],
+        "subzones": [
+          "Booty Bay",
+          "Ratchet",
+          "Gadgetzan",
+          "Everlook",
+          "Mudsprocket"
+        ]
+      },
+      "manner": "Neutral port traders. Professional charm, clear rules, prices always negotiable.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Goblin"
+        ],
+        "note": "Same accent as all goblins. The friendlier business tone is our design."
+      },
+      "voices": [
+        {
+          "id": "goblin.steamwheedle.male_1",
+          "name": "Port Auctioneer",
+          "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult man with a loud, nasal, crackling voice, theatrical and sharp."
+        },
+        {
+          "id": "goblin.steamwheedle.male_2",
+          "name": "Bank Manager",
+          "sex": "male",
+          "character": "An adult man with a dry, raspy mid-high voice, smug and exact."
+        },
+        {
+          "id": "goblin.steamwheedle.male_martial",
+          "name": "Town Bruiser",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a gritty, low-set voice, bored and intimidating."
+        },
+        {
+          "id": "goblin.steamwheedle.female_1",
+          "name": "Ship Broker",
+          "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
+          "character": "An adult woman with a husky, high-energy voice, witty and tough."
+        },
+        {
+          "id": "goblin.steamwheedle.female_2",
+          "name": "Inn Proprietor",
+          "sex": "female",
+          "character": "An adult woman with a warm, scratchy voice, welcoming as long as you pay."
+        },
+        {
+          "id": "goblin.steamwheedle.female_martial",
+          "name": "Dock Enforcer",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a rough, cutting voice, impatient and fearless."
+        }
+      ]
+    },
+    {
+      "id": "goblin.venture",
+      "name": "Goblin, Venture Company",
+      "parent": "goblin",
+      "match": {
+        "factions": [
+          "Venture Company",
+          "Venture Co.",
+          "The Venture Co."
+        ],
+        "subzones": [
+          "Windshear Crag",
+          "Venture Co. Base Camp",
+          "The Sludge Fen"
+        ]
+      },
+      "rhythm": "Barked and hurried, like a foreman counting lost minutes.",
+      "manner": "Ruthless industrialists. Bullying, cost-obsessed, cheerful about destruction.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Goblin"
+        ],
+        "note": "Same accent as all goblins. The foreman tone is our design."
+      },
+      "voices": [
+        {
+          "id": "goblin.venture.male_1",
+          "name": "Site Foreman",
+          "sex": "male",
+          "character": "An adult man with a harsh, shouting high voice, greedy and irritable."
+        },
+        {
+          "id": "goblin.venture.female_1",
+          "name": "Quota Manager",
+          "sex": "female",
+          "character": "An adult woman with a shrill, cutting voice, cold and hectic."
+        }
+      ]
+    },
+    {
+      "id": "ogre",
+      "name": "Ogre",
+      "match": {
+        "races": [
+          "ogre",
+          "ogre_mage",
+          "two_headed_ogre"
+        ]
+      },
+      "accent": "A thick, clumsy American English accent with heavy, slurred consonants.",
+      "accent_strength": "medium",
+      "rhythm": "Slow, stomping single words with loud stresses and confused gaps.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Telegraphic. Says what it wants, what it smashes and what it eats. Two-headed ones speak better.",
+      "phrases": [
+        "Me smash",
+        "puny"
+      ],
+      "avoid": "Mocking speech impairments. The humor comes from size and appetite.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Ogre"
+        ],
+        "note": "The telegraphic lines are on the wiki. No accent is named."
+      },
+      "voices": [
+        {
+          "id": "ogre.male_1",
+          "name": "Club Swinger",
+          "sex": "male",
+          "character": "An adult man of gigantic size with a booming, slobbering bass voice, slow and happy to smash."
+        },
+        {
+          "id": "ogre.male_2",
+          "name": "Two-Headed Mage",
+          "sex": "male",
+          "character": "An adult man of huge size with a deep, rolling voice, almost eloquent and very smug."
+        },
+        {
+          "id": "ogre.female_1",
+          "name": "Mound Cook",
+          "sex": "female",
+          "character": "An adult woman of gigantic size with a booming, rough low voice, bossy and hungry."
+        },
+        {
+          "id": "ogre.neutral_1",
+          "name": "Hill Lump",
+          "sex": "neutral",
+          "character": "A huge creature with a thick, very low, dull voice, puzzled and grumpy."
+        }
+      ]
+    },
+    {
+      "id": "dragonkin",
+      "name": "Dragons and dragonkin",
+      "match": {
+        "races": [
+          "dragonkin",
+          "dragon",
+          "drake",
+          "dragonspawn",
+          "whelp"
+        ],
+        "factions": [
+          "Black Dragonflight",
+          "Wyrmrest",
+          "Brood of Nozdormu"
+        ]
+      },
+      "accent": "A grand, classical British English accent with long, sonorous vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Majestic and slow, every sentence a verdict.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Immense age and certainty. Mortals are brief. Disguised dragons drop the grandeur.",
+      "phrases": [
+        "mortal"
+      ],
+      "avoid": "Growling that swallows the words.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on accent."
+      },
+      "voices": [
+        {
+          "id": "dragonkin.male_1",
+          "name": "Wyrm Emissary",
+          "sex": "male",
+          "character": "An adult man with a vast, deep, resonant voice, imperious and patient."
+        },
+        {
+          "id": "dragonkin.female_1",
+          "name": "Brood Matriarch",
+          "sex": "female",
+          "character": "An adult woman with a dark, powerful alto voice, regal and dangerous."
+        },
+        {
+          "id": "dragonkin.neutral_1",
+          "name": "Scaled Guardian",
+          "sex": "neutral",
+          "character": "An ageless creature with a deep, rumbling voice, cold and formal."
+        }
+      ]
+    },
+    {
+      "id": "murloc",
+      "name": "Murloc",
+      "match": {
+        "races": [
+          "murloc"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Bubbling, abrupt bursts with gurgled consonants and excited squeals.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "high",
+          "texture": "rough"
+        }
+      },
+      "manner": "Nerglish. Mostly sounds, rarely words. Panic, hunger and curiosity in quick turns.",
+      "phrases": [
+        "Mrglgl"
+      ],
+      "avoid": "Long lines of clear human speech.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Murloc"
+        ],
+        "note": "The wiki calls the language guttural and incomprehensible to others. Speech checks cannot judge pure gurgling."
+      },
+      "voices": [
+        {
+          "id": "murloc.male_1",
+          "name": "Tidepool Gurgler",
+          "sex": "male",
+          "character": "A small creature with a wet, gurgling, high voice, frantic and greedy, male."
+        },
+        {
+          "id": "murloc.female_1",
+          "name": "Reef Babbler",
+          "sex": "female",
+          "character": "A small creature with a bubbling, squeaky voice, alarmed and curious, female."
+        },
+        {
+          "id": "murloc.neutral_1",
+          "name": "Shallows Croaker",
+          "sex": "neutral",
+          "character": "A small amphibian creature with a croaking, bubbling voice, jumpy and loud."
+        }
+      ]
+    },
+    {
+      "id": "gnoll",
+      "name": "Gnoll",
+      "match": {
+        "races": [
+          "gnoll"
+        ],
+        "factions": [
+          "Riverpaw",
+          "Redridge Gnolls",
+          "Mosshide"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Panting and cackling, words torn off between growls and a rising laugh.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Pack bullies. Broken Common, taunts, greed for bones and shinies.",
+      "avoid": "Continuous barking. Words must stay understandable.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Gnoll"
+        ],
+        "note": "The wiki describes a rising cackle that ends in panting, and broken Common."
+      },
+      "voices": [
+        {
+          "id": "gnoll.male_1",
+          "name": "Pack Brute",
+          "sex": "male",
+          "character": "An adult man of bestial build with a hoarse, snarling voice, mean and excitable."
+        },
+        {
+          "id": "gnoll.female_1",
+          "name": "Hyena Matron",
+          "sex": "female",
+          "character": "An adult woman of bestial build with a raw, cackling voice, cruel and gleeful."
+        },
+        {
+          "id": "gnoll.neutral_1",
+          "name": "Bone Gnawer",
+          "sex": "neutral",
+          "character": "A beastlike creature with a rough, panting voice, hungry and nervous."
+        }
+      ]
+    },
+    {
+      "id": "kobold",
+      "name": "Kobold",
+      "match": {
+        "races": [
+          "kobold"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Hasty and squeaky, sniffing between words, with panicked repeats.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "high",
+          "texture": "rough"
+        }
+      },
+      "manner": "Broken grammar and one great fear: losing the candle.",
+      "phrases": [
+        "You no take candle"
+      ],
+      "avoid": "Correcting the grammar. Read it exactly as written.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Kobold"
+        ],
+        "note": "The candle line is on the wiki. No accent is named."
+      },
+      "voices": [
+        {
+          "id": "kobold.male_1",
+          "name": "Tunnel Digger",
+          "sex": "male",
+          "character": "A small creature with a scratchy, squeaking male voice, greedy and frightened."
+        },
+        {
+          "id": "kobold.female_1",
+          "name": "Candle Hoarder",
+          "sex": "female",
+          "character": "A small creature with a shrill, scratchy female voice, bossy and nervous."
+        },
+        {
+          "id": "kobold.neutral_1",
+          "name": "Wax Dripper",
+          "sex": "neutral",
+          "character": "A small ratlike creature with a thin, nasal voice, twitchy and suspicious."
+        }
+      ]
+    },
+    {
+      "id": "quilboar",
+      "name": "Quilboar",
+      "match": {
+        "races": [
+          "quilboar",
+          "quillboar",
+          "bristleback"
+        ],
+        "factions": [
+          "Razormane",
+          "Razorfen"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Snorting and grunting, short shoves of speech from deep in the throat.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Territorial thorn folk. Crude, religious, hostile to visitors.",
+      "avoid": "Pig noises instead of words.",
+      "evidence": {
+        "level": "wiki",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Quilboar"
+        ],
+        "note": "The wiki describes squealing, grumbling and grunting in low guttural tones."
+      },
+      "voices": [
+        {
+          "id": "quilboar.male_1",
+          "name": "Thorn Guard",
+          "sex": "male",
+          "character": "An adult man of bristly, heavy build with a low, snorting voice, aggressive and dull."
+        },
+        {
+          "id": "quilboar.female_1",
+          "name": "Briar Mystic",
+          "sex": "female",
+          "character": "An adult woman of bristly build with a coarse, low, grunting voice, superstitious and fierce."
+        },
+        {
+          "id": "quilboar.neutral_1",
+          "name": "Bramble Snout",
+          "sex": "neutral",
+          "character": "A tusked creature with a thick, guttural voice, irritable and loud."
+        }
+      ]
+    },
+    {
+      "id": "centaur",
+      "name": "Centaur",
+      "match": {
+        "races": [
+          "centaur"
+        ],
+        "factions": [
+          "Gelkis Clan Centaur",
+          "Magram Clan Centaur",
+          "Kolkar",
+          "Maraudine"
+        ],
+        "zones": [
+          "Maraudon"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Galloping, breathless phrases with shouted ends.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Warlike clans. Boasts, feuds and tribute. Little patience for talk.",
+      "avoid": "Horse noises or a Mongol film cliche.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech."
+      },
+      "voices": [
+        {
+          "id": "centaur.male_1",
+          "name": "Clan Raider",
+          "sex": "male",
+          "character": "An adult man with a broad, rough baritone voice, arrogant and loud."
+        },
+        {
+          "id": "centaur.female_1",
+          "name": "Steppe Rider",
+          "sex": "female",
+          "character": "An adult woman with a fierce, throaty voice, proud and impatient."
+        }
+      ]
+    },
+    {
+      "id": "furbolg",
+      "name": "Furbolg",
+      "match": {
+        "races": [
+          "furbolg"
+        ],
+        "factions": [
+          "Timbermaw Hold",
+          "Timbermaw",
+          "Stillpine"
+        ],
+        "subzones": [
+          "Timbermaw Hold"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Lumbering and simple, with deep huffs and gentle repetition.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Shamanic bear folk, wounded by corruption. Plain, slow and trusting once won over.",
+      "avoid": "Cute teddy-bear tones.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Furbolg"
+        ],
+        "note": "The wiki only lists their languages."
+      },
+      "voices": [
+        {
+          "id": "furbolg.male_1",
+          "name": "Den Chief",
+          "sex": "male",
+          "character": "An adult man of bearlike size with a huge, furry bass voice, wary and honest."
+        },
+        {
+          "id": "furbolg.female_1",
+          "name": "Den Mother",
+          "sex": "female",
+          "character": "An adult woman of bearlike size with a deep, warm, rough voice, protective."
+        },
+        {
+          "id": "furbolg.neutral_1",
+          "name": "Totem Cub Keeper",
+          "sex": "neutral",
+          "character": "A bearlike creature with a low, rumbling voice, shy and simple."
+        }
+      ]
+    },
+    {
+      "id": "naga",
+      "name": "Naga",
+      "match": {
+        "races": [
+          "naga"
+        ]
+      },
+      "accent": "A silky, archaic British English accent with lengthened s sounds.",
+      "accent_strength": "medium",
+      "rhythm": "Slithering and gliding, with hissed endings and sudden strikes.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Fallen Highborne of the deep. Vain, vengeful, sure of their return.",
+      "avoid": "Hissing on every word.",
+      "evidence": {
+        "level": "design_choice",
+        "sources": [
+          "https://warcraft.wiki.gg/wiki/Naga"
+        ],
+        "note": "The wiki lists languages only. The archaic color recalls their Highborne past."
+      },
+      "voices": [
+        {
+          "id": "naga.male_1",
+          "name": "Tide Myrmidon",
+          "sex": "male",
+          "character": "An adult man with a wet, very low, rough voice, brutal and obedient."
+        },
+        {
+          "id": "naga.female_1",
+          "name": "Siren of the Trench",
+          "sex": "female",
+          "character": "An adult woman with a gliding, cold alto voice, seductive and cruel."
+        }
+      ]
+    },
+    {
+      "id": "demon",
+      "name": "Demons",
+      "match": {
+        "races": [
+          "demon",
+          "dreadlord",
+          "nathrezim",
+          "doomguard",
+          "felguard",
+          "imp",
+          "succubus",
+          "eredar",
+          "pit_lord"
+        ],
+        "factions": [
+          "Burning Legion",
+          "Demon"
+        ]
+      },
+      "accent": "A cold, theatrical British English accent with sharpened consonants.",
+      "accent_strength": "medium",
+      "rhythm": "Slow relish, savoring threats, with sudden contempt.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Corruptors with endless time. Every sentence is a bargain or a sentence of death.",
+      "avoid": "Growl effects inside the voice design. Add effects later.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on accent."
+      },
+      "voices": [
+        {
+          "id": "demon.male_1",
+          "name": "Legion Herald",
+          "sex": "male",
+          "character": "An adult man with a cavernous, dark voice, mocking and absolute."
+        },
+        {
+          "id": "demon.female_1",
+          "name": "Temptress of the Pit",
+          "sex": "female",
+          "character": "An adult woman with a smooth, poisonous voice, teasing and merciless."
+        },
+        {
+          "id": "demon.neutral_1",
+          "name": "Lesser Fiend",
+          "sex": "neutral",
+          "character": "A twisted creature with a rough, spiteful voice, servile and vicious."
+        }
+      ]
+    },
+    {
+      "id": "demon.satyr",
+      "name": "Satyr",
+      "parent": "demon",
+      "match": {
+        "races": [
+          "satyr"
+        ],
+        "factions": [
+          "Satyr"
+        ]
+      },
+      "accent": "A whispering, degenerate British English accent with purring consonants.",
+      "rhythm": "Sly and curling, with chuckles between phrases.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "breathy"
+        }
+      },
+      "manner": "Cursed night elves who enjoy the curse. Flattery, riddles and malice.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech. The elven past stays faintly audible."
+      },
+      "voices": [
+        {
+          "id": "demon.satyr.male_1",
+          "name": "Hoofed Trickster",
+          "sex": "male",
+          "character": "An adult man with a raspy, purring baritone voice, sly and cruel."
+        },
+        {
+          "id": "demon.satyr.female_1",
+          "name": "Shadow Hornling",
+          "sex": "female",
+          "character": "An adult woman with a breathy, rough-edged voice, mocking and hungry."
+        }
+      ]
+    },
+    {
+      "id": "elemental",
+      "name": "Elementals",
+      "match": {
+        "races": [
+          "elemental",
+          "fire_elemental",
+          "water_elemental",
+          "air_elemental",
+          "earth_elemental"
+        ],
+        "zones": [
+          "Molten Core"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Vast and impersonal, with words formed slowly as if speech were unfamiliar.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Forces, not people. Statements and commands, no small talk.",
+      "avoid": "Strong effects inside the voice design.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on accent."
+      },
+      "voices": [
+        {
+          "id": "elemental.male_1",
+          "name": "Molten Lord",
+          "sex": "male",
+          "character": "An adult man with a thunderous, crackling deep voice, wrathful and proud."
+        },
+        {
+          "id": "elemental.female_1",
+          "name": "Tidal Princess",
+          "sex": "female",
+          "character": "An adult woman with a flowing, resonant voice, cold and majestic."
+        },
+        {
+          "id": "elemental.neutral_1",
+          "name": "Stone Voice",
+          "sex": "neutral",
+          "character": "An ageless, genderless voice, very deep and grinding, emotionless."
+        }
+      ]
+    },
+    {
+      "id": "dryad",
+      "name": "Dryads and keepers of the grove",
+      "match": {
+        "races": [
+          "dryad",
+          "keeper_of_the_grove",
+          "nymph"
+        ]
+      },
+      "accent": "A light, musical English accent with clear, open vowels.",
+      "accent_strength": "light",
+      "rhythm": "Playful and rippling like water, or solemn for the elder keepers.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "smooth"
+        }
+      },
+      "manner": "Children of the forest. Dryads tease and dance, keepers warn and mourn.",
+      "avoid": "Childish baby talk.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on accent."
+      },
+      "voices": [
+        {
+          "id": "dryad.male_1",
+          "name": "Grove Guardian",
+          "sex": "male",
+          "character": "An adult man with a deep, noble, wooden-toned voice, solemn and protective."
+        },
+        {
+          "id": "dryad.female_1",
+          "name": "Glade Dancer",
+          "sex": "female",
+          "character": "A young woman with a bright, bell-like voice, playful and free."
+        }
+      ]
+    },
+    {
+      "id": "ancient",
+      "name": "Ancients and treants",
+      "match": {
+        "races": [
+          "ancient",
+          "treant",
+          "tree"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Extremely slow, with creaking pauses and words that seem to grow.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Older than kingdoms. Kind, worried, never hurried.",
+      "avoid": "A yawning comic tree.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech."
+      },
+      "voices": [
+        {
+          "id": "ancient.male_1",
+          "name": "Ancient of Lore",
+          "sex": "male",
+          "character": "An elderly man with an enormous, creaking bass voice, wise and gentle."
+        },
+        {
+          "id": "ancient.female_1",
+          "name": "Ancient of Wind",
+          "sex": "female",
+          "character": "An elderly woman with a deep, rustling voice, tender and grave."
+        },
+        {
+          "id": "ancient.neutral_1",
+          "name": "Walking Oak",
+          "sex": "neutral",
+          "character": "An ageless creature with a very low, woody voice, patient and kind."
+        }
+      ]
+    },
+    {
+      "id": "giant",
+      "name": "Giants and ettins",
+      "match": {
+        "races": [
+          "giant",
+          "sea_giant",
+          "mountain_giant",
+          "ettin"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Ponderous and echoing, with long gaps between heavy words.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Lonely masses of stone and sea. Simple truths, slow anger.",
+      "avoid": "Stupidity as a joke.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech."
+      },
+      "voices": [
+        {
+          "id": "giant.male_1",
+          "name": "Cliff Strider",
+          "sex": "male",
+          "character": "An adult man of colossal size with an immense, rolling bass voice, slow and sad."
+        },
+        {
+          "id": "giant.female_1",
+          "name": "Surf Giantess",
+          "sex": "female",
+          "character": "An adult woman of colossal size with a very deep, broad voice, moody and strong."
+        },
+        {
+          "id": "giant.neutral_1",
+          "name": "Boulder Heart",
+          "sex": "neutral",
+          "character": "A colossal stone creature with an extremely low, grinding voice, calm."
+        }
+      ]
+    },
+    {
+      "id": "harpy",
+      "name": "Harpy",
+      "match": {
+        "races": [
+          "harpy"
+        ],
+        "factions": [
+          "Witchwing",
+          "Windfury",
+          "Bloodfeather"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Screeching rises and snapping stops, quick to insult.",
+      "pace": "brisk",
+      "tendencies": {
+        "male": {
+          "pitch": "high",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "high",
+          "texture": "rough"
+        }
+      },
+      "manner": "Spiteful nest sisters. Gossip, screams and theft.",
+      "avoid": "Painful screeching for whole paragraphs.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech. The male voice only covers unusual source data."
+      },
+      "voices": [
+        {
+          "id": "harpy.male_1",
+          "name": "Carrion Mimic",
+          "sex": "male",
+          "character": "An adult man with a hoarse, high, birdlike voice, spiteful and quick."
+        },
+        {
+          "id": "harpy.female_1",
+          "name": "Nest Screecher",
+          "sex": "female",
+          "character": "An adult woman with a shrill, scratchy voice, vicious and vain."
+        }
+      ]
+    },
+    {
+      "id": "trogg",
+      "name": "Trogg",
+      "match": {
+        "races": [
+          "trogg"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Grunted fragments with drooling, dull stresses.",
+      "pace": "slow",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "rough"
+        }
+      },
+      "manner": "Barely speaks. Hunger, stones and shouting.",
+      "avoid": "Mocking disabilities.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech."
+      },
+      "voices": [
+        {
+          "id": "trogg.male_1",
+          "name": "Rockjaw Lout",
+          "sex": "male",
+          "character": "An adult man with a thick, wet, low voice, dumb and aggressive."
+        },
+        {
+          "id": "trogg.female_1",
+          "name": "Cave Lout",
+          "sex": "female",
+          "character": "An adult woman with a coarse, grunting low voice, stubborn and loud."
+        },
+        {
+          "id": "trogg.neutral_1",
+          "name": "Rubble Eater",
+          "sex": "neutral",
+          "character": "A hunched creature with a throaty, slobbering low voice, confused and angry."
+        }
+      ]
+    },
+    {
+      "id": "worgen",
+      "name": "Worgen",
+      "match": {
+        "races": [
+          "worgen"
+        ],
+        "zones": [
+          "Shadowfang Keep"
+        ]
+      },
+      "accent": "A growled British English accent with rough, throaty vowels.",
+      "accent_strength": "medium",
+      "rhythm": "Tense and snarling, holding back the beast between words.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "rough"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "rough"
+        }
+      },
+      "manner": "Cursed humans or feral beasts. Rage with a human memory.",
+      "avoid": "Continuous growling.",
+      "evidence": {
+        "level": "player_opinion",
+        "sources": [
+          "https://eu.forums.blizzard.com/en/wow/t/the-accents-of-wow/446841"
+        ],
+        "note": "Players hear British, partly Cockney, from the later playable worgen. Old world worgen rarely speak."
+      },
+      "voices": [
+        {
+          "id": "worgen.male_1",
+          "name": "Moonlit Beast",
+          "sex": "male",
+          "character": "An adult man with a deep, snarling voice, furious and tormented."
+        },
+        {
+          "id": "worgen.female_1",
+          "name": "Howling Huntress",
+          "sex": "female",
+          "character": "An adult woman with a rough, low voice, fierce and bitter."
+        }
+      ]
+    },
+    {
+      "id": "qiraji",
+      "name": "Qiraji and silithid",
+      "match": {
+        "races": [
+          "qiraji",
+          "silithid",
+          "nerubian",
+          "tolvir",
+          "anubisath"
+        ],
+        "zones": [
+          "Ahn'Qiraj",
+          "Ruins of Ahn'Qiraj",
+          "Temple of Ahn'Qiraj"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Clicking, mechanical precision with chilling calm.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "low",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "resonant"
+        },
+        "neutral": {
+          "pitch": "low",
+          "texture": "breathy"
+        }
+      },
+      "manner": "An insect empire serving an old god. Imperial, alien, without pity.",
+      "avoid": "Middle Eastern imitation because of the desert setting.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on accent."
+      },
+      "voices": [
+        {
+          "id": "qiraji.male_1",
+          "name": "Hive Prophet",
+          "sex": "male",
+          "character": "An adult man with a cold, layered low voice, commanding and alien."
+        },
+        {
+          "id": "qiraji.female_1",
+          "name": "Swarm Princess",
+          "sex": "female",
+          "character": "An adult woman with a sharp, ringing voice, imperious and merciless."
+        },
+        {
+          "id": "qiraji.neutral_1",
+          "name": "Chitin Sentinel",
+          "sex": "neutral",
+          "character": "An inhuman creature with a dry, hollow voice, exact and empty."
+        }
+      ]
+    },
+    {
+      "id": "construct",
+      "name": "Titan constructs, earthen and machines",
+      "match": {
+        "races": [
+          "earthen",
+          "stone_giant_construct",
+          "mechanical",
+          "golem",
+          "robot",
+          "watcher"
+        ],
+        "zones": [
+          "Uldaman"
+        ]
+      },
+      "accent": "A neutral English accent without a recognizable region.",
+      "accent_strength": "none",
+      "rhythm": "Perfectly even, with measured gaps and equal stress on every word.",
+      "pace": "measured",
+      "tendencies": {
+        "male": {
+          "pitch": "mid",
+          "texture": "resonant"
+        },
+        "female": {
+          "pitch": "mid",
+          "texture": "smooth"
+        },
+        "neutral": {
+          "pitch": "mid",
+          "texture": "resonant"
+        }
+      },
+      "manner": "Reports, protocols and very old orders. Curiosity slips through rarely.",
+      "avoid": "A modern voice assistant tone.",
+      "evidence": {
+        "level": "design_choice",
+        "note": "No source on speech."
+      },
+      "voices": [
+        {
+          "id": "construct.male_1",
+          "name": "Vault Custodian",
+          "sex": "male",
+          "character": "An adult man with a stony, level baritone voice, dutiful and remote."
+        },
+        {
+          "id": "construct.female_1",
+          "name": "Archive Construct",
+          "sex": "female",
+          "character": "An adult woman with a clear, level voice, exact and serene."
+        },
+        {
+          "id": "construct.neutral_1",
+          "name": "Clockwork Unit",
+          "sex": "neutral",
+          "character": "A genderless voice, flat and clear with a metallic edge, obedient."
+        }
+      ]
+    }
+  ]
+}

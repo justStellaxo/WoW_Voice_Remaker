@@ -921,7 +921,7 @@ class TestDesktopAndReleaseConfig(unittest.TestCase):
             self.assertEqual(resources["backend/src"], ["wow_voice_remaker/**/*.py"])
             self.assertCountEqual(resources["backend/recipes"], [
                 "models.json", "archetypes.json", "sample_pronunciations.json",
-                "cookbook_presets.json",
+                "cookbook_presets.json", "speech_cultures.json",
             ])
             self.assertCountEqual(resources["backend/fixtures"], [
                 "bakeoff_eval/eval_corpus.json", "bakeoff_eval/entity_watchlist.json",

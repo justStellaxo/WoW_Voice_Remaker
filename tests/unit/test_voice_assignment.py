@@ -1,4 +1,4 @@
-"""Layer 1 unit tests for 5-tier deterministic fallback voice assignment resolution."""
+"""Layer 1 unit tests for deterministic fallback voice assignment resolution."""
 
 from __future__ import annotations
 
