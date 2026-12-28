@@ -21,6 +21,7 @@
     "models",
     "corpus_snapshots",
     "voice_profiles",
+    "approvals_sha256",
     "coverage",
     "missing_count",
     "missing_utterance_ids",
@@ -29,6 +30,7 @@
   ],
   "properties": {
     "schema_version": { "type": "string", "const": "1.0" },
+    "approvals_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "ai_generated": { "type": "boolean", "const": true },
     "generator": { "type": "string", "minLength": 1 },
     "build_id": { "type": "string", "minLength": 1 },
@@ -62,6 +64,7 @@
     },
     "models": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "required": ["provider_id", "model_revision", "license_id", "disclosure_requirements"],
@@ -84,6 +87,7 @@
     },
     "corpus_snapshots": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "required": [
@@ -113,6 +117,7 @@
     },
     "voice_profiles": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "required": [
@@ -124,6 +129,8 @@
           "consent_notes",
           "provider_id",
           "model_revision",
+          "approved_at",
+          "status",
           "profile_revision_hash"
         ],
         "properties": {
@@ -139,9 +146,9 @@
           "model_revision": { "type": "string" },
           "reference_audio_sha256": { "type": ["string", "null"] },
           "profile_revision_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "status": { "type": "string" },
+          "status": { "type": "string", "const": "approved" },
           "reviewed_by": { "type": ["string", "null"] },
-          "approved_at": { "type": ["string", "null"] }
+          "approved_at": { "type": "string", "minLength": 1 }
         }
       }
     },

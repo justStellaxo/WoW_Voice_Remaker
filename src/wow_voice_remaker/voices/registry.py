@@ -192,6 +192,11 @@ def _coerce_profile_status(raw: ProfileStatus | str) -> ProfileStatus:
     return ProfileStatus(raw.strip())
 
 
+def verified_rights_status(value: object) -> bool:
+    """Check the same set of documented rights for local and exported profiles."""
+    return isinstance(value, str) and value.strip().lower() in _VERIFIED_RIGHTS_STATUSES
+
+
 def _validate_approval_provenance(
     *,
     creation_method: CreationMethod,
@@ -206,8 +211,7 @@ def _validate_approval_provenance(
     if not isinstance(reviewed_by, str) or not reviewed_by.strip():
         raise ProvenanceError("Approval requires a non-empty reviewed_by identifier")
 
-    normalized_rights = rights_status.strip().lower() if isinstance(rights_status, str) else ""
-    if normalized_rights not in _VERIFIED_RIGHTS_STATUSES:
+    if not verified_rights_status(rights_status):
         raise ProvenanceError(
             "Cannot approve voice profile with missing or unverified rights_status "
             f"({rights_status!r})"
@@ -221,7 +225,10 @@ def _validate_approval_provenance(
     for digest in (reference_audio_sha256, reusable_prompt_sha256):
         if digest is not None and not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
             raise ProvenanceError("Voice reference and prompt hashes must be SHA-256 digests")
-    if normalized_rights == "original_design" and creation_method != CreationMethod.VOICE_DESIGN:
+    if (
+        rights_status.strip().lower() == "original_design"
+        and creation_method != CreationMethod.VOICE_DESIGN
+    ):
         raise ProvenanceError("Only a designed voice may declare original_design rights")
 
     if creation_method in _CLONING_METHODS:

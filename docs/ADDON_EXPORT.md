@@ -105,6 +105,9 @@ The exporter fails validation when:
 - a required TOC/Lua/XML file is missing
 - an entry, byte count or digest differs from the manifest
 - the manifest disagrees with the chosen adapter or the recorded build
+- source, model or approved voice records are missing or unrelated to the audio
+- the manifest has ambiguous JSON fields or invalid disclosure and license metadata
+- completion counts or the claimed content breakdown differ from the lookup tables
 - the module exceeds a configured packaging limit
 
 Golden tests compare a small generated module to known-working structures from each supported player version.

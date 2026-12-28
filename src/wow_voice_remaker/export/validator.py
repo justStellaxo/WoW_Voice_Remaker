@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -19,7 +18,13 @@ from wow_voice_remaker.audio.mastering import (
 )
 from wow_voice_remaker.config import cpu_worker_count
 from wow_voice_remaker.corpus.lua_parser import LuaParseError, parse_lua_assignments
-from wow_voice_remaker.domain import AudioMasteringError, sha256_file, utc_now_iso
+from wow_voice_remaker.domain import (
+    AudioMasteringError,
+    RecipeValidationError,
+    sha256_file,
+    strict_json_loads,
+    utc_now_iso,
+)
 from wow_voice_remaker.export.base import ValidationIssue, ValidationReport
 from wow_voice_remaker.export.lua_writer import (
     check_lua_syntax_sanity,
@@ -29,6 +34,7 @@ from wow_voice_remaker.export.manifest import (
     MANIFEST_SCHEMA_VERSION,
     validate_manifest_disclosures,
 )
+from wow_voice_remaker.export.manifest_checks import LookupEntries, check_coverage, check_provenance
 from wow_voice_remaker.export.player import MODULE_FILE
 from wow_voice_remaker.export.player_checks import (
     VAL_AUDIO_FORMAT_MISMATCH,
@@ -123,7 +129,8 @@ def _validate_inventory(
     manifest: Mapping[str, Any],
     root: Path,
     staged_files: list[tuple[str, Path]],
-    lookup_count: int,
+    lookup_entries: LookupEntries,
+    recipe_registry: RecipeRegistry | None,
     parsed_lookup: dict[str, Any],
     parsed_lengths: dict[str, Any],
     probes: dict[str, AudioProbeInfo],
@@ -147,6 +154,7 @@ def _validate_inventory(
         or root.name != spec.module_name
         or manifest.get("game_flavor") != spec.game_flavor.value
         or manifest.get("interface_version") != spec.interface_version
+        or manifest.get("target_clients") != list(spec.target_clients)
         or manifest.get("mastering_preset_id") != spec.required_preset_id
         or manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION
         or not isinstance(manifest.get("build_id"), str)
@@ -158,13 +166,12 @@ def _validate_inventory(
             root, spec, manifest.get("locale"), parsed_lookup, parsed_lengths, probes,
         ))
 
-    coverage = manifest.get("coverage")
-    if (
-        not isinstance(coverage, Mapping)
-        or not lookup_count
-        or coverage.get("exported_count") != lookup_count
-    ):
-        mismatch("Manifest coverage does not match the lookup table")
+    try:
+        check_coverage(manifest, lookup_entries)
+        registry = recipe_registry if recipe_registry is not None else RecipeRegistry.load_default()
+        check_provenance(manifest, registry, lookup_entries)
+    except (ValueError, RecipeValidationError, OSError) as exc:
+        mismatch(str(exc))
 
     declared = manifest.get("files")
     if not isinstance(declared, Mapping):
@@ -733,8 +740,8 @@ class StagingValidator:
         # ------------------------------------------------------------------
         if manifest_path.is_file() and not manifest_path.is_symlink():
             try:
-                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                manifest_data = strict_json_loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError) as exc:
                 issues.append(
                     ValidationIssue(
                         code=VAL_MISSING_DISCLOSURE,
@@ -753,7 +760,7 @@ class StagingValidator:
                     )
                 )
                 issues.extend(_validate_inventory(
-                    manifest_data, staging_root, staged_files, len(lookup_entries),
+                    manifest_data, staging_root, staged_files, lookup_entries, self.recipe_registry,
                     parsed_lookup, parsed_lengths, probes,
                 ))
                 manifest_files = manifest_data.get("files")

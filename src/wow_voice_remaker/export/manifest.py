@@ -444,47 +444,30 @@ def validate_manifest_disclosures(
 
     raw_disclosures = manifest_data.get("disclosures")
     present_codes: set[str] = set()
-    has_non_empty_text = False
-    has_ai_mention = False
-
     if isinstance(raw_disclosures, list):
         for item in raw_disclosures:
-            if isinstance(item, str) and item.strip():
-                has_non_empty_text = True
-                present_codes.add(item.strip())
-                if "ai" in item.lower() or item.strip() == AI_GENERATED_DISCLOSURE_CODE:
-                    has_ai_mention = True
-            elif isinstance(item, Mapping):
-                code = str(item.get("code", "")).strip()
-                text = str(item.get("text", "")).strip()
-                if code:
-                    present_codes.add(code)
-                if text:
-                    has_non_empty_text = True
-                lowered_text = text.lower()
-                if (
-                    code == AI_GENERATED_DISCLOSURE_CODE
-                    or "ai-generated" in lowered_text
-                    or "ai generated" in lowered_text
-                ):
-                    has_ai_mention = True
+            if not isinstance(item, Mapping):
+                break
+            code, text = item.get("code"), item.get("text")
+            if (
+                not isinstance(code, str) or not code.strip() or code in present_codes
+                or not isinstance(text, str) or not text.strip()
+            ):
+                break
+            if code in DISCLOSURE_TEXTS and DISCLOSURE_TEXTS[code] not in text:
+                break
+            present_codes.add(code)
 
-    if not raw_disclosures or not isinstance(raw_disclosures, list) or not has_non_empty_text:
+    if (
+        not isinstance(raw_disclosures, list)
+        or len(present_codes) != len(raw_disclosures)
+        or AI_GENERATED_DISCLOSURE_CODE not in present_codes
+    ):
         issues.append(
             ValidationIssue(
                 code="VAL_MISSING_DISCLOSURE",
                 severity="error",
-                message="Manifest 'disclosures' list must be non-empty",
-                path=manifest_path,
-                details={"field": "disclosures"},
-            )
-        )
-    elif not has_ai_mention:
-        issues.append(
-            ValidationIssue(
-                code="VAL_MISSING_DISCLOSURE",
-                severity="error",
-                message="Manifest 'disclosures' must include an AI-generated audio disclosure",
+                message="Expected unique, complete disclosures including AI-generated audio",
                 path=manifest_path,
                 details={"present_codes": sorted(present_codes)},
             )

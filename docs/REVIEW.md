@@ -576,3 +576,10 @@ The manifest now links each recording to its source, voice and model
 revision. Reviewer identities and consent details stay in the local
 profile. The ZIP test checks both the public fields and the intact
 local record. Rebuild previous exports to include the per-file links.
+
+The staging validator accepted 31 damaged manifest variants, including
+duplicate fields, blank disclosure texts, revoked rights, unknown file
+references and contradictory completion counts. It now compares the
+metadata with the model catalog, per-file links and actual Lua events.
+The rebuilt 200-event pack passed these checks, the golden JSON Schema
+and a second ZIP, installation and Lua playback lookup test.

@@ -18,6 +18,7 @@ from wow_voice_remaker.export import (
     VAL_CASE_PATH_COLLISION,
     VAL_DUPLICATE_LOOKUP_KEY,
     VAL_IMPLAUSIBLE_DURATION,
+    VAL_MANIFEST_MISMATCH,
     VAL_MISSING_AUDIO_FILE,
     VAL_MISSING_DISCLOSURE,
     VAL_MISSING_REQUIRED_FILE,
@@ -312,6 +313,72 @@ class TestExportValidatorNegative(unittest.TestCase):
             report = StagingValidator(max_package_bytes=1024).validate(staged)
             self.assertFalse(report.passed)
             self.assertIn(VAL_SIZE_LIMIT_EXCEEDED, report.error_codes)
+
+    def test_missing_or_unrelated_model_and_source_metadata_blocks_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._clone_staging(Path(td))
+            path = root / "generated/manifest.json"
+            original = path.read_text("utf-8")
+            audio = next(k for k in json.loads(original)["files"] if k.endswith(".mp3"))
+            for keys, bad in (
+                (("models",), []),
+                (("models", 0, "license_id"), "unspecified"),
+                (("models", 0, "disclosure_requirements"), []),
+                (("models", 0, "provider_id"), ["wrong"]),
+                (("voice_profiles",), None),
+                (("voice_profiles", 0, "status"), "retired"),
+                (("voice_profiles", 0, "rights_status"), "revoked"),
+                (("voice_profiles", 0, "profile_revision_hash"), "abc"),
+                (("corpus_snapshots",), []),
+                (("corpus_snapshots", 0, "import_sha256"), "not a digest"),
+                (("corpus_snapshots", 0, "license_notes"), ""),
+                (("files", audio, "profile_id"), "wrong"),
+                (("files", audio, "source_id"), None),
+                (("files", audio, "model_revision"), "wrong"),
+                (("target_clients",), []),
+                (("known_limitations",), False),
+                (("missing_count",), False),
+                (("build_completeness",), "partial"),
+                (("coverage", "total_utterances"), 20),
+                (("coverage", "completion_ratio"), 0.0),
+                (("coverage", "counts_by_content_type"), {"complete": 3}),
+                (("coverage", "counts_by_category"), {"quests": 2, "gossip": 1}),
+            ):
+                with self.subTest(field=keys):
+                    data = json.loads(original)
+                    node = data
+                    for field in keys[:-1]:
+                        node = node[field]
+                    node[keys[-1]] = bad
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    report = StagingValidator().validate(root)
+                    self.assertIn(VAL_MANIFEST_MISMATCH, report.error_codes)
+
+    def test_empty_or_misleading_disclosures_and_ambiguous_json_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._clone_staging(Path(td))
+            path = root / "generated/manifest.json"
+            original = path.read_text("utf-8")
+            ai, synthetic = json.loads(original)["disclosures"]
+            for entries in (
+                ["A trail", synthetic],
+                [dict(ai, text="   "), synthetic],
+                [dict(ai, text="A trail"), synthetic],
+                [ai, dict(synthetic, text=None)],
+                [ai, dict(synthetic, text="")],
+                [ai, ai, synthetic],
+            ):
+                with self.subTest(entries=entries):
+                    data = json.loads(original)
+                    data["disclosures"] = entries
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    self.assertIn(
+                        VAL_MISSING_DISCLOSURE, StagingValidator().validate(root).error_codes
+                    )
+            for prefix in ('"ai_generated":false,', '"unused":NaN,', '"unused":1e999,'):
+                with self.subTest(prefix=prefix):
+                    path.write_text(original.replace("{", "{" + prefix, 1), encoding="utf-8")
+                    self.assertFalse(StagingValidator().validate(root).passed)
 
     def test_09_val_missing_disclosure(self) -> None:
         # Case A: ai_generated set to false

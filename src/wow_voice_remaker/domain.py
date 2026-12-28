@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -209,6 +210,28 @@ def utc_now_iso() -> str:
 def canonical_json(data: Any) -> str:
     """Serialize data deterministically for hashing and cache keys."""
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def strict_json_loads(text: str) -> Any:
+    """Parse interchange data without duplicate object keys or non-finite numbers."""
+    def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError("Duplicate JSON field")
+            fields[key] = value
+        return fields
+
+    def finite_number(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite JSON number")
+        return value
+
+    return json.loads(
+        text, object_pairs_hook=unique_fields, parse_constant=finite_number,
+        parse_float=finite_number,
+    )
 
 
 def sha256_bytes(data: bytes) -> str:
