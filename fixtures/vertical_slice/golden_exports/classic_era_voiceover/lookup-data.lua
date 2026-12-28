@@ -50,6 +50,77 @@ AI_VoiceOverData_Classic_Lookup = {
     ["module"] = "AI_VoiceOverData_Classic",
     ["schema_version"] = "1.0",
   },
+  ["player"] = {
+    ["GossipLookupByNPCID"] = {
+      [1001] = {
+        ["Well met, traveler. Keep your blade sharp."] = "g_gossip_creature_1001_38ce3cede6b6",
+      },
+      [1002] = {
+        ["Well met, traveler. Keep your blade sharp."] = "g_gossip_creature_1002_cd887d00791e",
+      },
+      [1003] = {
+        ["Hail, traveler."] = "g_gossip_creature_1003_0fd479d82c9a",
+      },
+      [1004] = {
+        ["Every ledger remembers what mortar forgets."] = "g_gossip_creature_1004_f6f93a017ec3",
+      },
+      [1005] = {
+        ["Mind the inkwells; those charts took three seasons to draft."] = "g_gossip_creature_1005_40df299bee63",
+      },
+    },
+    ["GossipLookupByNPCName"] = {
+      ["Archivist Lyra Dawnweaver"] = {
+        ["Every ledger remembers what mortar forgets."] = "g_gossip_creature_1004_f6f93a017ec3",
+      },
+      ["Captain Brenna Stormvale"] = {
+        ["Well met, traveler. Keep your blade sharp."] = "g_gossip_creature_1002_cd887d00791e",
+      },
+      ["Magister Orin Starquill"] = {
+        ["Mind the inkwells; those charts took three seasons to draft."] = "g_gossip_creature_1005_40df299bee63",
+      },
+      ["Marshal Aldric Stonehelm"] = {
+        ["Well met, traveler. Keep your blade sharp."] = "g_gossip_creature_1001_38ce3cede6b6",
+      },
+      ["Sergeant Garrick Thornwall"] = {
+        ["Hail, traveler."] = "g_gossip_creature_1003_0fd479d82c9a",
+      },
+    },
+    ["GossipLookupByObjectID"] = {},
+    ["GossipLookupByObjectName"] = {},
+    ["ItemIDLookupByQuestID"] = {},
+    ["ItemNameLookupByItemID"] = {},
+    ["NPCIDLookupByQuestID"] = {
+      [9101] = 1001,
+      [9102] = 1001,
+      [9103] = 1001,
+      [9104] = 1002,
+      [9105] = 1002,
+      [9106] = 1002,
+      [9107] = 1003,
+      [9108] = 1003,
+      [9109] = 1003,
+      [9110] = 1004,
+      [9111] = 1004,
+      [9112] = 1004,
+      [9113] = 1005,
+      [9114] = 1005,
+      [9115] = 1005,
+    },
+    ["NPCNameLookupByNPCID"] = {
+      [1001] = "Marshal Aldric Stonehelm",
+      [1002] = "Captain Brenna Stormvale",
+      [1003] = "Sergeant Garrick Thornwall",
+      [1004] = "Archivist Lyra Dawnweaver",
+      [1005] = "Magister Orin Starquill",
+    },
+    ["ObjectIDLookupByQuestID"] = {},
+    ["ObjectNameLookupByObjectID"] = {},
+    ["QuestIDLookup"] = {
+      ["accept"] = {},
+      ["complete"] = {},
+      ["progress"] = {},
+    },
+  },
   ["quests"] = {
     ["9101:accept:creature:1001"] = {
       ["content_type"] = "accept",

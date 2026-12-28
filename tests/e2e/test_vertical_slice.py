@@ -269,6 +269,10 @@ class TestVerticalSliceE2E(unittest.TestCase):
                     encoding="utf-8"
                 )
                 self.assertEqual(actual_toc, expected_toc)
+                self.assertEqual(
+                    (staging_dir / "Module.lua").read_text(encoding="utf-8"),
+                    (GOLDEN_DIR / "Module.lua").read_text(encoding="utf-8"),
+                )
 
                 expected_lookup = (GOLDEN_DIR / "lookup-data.lua").read_text(encoding="utf-8")
                 actual_lookup = (staging_dir / "generated/lookup-data.lua").read_text(
@@ -318,7 +322,7 @@ class TestVerticalSliceE2E(unittest.TestCase):
                 self.assertGreaterEqual(len(manifest["voice_profiles"]), 1)
 
                 # Verify every file hash in manifest matches staged bytes
-                self.assertEqual(len(manifest["files"]), 53)  # .toc + 2 lua + 50 mp3
+                self.assertEqual(len(manifest["files"]), 54)  # .toc + 3 lua + 50 mp3
                 for rel_path, meta in manifest["files"].items():
                     file_on_disk = staging_dir / rel_path
                     self.assertTrue(file_on_disk.is_file())
@@ -330,7 +334,7 @@ class TestVerticalSliceE2E(unittest.TestCase):
                 self.assertTrue(packaged.is_file())
                 extract_dest = tmp / "unzipped"
                 extracted = extract_zip_safely(packaged, extract_dest)
-                self.assertEqual(len(extracted), 54)  # 53 files + manifest.json
+                self.assertEqual(len(extracted), 55)  # 54 files + manifest.json
                 extracted_toc = (
                     extract_dest
                     / "AI_VoiceOverData_Classic"
@@ -367,10 +371,42 @@ class TestVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(meta["coverage"]["exported_count"], 2)
                 self.assertEqual(len(list(stage.rglob("*.mp3"))), 2)
 
+    def test_legacy_quest_without_title_is_missing_from_explicit_partial_build(self) -> None:
+        with temp_dir("wvr_legacy_") as tmp, StudioService.init_project(
+            tmp / "project", game_flavor="legacy_1_12_1",
+        ) as svc:
+            sample = tmp / "legacy.csv"
+            sample.write_text(
+                "source,quest,title,text,name,type,id\n"
+                "accept,135,,Follow me.,Guide,creature,7\n"
+                "gossip,,,Greetings.,Guide,creature,7\n",
+                encoding="utf-8",
+            )
+            svc.apply_corpus("voiceover_csv", sample)
+            svc.prepare_text(auto_approve_deterministic=True, reviewed_by="tester")
+            svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+            svc.assign_voices()
+            svc.build_render_queue()
+            self.assertEqual(svc.run_render_queue().succeeded, 2)
+            self.assertEqual(svc.master_succeeded_jobs()["mastered_count"], 2)
+            self.assertEqual(svc.run_qc()["failed"], 0)
+            svc.approve_passing_artifacts("tester")
+            with self.assertRaisesRegex(ExportValidationError, "title"):
+                svc.build_export()
+            result = svc.build_export(allow_partial=True)
+            self.assertEqual(result["missing_count"], 1)
+            self.assertEqual(result["exported_count"], 1)
+            stage = Path(result["staging_dir"])
+            self.assertEqual(len(list((stage / "generated/sounds/gossip").glob("*.mp3"))), 1)
+
     def test_each_client_exports_its_own_mastering_preset_and_toc(self) -> None:
         for spec in list_export_adapters():
             with self.subTest(adapter=spec.adapter_id), temp_dir("wvr_client_") as tmp:
-                sample = _write_csv_slice(tmp / "one.csv", 1)
+                sample = tmp / "one.csv"
+                sample.write_text(
+                    "source,quest,title,text,name,type,id\n"
+                    "accept,135,A message,Follow me.,Guide,creature,7\n", encoding="utf-8"
+                )
                 with StudioService.init_project(
                     tmp / "project", name="Client export", game_flavor=spec.game_flavor,
                 ) as svc:
@@ -388,7 +424,13 @@ class TestVerticalSliceE2E(unittest.TestCase):
                     svc.approve_passing_artifacts("tester")
                     build = svc.build_export()
                     stage = Path(build["staging_dir"])
-                    self.assertTrue((stage / spec.toc_filename).is_file())
+                    toc = (stage / spec.toc_filename).read_text(encoding="utf-8")
+                    self.assertIn("## X-VoiceOver-DataModule-Version: 1", toc)
+                    self.assertIn("## RequiredDeps: AI_VoiceOver", toc)
+                    self.assertIn("## LoadOnDemand: 1", toc)
+                    self.assertEqual(toc.strip().splitlines()[-1], "Module.lua")
+                    module = (stage / "Module.lua").read_text(encoding="utf-8")
+                    self.assertIn(f'DataModules:Register("{spec.module_name}"', module)
                     meta = json.loads((stage / "generated/manifest.json").read_text("utf-8"))
                     self.assertEqual(meta["mastering_preset_id"], spec.required_preset_id)
                     self.assertEqual(meta["module_name"], spec.module_name)
@@ -406,8 +448,8 @@ class TestVerticalSliceE2E(unittest.TestCase):
             },
         )
         self.assertFalse(specs["classic_era_voiceover"].legacy_mode)
-        self.assertEqual(specs["classic_era_voiceover"].interface_version, "11506")
-        self.assertEqual(specs["tbc_anniversary_voiceover"].interface_version, "20505")
+        self.assertEqual(specs["classic_era_voiceover"].interface_version, "11509")
+        self.assertEqual(specs["tbc_anniversary_voiceover"].interface_version, "20506")
         self.assertTrue(specs["legacy_1_12_1"].legacy_mode)
         self.assertEqual(specs["legacy_1_12_1"].interface_version, "11200")
         self.assertEqual(specs["legacy_1_12_1"].required_preset_id, "legacy_112_mp3_cbr")

@@ -34,6 +34,7 @@ from wow_voice_remaker.export.lua_writer import (
     render_sound_length_table_lua,
 )
 from wow_voice_remaker.export.manifest import build_export_manifest
+from wow_voice_remaker.export.player import MODULE_FILE, PLAYER_METADATA, render_player_module
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import (
@@ -58,21 +59,34 @@ def _sanitize_token(raw: str) -> str:
     return cleaned or "x"
 
 
-def _extract_quest_id(source_identifier: str, raw_payload_json: str | None) -> int | None:
-    if ":" in source_identifier:
-        prefix, tail = source_identifier.split(":", 1)
-        if prefix.strip().lower() == "quest" and tail.strip().isdigit():
-            return int(tail.strip())
-    if raw_payload_json:
-        try:
-            payload = json.loads(raw_payload_json)
-        except json.JSONDecodeError:
-            payload = None
-        if isinstance(payload, dict):
-            raw_q = payload.get("quest") or payload.get("quest_id")
-            if raw_q is not None and str(raw_q).strip().isdigit():
-                return int(str(raw_q).strip())
-    return None
+def _quest_fields(
+    source_identifier: str, raw_payload_json: str | None,
+) -> tuple[int | None, str | None]:
+    """Accept the CSV, CMaNGOS and Lua source layouts, including custom source IDs."""
+    try:
+        payload = json.loads(raw_payload_json or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    prefix, _, tail = source_identifier.partition(":")
+    candidates = [tail] if prefix.strip().lower() == "quest" else []
+    title = None
+    for row in (payload, payload.get("quest"), payload.get("entry")):
+        if not isinstance(row, dict):
+            continue
+        candidates.extend(row.get(k) for k in ("quest", "quest_id", "questId", "questid"))
+        if row is payload.get("quest"):
+            candidates.append(row.get("id"))
+        for key in ("quest_title", "questTitle", "questtitle", "title"):
+            value = row.get(key)
+            if isinstance(value, str) and value.strip() and title is None:
+                title = value.strip()
+    for candidate in candidates:
+        value = str(candidate).strip()
+        if re.fullmatch(r"[0-9]{1,10}", value) and 0 < int(value) <= 2_147_483_647:
+            return int(value), title
+    return None, title
 
 
 def compute_modern_voiceover_keys(
@@ -280,7 +294,23 @@ def query_approved_export_records(
         content_type = str(utt["content_type"])
         source_identifier = str(utt["source_identifier"])
         source_text = str(utt["source_text"])
-        quest_id = _extract_quest_id(source_identifier, utt["raw_payload_json"])
+        quest_id, quest_title = _quest_fields(source_identifier, utt["raw_payload_json"])
+        # Only the following VoiceOver events can address a recording.
+        if content_type in _QUEST_CONTENT_TYPES:
+            supported = (
+                speaker.entity_type in {"creature", "gameobject", "item"}
+                and quest_id is not None
+                and (not spec.legacy_mode or bool(quest_title))
+            )
+        else:
+            supported = (
+                content_type == ContentType.GOSSIP.value
+                and speaker.entity_type in {"creature", "gameobject"}
+                and (not spec.legacy_mode or bool(utt["npc_name"]))
+            )
+        if not supported:
+            missing_utterance_ids.append(utt_id)
+            continue
 
         category, lookup_key, sound_id, staged_rel_path = compute_modern_voiceover_keys(
             content_type=content_type,
@@ -318,6 +348,7 @@ def query_approved_export_records(
                 entity_id=speaker.entity_id,
                 npc_name=str(utt["npc_name"] or speaker_str),
                 quest_id=quest_id,
+                quest_title=quest_title,
                 source_text=source_text,
                 spoken_text=spoken_text,
                 sound_id=sound_id,
@@ -348,7 +379,7 @@ def _render_modern_toc(spec: ExportAdapterSpec, locale: str) -> str:
         "## Notes: AI-generated VoiceOver data module built by WOW Voice Remaker.",
         "## Author: WOW Voice Remaker",
         f"## Version: {__version__}",
-        "## Dependencies: AI_VoiceOver",
+        *PLAYER_METADATA,
         f"## X-WVR-Adapter: {spec.adapter_id}",
         f"## X-WVR-Flavor: {spec.game_flavor.value}",
         f"## X-WVR-Locale: {locale}",
@@ -356,6 +387,7 @@ def _render_modern_toc(spec: ExportAdapterSpec, locale: str) -> str:
         "",
         "generated/lookup-data.lua",
         "generated/sound-length-data.lua",
+        MODULE_FILE,
         "",
     ]
     return "\n".join(lines)
@@ -406,7 +438,8 @@ class _ModernVoiceOverAdapterBase:
             raise ExportValidationError(
                 f"Export build {resolved_build_id!r} blocked: {len(missing_ids)} utterance(s) "
                 f"lack approved revisions, approved voices, or approved {self._spec.audio_format} "
-                "delivery audio (pass allow_partial=True for an explicitly partial build)",
+                "delivery audio, or cannot map to a player event with a valid ID "
+                "(pass allow_partial=True for an explicitly partial build)",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
         if not records:
@@ -415,6 +448,15 @@ class _ModernVoiceOverAdapterBase:
                 f"for {self._spec.game_flavor.value}/{target_locale}",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
+
+        lookup_lua = render_lookup_table_lua(
+            records,
+            table_name=self._spec.lookup_table_global,
+            module_name=self._spec.module_name,
+            game_flavor=self._spec.game_flavor.value,
+            locale=target_locale,
+            adapter_id=self._spec.adapter_id,
+        )
 
         module_dir = create_staging_module(
             staging_root, resolved_build_id, self._spec.module_name
@@ -431,13 +473,8 @@ class _ModernVoiceOverAdapterBase:
         toc_path.write_text(_render_modern_toc(self._spec, target_locale), encoding="utf-8")
 
         # Write deterministic Lua lookup & sound-length tables
-        lookup_lua = render_lookup_table_lua(
-            records,
-            table_name=self._spec.lookup_table_global,
-            module_name=self._spec.module_name,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            adapter_id=self._spec.adapter_id,
+        (module_dir / MODULE_FILE).write_text(
+            render_player_module(self._spec), encoding="utf-8", newline="\n"
         )
         (module_dir / "generated" / "lookup-data.lua").write_text(lookup_lua, encoding="utf-8")
 
@@ -501,7 +538,7 @@ class ClassicEraVoiceOverAdapter(_ModernVoiceOverAdapterBase):
         display_name="AI VoiceOver Data - Classic Era",
         module_name="AI_VoiceOverData_Classic",
         toc_filename="AI_VoiceOverData_Classic.toc",
-        interface_version="11506",
+        interface_version="11509",
         game_flavor=GameFlavor.CLASSIC_ERA,
         target_clients=("WoW Classic Era 1.15.x", "AI_VoiceOver Data Module v1"),
         required_preset_id="classic_voiceover_mp3_64k",
@@ -510,6 +547,7 @@ class ClassicEraVoiceOverAdapter(_ModernVoiceOverAdapterBase):
         sound_length_table_global="AI_VoiceOverData_Classic_SoundLengths",
         required_files=(
             "AI_VoiceOverData_Classic.toc",
+            MODULE_FILE,
             "generated/lookup-data.lua",
             "generated/sound-length-data.lua",
             "generated/manifest.json",
@@ -527,7 +565,7 @@ class TBCAnniversaryVoiceOverAdapter(_ModernVoiceOverAdapterBase):
         display_name="AI VoiceOver Data - TBC Anniversary",
         module_name="AI_VoiceOverData_TBC",
         toc_filename="AI_VoiceOverData_TBC.toc",
-        interface_version="20505",
+        interface_version="20506",
         game_flavor=GameFlavor.TBC_ANNIVERSARY,
         target_clients=("WoW TBC Anniversary 2.5.x", "AI_VoiceOver Data Module v1"),
         required_preset_id="tbc_voiceover_mp3_64k",
@@ -536,6 +574,7 @@ class TBCAnniversaryVoiceOverAdapter(_ModernVoiceOverAdapterBase):
         sound_length_table_global="AI_VoiceOverData_TBC_SoundLengths",
         required_files=(
             "AI_VoiceOverData_TBC.toc",
+            MODULE_FILE,
             "generated/lookup-data.lua",
             "generated/sound-length-data.lua",
             "generated/manifest.json",

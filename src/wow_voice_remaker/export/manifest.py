@@ -339,7 +339,8 @@ def build_export_manifest(
     limitations = list(known_limitations)
     if missing_count > 0:
         limitations.append(
-            f"Partial build: {missing_count} eligible utterance(s) lacked approved audio."
+            f"{missing_count} eligible utterance(s) lack approved audio or a usable "
+            "VoiceOver event mapping."
         )
     if excluded_dynamic_count > 0:
         limitations.append(

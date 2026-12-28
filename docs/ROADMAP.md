@@ -27,7 +27,8 @@ Target: 200 English Vanilla lines covering at least 20 NPCs and eight voice arch
 - [ ] Implement the first real local GPU worker (Ming-3.0-tts, VoxCPM2, or Qwen3-TTS Base) in an isolated subprocess on target RTX 4090 hardware.
 - [ ] Import or create authorized voice references.
 - [x] Generate WAV masters and MP3 delivery assets (verified locally with synthetic masters; pending real GPU renders).
-- [x] Produce a compatible Vanilla lookup and sound-length table (with golden fixture validation; confirm exact layout against live Classic player).
+- [x] Verify registration and quest and gossip lookups with the VoiceOver v1 player code and synthetic audio in Lua 5.1.
+- [ ] Confirm playback, timing and addon load order in live Classic and legacy clients.
 - [ ] Test the result in the current Classic player.
 - [ ] Record throughput, VRAM, failure rate, and disk estimates on an RTX 4090.
 

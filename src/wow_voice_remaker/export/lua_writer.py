@@ -13,6 +13,7 @@ from wow_voice_remaker.corpus.lua_parser import (
     parse_lua_assignments,
 )
 from wow_voice_remaker.export.base import ExportRecord
+from wow_voice_remaker.export.player import build_player_tables
 
 _ESCAPE_MAP: dict[str, str] = {
     "\\": "\\\\",
@@ -147,6 +148,7 @@ def render_lookup_table_lua(
 
     root_table: dict[str, Any] = {
         "gossip": gossip,
+        "player": build_player_tables(records),
         "meta": {
             "adapter_id": adapter_id,
             "flavor": game_flavor,

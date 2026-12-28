@@ -4,7 +4,34 @@
 
 Target the established VoiceOver player and generate data modules. Do not fork the player until a required capability cannot be expressed by its current data-module contract.
 
-The original project produces separate quest and gossip sound paths, lookup tables, and sound-length data. Exact filenames, hash inputs, table names, and TOC loading order will be captured as golden fixtures during Phase 1 rather than reimplemented from memory.
+The [VoiceOver v1 player](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOver/DataModules.lua)
+discovers modules by their TOC metadata. Each adapter declares `AI_VoiceOver`
+as a required dependency, enables on-demand loading and advertises data format
+1. Priority 101 lets the selected pack take precedence over the
+[Vanilla pack](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOverData_Vanilla/AI_VoiceOverData_Vanilla.toc)
+at priority 100. Install one locale per module.
+
+The TOC loads the two generated data tables first. A fixed `Module.lua`
+then registers them and maps the player's filenames to the existing MP3
+paths and measured durations. Regenerate exports built before this loader
+was added. Existing approved delivery audio can be reused.
+
+### Supported events
+
+- Quest acceptance, progress and completion use a positive quest ID. Only
+  one recording can answer a given quest ID and event. An acceptance line
+  supplies the quest giver for quest-log playback.
+- On the [legacy clients](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOver/Compatibility.lua),
+  include the original quest title in `title` or `quest_title` in CSV or
+  the corresponding field of a nested quest or discovery entry. The player
+  uses the title, speaker and text when the client has no quest ID API.
+- Creature and game-object gossip and greetings match by ID or by name
+  and original text. The generated tables include the original gossip
+  strings and names, which must be covered by the pack's rights review.
+  Supply a speaker name for legacy clients.
+- A line without an addressable event, such as a scripted announcement,
+  counts as missing. Only explicitly partial builds may omit it. Colliding
+  event mappings fail the build to avoid silently choosing a voice.
 
 ## Export inputs
 
@@ -27,6 +54,7 @@ The exact player-compatible names remain adapter-owned. The conceptual layout is
 ```text
 AI_VoiceOverData_<Flavor>/
   AI_VoiceOverData_<Flavor>.toc
+  Module.lua
   generated/
     sounds/
       quests/

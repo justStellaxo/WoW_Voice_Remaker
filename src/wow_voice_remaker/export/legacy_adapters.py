@@ -22,6 +22,7 @@ from wow_voice_remaker.export.lua_writer import (
     render_sound_length_table_lua,
 )
 from wow_voice_remaker.export.manifest import build_export_manifest
+from wow_voice_remaker.export.player import MODULE_FILE, PLAYER_METADATA, render_player_module
 from wow_voice_remaker.export.voiceover_classic import query_approved_export_records
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
@@ -35,7 +36,7 @@ def _render_legacy_toc(spec: ExportAdapterSpec, locale: str) -> str:
         "## Notes: AI-generated legacy VoiceOver data module (strict CBR MP3, no ID3v2).",
         "## Author: WOW Voice Remaker",
         f"## Version: {__version__}",
-        "## Dependencies: VoiceOver",
+        *PLAYER_METADATA,
         f"## X-WVR-Adapter: {spec.adapter_id}",
         f"## X-WVR-Flavor: {spec.game_flavor.value}",
         f"## X-WVR-Locale: {locale}",
@@ -45,6 +46,7 @@ def _render_legacy_toc(spec: ExportAdapterSpec, locale: str) -> str:
         "",
         "generated\\lookup-data.lua",
         "generated\\sound-length-data.lua",
+        MODULE_FILE,
         "",
     ]
     return "\n".join(lines)
@@ -95,7 +97,8 @@ class _LegacyVoiceOverAdapterBase:
             raise ExportValidationError(
                 f"Legacy export {resolved_build_id!r} ({self._spec.adapter_id}) blocked: "
                 f"{len(missing_ids)} utterance(s) lack approved revisions, approved voices, "
-                "or approved delivery audio",
+                "approved delivery audio, or legacy event data "
+                "(quest ID and title, or gossip speaker name)",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
         if not records:
@@ -104,6 +107,15 @@ class _LegacyVoiceOverAdapterBase:
                 f"for {self._spec.game_flavor.value}/{target_locale}",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
+
+        lookup_lua = render_lookup_table_lua(
+            records,
+            table_name=self._spec.lookup_table_global,
+            module_name=self._spec.module_name,
+            game_flavor=self._spec.game_flavor.value,
+            locale=target_locale,
+            adapter_id=self._spec.adapter_id,
+        )
 
         module_dir = create_staging_module(
             staging_root, resolved_build_id, self._spec.module_name
@@ -119,13 +131,8 @@ class _LegacyVoiceOverAdapterBase:
             encoding="utf-8",
         )
 
-        lookup_lua = render_lookup_table_lua(
-            records,
-            table_name=self._spec.lookup_table_global,
-            module_name=self._spec.module_name,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            adapter_id=self._spec.adapter_id,
+        (module_dir / MODULE_FILE).write_text(
+            render_player_module(self._spec), encoding="utf-8", newline="\n"
         )
         (module_dir / "generated" / "lookup-data.lua").write_text(lookup_lua, encoding="utf-8")
 
@@ -204,6 +211,7 @@ class Legacy1121Adapter(_LegacyVoiceOverAdapterBase):
         sound_length_table_global="AI_VoiceOverData_Legacy112_SoundLengths",
         required_files=(
             "AI_VoiceOverData_Legacy112.toc",
+            MODULE_FILE,
             "generated/lookup-data.lua",
             "generated/sound-length-data.lua",
             "generated/manifest.json",
@@ -233,6 +241,7 @@ class Legacy243Adapter(_LegacyVoiceOverAdapterBase):
         sound_length_table_global="AI_VoiceOverData_Legacy243_SoundLengths",
         required_files=(
             "AI_VoiceOverData_Legacy243.toc",
+            MODULE_FILE,
             "generated/lookup-data.lua",
             "generated/sound-length-data.lua",
             "generated/manifest.json",

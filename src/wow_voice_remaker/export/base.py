@@ -63,6 +63,7 @@ class ExportRecord:
     model_revision: str
     mastering_preset_id: str
     source_id: str
+    quest_title: str | None = None
 
     @property
     def duration_seconds(self) -> float:

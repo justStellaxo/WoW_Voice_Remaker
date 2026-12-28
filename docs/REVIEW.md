@@ -440,3 +440,25 @@ remove earlier values. Mixed numeric and string fields remain available in
 JSON metadata, with typed pairs where stringification would lose a key.
 Round trips through both database importers verify the dialogue, metadata
 and exact digest of the original file.
+
+## VoiceOver v1 integration
+
+The original golden TOC registered zero modules in the
+[upstream player](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOver/DataModules.lua).
+The four adapters now declare the correct dependency, version and load
+order. A fixed loader translates quest events and gossip IDs to the
+existing MP3 paths and measured lengths. The Classic and TBC interface
+numbers match the upstream
+[Classic](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOver/AI_VoiceOver_Vanilla.toc)
+and [TBC](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOver/AI_VoiceOver_TBC.toc)
+TOCs at that revision. See [the required inputs](ADDON_EXPORT.md#supported-events)
+for legacy titles and speaker names.
+
+In a local Lua 5.1 integration check, the unmodified upstream DataModules
+and FuzzySearch files ran with simulated game APIs against four separately
+built modules. Each registered exactly once. All 40 synthetic event checks
+returned a distinct expected clip within the corresponding module. Further
+checks covered title collisions, quest-log entries, item and object names,
+and gossip with and without a GUID. The 50-line golden fixture retained
+every existing sound path and lookup entry. The dev tests exercise the
+registration API offline. Live playback and timing still need a game client.
