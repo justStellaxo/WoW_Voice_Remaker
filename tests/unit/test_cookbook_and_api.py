@@ -941,7 +941,7 @@ class TestDesktopAndReleaseConfig(unittest.TestCase):
             "publish-release:",
             "ubuntu-latest",
             "windows-latest",
-            "macos-latest",
+            "macos-15",
             "dist:linux",
             "dist:win",
             "dist:mac",
