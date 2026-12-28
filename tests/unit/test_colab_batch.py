@@ -10,10 +10,14 @@ import subprocess
 import sys
 import unittest
 import zipfile
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from tests.helpers import temp_workspace
+from wow_voice_remaker.audio.mastering import decode_to_wav
 from wow_voice_remaker.config import ProjectPaths
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
@@ -211,6 +215,158 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             check=False,
         )
 
+    def _render_fixture(
+        self, count: int, *, real_engine: bool = False
+    ) -> tuple[BatchRequest, Path]:
+        for idx in range(count):
+            self._add_utterance(f"u{idx}", f"Line number {idx} in the test batch.")
+        engine = "qwen3-tts-1.7b" if real_engine else "synthetic"
+        revision = "Qwen/Qwen3-TTS-12Hz-1.7B-Base" if real_engine else "synthetic-dry-run-v1"
+        self.queue.build_queue(
+            self.project_id,
+            provider_id=engine,
+            model_revision=revision,
+            mastering_preset_id=self.preset_id,
+            mastering_preset_hash=self.preset_hash,
+        )
+        request = build_batch_request_from_queue(
+            self.db, self.project_id, request_id="fixture", engine_id=engine, audio_codec="wav"
+        )
+        self.assertEqual(len(request.items), count)
+        script = self.paths.root / "fixture.py"
+        archive = self.paths.root / "fixture.zip"
+        build_single_file_batch_script(request, script)
+        proc = self._run_standalone_script(script, archive)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return request, archive
+
+    def _rewrite_result(self, archive: Path, change: Callable[[dict[str, Any]], None]) -> Path:
+        output = self.paths.root / "changed.zip"
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(output, "w") as target:
+            doc = json.loads(source.read("result.json"))
+            change(doc)
+            target.writestr("result.json", json.dumps(doc))
+            for name in source.namelist():
+                if name != "result.json":
+                    target.writestr(name, source.read(name))
+        return output
+
+    def _ingest(self, archive: Path, **options: Any) -> Any:
+        return ingest_batch_result_zip(
+            archive, self.db, self.store, project_id=self.project_id, **options
+        )
+
+    def test_request_validation_and_selection(self) -> None:
+        req, _ = self._render_fixture(2)
+        for kwargs in (
+            {"version": True},
+            {"run_asr_check": "false"},
+            {"items": req.items * 2},
+            {"voice_designs": req.voice_designs * 2},
+        ):
+            with self.subTest(kwargs=list(kwargs)), self.assertRaises(ValueError):
+                BatchRequest.from_payload(replace(req, **kwargs).to_payload())
+        payload = req.to_payload()
+        payload["input"]["run_asr_check"] = "false"
+        with self.assertRaises(ValueError):
+            BatchRequest.from_payload(payload)
+        for invalid in ("../profile", "con", ".", None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                replace(req.items[0], voice_profile_id=invalid)
+
+        def export(limit: int | None = None, engine: str = "synthetic") -> BatchRequest:
+            return build_batch_request_from_queue(
+                self.db, self.project_id, request_id="selection", engine_id=engine, limit=limit
+            )
+
+        self.assertFalse(export(limit=0).items)
+        with self.assertRaises(ValueError):
+            export(limit=-1)
+        self.assertFalse(export(engine="voxcpm2").items)
+        self.db.execute(
+            "UPDATE render_job SET model_revision = 'old' WHERE id = ?", (req.items[1].job_id,)
+        )
+        self.assertEqual(export().items, req.items[:1])
+        self.db.execute("UPDATE utterance_revision SET approval_status = 'draft'")
+        self.assertFalse(export().items)
+        self.db.execute("UPDATE utterance_revision SET approval_status = 'approved'")
+        self.db.execute("UPDATE voice_profile SET reference_audio_sha256 = 'local-only'")
+        self.assertFalse(export().items)
+        self.db.execute(
+            "UPDATE voice_profile SET reference_audio_sha256 = NULL, status = 'retired'"
+        )
+        self.assertFalse(export().items)
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for WAV roundtrip")
+    def test_synthetic_run_never_completes_real_job(self) -> None:
+        req, archive = self._render_fixture(1, real_engine=True)
+        with self.assertRaises(BatchIntegrityError):
+            self._ingest(archive, expected_request_id=req.request_id)
+        self.assertEqual(self.queue.get_job(req.items[0].job_id)["state"], "pending")
+        self.assertFalse(self.db.fetchall("SELECT * FROM artifact"))
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for WAV roundtrip")
+    def test_bad_member_aborts_whole_batch_before_storing_any_masters(self) -> None:
+        req, archive = self._render_fixture(2)
+        changes = {
+            "version": lambda d: d.update(version=True),
+            "model": lambda d: d.update(model_revision="other"),
+            "design": lambda d: d.update(task="voice_design_batch"),
+            "missing key": lambda d: d["results"][1].pop("cache_key"),
+            "wrong profile": lambda d: d["results"][1].update(voice_profile_id="other"),
+            "wrong text": lambda d: d["results"][1].update(utterance_id="other"),
+            "duration": lambda d: d["results"][1].update(duration_ms=3),
+            "checksum": lambda d: d["results"][1].update(sha256="0" * 64),
+            "duplicate": lambda d: d["results"].append(d["results"][1]),
+            "conflict": lambda d: d.update(status="partial", errors=d["results"][:1]),
+            "bad error": lambda d: d.update(
+                status="partial", results=d["results"][:1], errors=[{"job_id": req.items[1].job_id}]
+            ),
+        }
+        for label, change in changes.items():
+            with self.subTest(label=label):
+                with self.assertRaises(BatchIngestError):
+                    self._ingest(self._rewrite_result(archive, change))
+                self.assertEqual(len(self.queue.list_jobs(self.project_id, state="pending")), 2)
+                self.assertFalse(self.db.fetchall("SELECT * FROM artifact"))
+                self.assertFalse(list((self.paths.data_dir / "masters").rglob("*.wav")))
+        with self.assertRaises(BatchIntegrityError):
+            self._ingest(archive, expected_request=replace(req, items=req.items[:1]))
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for WAV roundtrip")
+    def test_replay_and_jobs_claimed_during_decode_stay_untouched(self) -> None:
+        req, archive = self._render_fixture(3)
+        first, second, third = (item.job_id for item in req.items)
+
+        def add_error(doc: dict[str, Any]) -> None:
+            doc["status"] = "partial"
+            doc["errors"] = [doc["results"].pop()]
+
+        mixed = self._rewrite_result(archive, add_error)
+
+        def claim_while_decoding(*args: Any, **kwargs: Any) -> Path:
+            self.db.execute(
+                "UPDATE render_job SET state='running', lease_owner='local' WHERE id IN (?, ?)",
+                (first, third),
+            )
+            return decode_to_wav(*args, **kwargs)
+
+        with patch("wow_voice_remaker.workers.colab_batch.decode_to_wav", claim_while_decoding):
+            report = self._ingest(mixed)
+        self.assertEqual(report.completed_job_ids, (second,))
+        self.assertEqual(report.skipped_count, 2)
+        self.assertEqual(report.failed_count, 0)
+        self.assertEqual(self._ingest(mixed).skipped_count, 3)
+        self.assertEqual(len(self.db.fetchall("SELECT * FROM artifact")), 1)
+        for job_id in (first, third):
+            self.assertEqual(self.queue.get_job(job_id)["lease_owner"], "local")
+        self.db.execute(
+            "UPDATE render_job SET state='pending', lease_owner=NULL WHERE state='running'"
+        )
+        self.registry.retire_profile(self.profile["id"])
+        self.assertEqual(self._ingest(mixed).skipped_count, 3)
+        self.assertEqual(len(self.queue.list_jobs(self.project_id, state="pending")), 2)
+
     def test_script_generation_size_ast_and_size_cap_enforcement(self) -> None:
         req = BatchRequest(
             request_id="req-ast-001",
@@ -286,8 +442,8 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
 
         build_rep = self.queue.build_queue(
             self.project_id,
-            provider_id="qwen3-tts-1.7b",
-            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            provider_id="synthetic",
+            model_revision="synthetic-dry-run-v1",
             mastering_preset_id=self.preset_id,
             mastering_preset_hash=self.preset_hash,
             generation_params={"seed": 42},
@@ -298,7 +454,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.db,
             self.project_id,
             request_id="req-e2e-001",
-            engine_id="qwen3-tts-1.7b",
+            engine_id="synthetic",
             audio_codec="flac",
             run_asr_check=True,
         )
@@ -351,7 +507,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.db,
             self.store,
             project_id=self.project_id,
-            expected_request_id="req-e2e-001",
+            expected_request=batch_req,
         )
         self.assertEqual(report.status, "ok")
         self.assertEqual(report.ingested_count, 3)
@@ -385,8 +541,8 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
 
         self.queue.build_queue(
             self.project_id,
-            provider_id="qwen3-tts-1.7b",
-            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            provider_id="synthetic",
+            model_revision="synthetic-dry-run-v1",
             mastering_preset_id=self.preset_id,
             mastering_preset_hash=self.preset_hash,
             generation_params={"seed": 7},
@@ -397,7 +553,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.db,
             self.project_id,
             request_id="req-partial-1",
-            engine_id="qwen3-tts-1.7b",
+            engine_id="synthetic",
         )
         self.assertEqual(len(req1.items), 4)
         script1 = self.paths.root / "partial_1.py"
@@ -424,8 +580,8 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         # Rebuilding the queue sees 2 cache hits and creates 0 duplicate jobs!
         rebuild = self.queue.build_queue(
             self.project_id,
-            provider_id="qwen3-tts-1.7b",
-            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            provider_id="synthetic",
+            model_revision="synthetic-dry-run-v1",
             mastering_preset_id=self.preset_id,
             mastering_preset_hash=self.preset_hash,
             generation_params={"seed": 7},
@@ -438,7 +594,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.db,
             self.project_id,
             request_id="req-partial-2",
-            engine_id="qwen3-tts-1.7b",
+            engine_id="synthetic",
         )
         self.assertEqual(len(req2.items), 2)
         script2 = self.paths.root / "partial_2.py"
@@ -471,8 +627,8 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
 
         self.queue.build_queue(
             self.project_id,
-            provider_id="qwen3-tts-1.7b",
-            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            provider_id="synthetic",
+            model_revision="synthetic-dry-run-v1",
             mastering_preset_id=self.preset_id,
             mastering_preset_hash=self.preset_hash,
         )
@@ -484,13 +640,13 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.db,
             self.project_id,
             request_id="req-sec-1",
-            engine_id="qwen3-tts-1.7b",
-            limit=1,
+            engine_id="synthetic",
+            limit=2,
         )
         script = self.paths.root / "sec_batch.py"
         build_single_file_batch_script(req, script)
         valid_zip = self.paths.root / "valid.zip"
-        proc = self._run_standalone_script(script, valid_zip)
+        proc = self._run_standalone_script(script, valid_zip, "--max-items", "1")
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         # 1. Negative: mismatched request_id
@@ -545,6 +701,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             doc["errors"] = [
                 {
                     "job_id": jobs[1]["id"],
+                    "cache_key": jobs[1]["cache_key"],
                     "code": "E_CUDA_OOM",
                     "message": "Simulated remote OOM",
                     "retryable": True,
@@ -561,7 +718,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.db,
             self.store,
             project_id=self.project_id,
-            expected_request_id="req-sec-1",
+            expected_request=req,
         )
         self.assertEqual(mixed_report.ingested_count, 1)
         self.assertEqual(mixed_report.failed_count, 1)

@@ -132,3 +132,19 @@ session memory. Environment defaults remain available to the studio. The
 desktop explains which storage was used. The log filter covers interpolated
 fields and exception text. The regression tests use invented placeholder
 values. No native OS keyring was available for a live integration test.
+
+## Remote batch handoff
+
+The original ingester accepted synthetic test audio for a real Qwen job and
+overwrote a job claimed locally during decoding. Both regressions were
+reproduced with the original code. The queue exporter now selects approved
+text and design profiles matching the requested model. Local recordings,
+reusable prompts and transcripts are not transferred. Reference-based jobs
+stay local. The importer checks job, model, voice, text, file and cache identity.
+Callers can also supply the original request to check exact membership.
+
+Tests use a separate synthetic model identity and run the standalone script
+locally. Replays, concurrent claims, withdrawn approvals and malformed error
+entries cannot replace current work. All clips are checked before storing
+masters. Error entries must carry their job's cache key. The nine batch tests
+cover WAV and FLAC using FFmpeg. No GPU or external transfer was involved.

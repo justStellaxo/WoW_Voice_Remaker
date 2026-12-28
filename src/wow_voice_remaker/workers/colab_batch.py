@@ -37,6 +37,7 @@ from wow_voice_remaker.domain import (
     utc_now_iso,
 )
 from wow_voice_remaker.security.archives import extract_zip_safely
+from wow_voice_remaker.security.paths import portable_name
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 
 BATCH_SCHEMA_VERSION: int = 1
@@ -53,13 +54,14 @@ SUPPORTED_BATCH_TASKS: tuple[str, ...] = (
     "tts_render_batch",
     "voice_design_batch",
 )
-SUPPORTED_BATCH_ENGINES: tuple[str, ...] = (
-    "qwen3-tts-1.7b",
-    "voxcpm2",
-    "ming-3.0-tts-0.5b",
-    "ming-3.0-tts-tiny",
-    "synthetic",
-)
+_BATCH_MODELS = {
+    "qwen3-tts-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "voxcpm2": "openbmb/VoxCPM2",
+    "ming-3.0-tts-0.5b": "inclusionAI/Ming-3.0-tts-0.5B",
+    "ming-3.0-tts-tiny": "inclusionAI/Ming-3.0-tts-tiny",
+    "synthetic": "synthetic-dry-run-v1",
+}
+SUPPORTED_BATCH_ENGINES = tuple(_BATCH_MODELS)
 SUPPORTED_AUDIO_CODECS: tuple[str, ...] = ("flac", "wav")
 VALID_RESULT_STATUSES: frozenset[str] = frozenset({"ok", "partial", "error", "cancelled"})
 
@@ -76,8 +78,8 @@ class BatchIntegrityError(BatchIngestError, SecurityError):
 
 
 def _validate_safe_id(value: str, field_name: str) -> str:
-    cleaned = str(value).strip()
-    if not cleaned or not _SAFE_ID_RE.fullmatch(cleaned) or ".." in cleaned:
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if not portable_name(cleaned) or not _SAFE_ID_RE.fullmatch(cleaned) or ".." in cleaned:
         raise ValueError(f"Unsafe or empty {field_name}: {value!r}")
     return cleaned
 
@@ -99,11 +101,11 @@ class BatchVoiceDesignItem:
             "voice_profile_id",
             _validate_safe_id(self.voice_profile_id, "voice_profile_id"),
         )
-        if not self.description.strip():
+        if not isinstance(self.description, str) or not self.description.strip():
             raise ValueError("BatchVoiceDesignItem.description must be non-empty")
-        if not self.audition_text.strip():
+        if not isinstance(self.audition_text, str) or not self.audition_text.strip():
             raise ValueError("BatchVoiceDesignItem.audition_text must be non-empty")
-        if not self.locale.strip():
+        if not isinstance(self.locale, str) or not self.locale.strip():
             raise ValueError("BatchVoiceDesignItem.locale must be non-empty")
 
     def to_dict(self) -> dict[str, Any]:
@@ -123,9 +125,9 @@ class BatchVoiceDesignItem:
             {str(k): str(v) for k, v in raw_hints.items()} if isinstance(raw_hints, Mapping) else {}
         )
         return cls(
-            voice_profile_id=str(data["voice_profile_id"]),
-            description=str(data["description"]),
-            audition_text=str(data["audition_text"]),
+            voice_profile_id=data["voice_profile_id"],
+            description=data["description"],
+            audition_text=data["audition_text"],
             locale=str(data.get("locale", "enUS")),
             seed=int(data.get("seed", 0)),
             archetype_hints=hints,
@@ -150,13 +152,18 @@ class BatchRenderItem:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "job_id", _validate_safe_id(self.job_id, "job_id"))
-        if not str(self.utterance_id).strip():
+        if self.voice_profile_id != "":
+            object.__setattr__(
+                self, "voice_profile_id",
+                _validate_safe_id(self.voice_profile_id, "voice_profile_id"),
+            )
+        if not isinstance(self.utterance_id, str) or not self.utterance_id.strip():
             raise ValueError("BatchRenderItem.utterance_id must be non-empty")
-        if not str(self.cache_key).strip():
+        if not isinstance(self.cache_key, str) or not self.cache_key.strip():
             raise ValueError("BatchRenderItem.cache_key must be non-empty")
-        if not str(self.text).strip():
+        if not isinstance(self.text, str) or not self.text.strip():
             raise ValueError("BatchRenderItem.text must be non-empty")
-        if not str(self.locale).strip():
+        if not isinstance(self.locale, str) or not self.locale.strip():
             raise ValueError("BatchRenderItem.locale must be non-empty")
 
     def to_dict(self) -> dict[str, Any]:
@@ -188,12 +195,12 @@ class BatchRenderItem:
         ref_txt = data.get("reference_transcript")
         ref_b64 = data.get("reference_audio_b64")
         return cls(
-            job_id=str(data["job_id"]),
-            utterance_id=str(data["utterance_id"]),
-            cache_key=str(data["cache_key"]),
-            text=str(data["text"]),
+            job_id=data["job_id"],
+            utterance_id=data["utterance_id"],
+            cache_key=data["cache_key"],
+            text=data["text"],
             locale=str(data.get("locale", "enUS")),
-            voice_profile_id=str(data.get("voice_profile_id", "")),
+            voice_profile_id=data.get("voice_profile_id", ""),
             delivery=delivery,
             seed=int(data.get("seed", 0)),
             archetype_hints=hints,
@@ -223,12 +230,12 @@ class BatchRequest:
     model_revision: str | None = None
 
     def __post_init__(self) -> None:
-        if self.version != BATCH_SCHEMA_VERSION:
+        if type(self.version) is not int or self.version != BATCH_SCHEMA_VERSION:
             raise ValueError(
                 f"Unsupported batch schema version {self.version}; expected {BATCH_SCHEMA_VERSION}"
             )
         object.__setattr__(self, "request_id", _validate_safe_id(self.request_id, "request_id"))
-        if not self.project.strip():
+        if not isinstance(self.project, str) or not self.project.strip():
             raise ValueError("BatchRequest.project must be non-empty")
         if self.task not in SUPPORTED_BATCH_TASKS:
             raise ValueError(
@@ -244,6 +251,10 @@ class BatchRequest:
                 f"Unsupported audio_codec {self.audio_codec!r}; "
                 f"expected one of {SUPPORTED_AUDIO_CODECS}"
             )
+        if not isinstance(self.run_asr_check, bool):
+            raise ValueError("run_asr_check must be a boolean")
+        if self.model_revision is not None and self.model_revision != _BATCH_MODELS[self.engine_id]:
+            raise ValueError("The batch runner cannot load the requested model revision")
         if self.max_zip_bytes < 1024:
             raise ValueError(f"max_zip_bytes must be >= 1024, got {self.max_zip_bytes}")
         if self.time_budget_s < 1:
@@ -256,6 +267,12 @@ class BatchRequest:
             )
         object.__setattr__(self, "items", tuple(self.items))
         object.__setattr__(self, "voice_designs", tuple(self.voice_designs))
+        if len({item.job_id.lower() for item in self.items}) != len(self.items):
+            raise ValueError("Duplicate batch job ID")
+        if len({vd.voice_profile_id.lower() for vd in self.voice_designs}) != len(
+            self.voice_designs
+        ):
+            raise ValueError("Duplicate batch voice profile ID")
 
     def to_payload(self) -> dict[str, Any]:
         """Serialize to the canonical versioned JSON request payload."""
@@ -289,9 +306,9 @@ class BatchRequest:
         items = tuple(BatchRenderItem.from_dict(x) for x in inp.get("items", ()))
         designs = tuple(BatchVoiceDesignItem.from_dict(x) for x in inp.get("voice_designs", ()))
         return cls(
-            version=int(data.get("version", BATCH_SCHEMA_VERSION)),
-            project=str(data.get("project", DEFAULT_PROJECT_SLUG)),
-            request_id=str(data["request_id"]),
+            version=data.get("version"),
+            project=data.get("project"),
+            request_id=data["request_id"],
             task=str(data["task"]),
             engine_id=str(data["engine_id"]),
             items=items,
@@ -300,7 +317,7 @@ class BatchRequest:
             max_zip_bytes=int(inp.get("max_zip_bytes", DEFAULT_MAX_ZIP_BYTES)),
             time_budget_s=int(inp.get("time_budget_s", DEFAULT_TIME_BUDGET_S)),
             save_margin_s=int(inp.get("save_margin_s", DEFAULT_SAVE_MARGIN_S)),
-            run_asr_check=bool(inp.get("run_asr_check", False)),
+            run_asr_check=inp.get("run_asr_check", False),
             asr_model=str(inp.get("asr_model", DEFAULT_ASR_MODEL)),
             heartbeat_interval_s=int(
                 inp.get("heartbeat_interval_s", DEFAULT_HEARTBEAT_INTERVAL_S)
@@ -375,6 +392,32 @@ class BatchIngestReport:
         }
 
 
+# The standalone runner can design a fresh voice but does not have access to
+# local reference recordings. Never send a transcript or substitute another voice.
+_BATCH_JOB_SQL = """
+    SELECT rj.id AS job_id, rj.cache_key, rj.voice_profile_id, rj.generation_params_json,
+           ur.utterance_id, ur.spoken_text, ur.delivery_plan_json, u.locale,
+           vp.design_instruction, vp.archetype_id
+      FROM render_job rj
+      JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+      JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = rj.project_id
+      JOIN voice_profile vp ON vp.id = rj.voice_profile_id AND vp.project_id = rj.project_id
+     WHERE rj.project_id = ? AND rj.state = 'pending' AND rj.lease_owner IS NULL
+       AND rj.master_artifact_id IS NULL AND rj.delivery_artifact_id IS NULL
+       AND rj.provider_id IN (?, ?) AND rj.model_revision = ?
+       AND ur.approval_status = 'approved' AND ur.dynamic_var_status != 'excluded_dynamic'
+       AND vp.status = 'approved' AND vp.reference_audio_sha256 IS NULL
+       AND vp.reusable_prompt_sha256 IS NULL AND trim(vp.design_instruction) != ''
+"""
+
+
+def _batch_job_params(project_id: str, engine_id: str) -> tuple[str, ...]:
+    if engine_id not in _BATCH_MODELS:
+        raise ValueError(f"Unknown batch engine {engine_id!r}")
+    alias = "qwen3-tts-1.7b-base" if engine_id == "qwen3-tts-1.7b" else engine_id
+    return project_id, engine_id, alias, _BATCH_MODELS[engine_id]
+
+
 def build_batch_request_from_queue(
     db: ProjectDatabase,
     project_id: str,
@@ -390,30 +433,13 @@ def build_batch_request_from_queue(
     project_slug: str = DEFAULT_PROJECT_SLUG,
 ) -> BatchRequest:
     """Export pending SQLite `render_job` rows into a portable `BatchRequest`."""
-    sql = """
-        SELECT
-            rj.id AS job_id,
-            rj.cache_key AS cache_key,
-            rj.voice_profile_id AS voice_profile_id,
-            rj.generation_params_json AS generation_params_json,
-            ur.utterance_id AS utterance_id,
-            ur.spoken_text AS spoken_text,
-            ur.delivery_plan_json AS delivery_plan_json,
-            u.locale AS locale,
-            vp.design_instruction AS design_instruction,
-            vp.reference_transcript AS reference_transcript,
-            vp.archetype_id AS archetype_id
-        FROM render_job rj
-        JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
-        JOIN utterance u ON u.id = ur.utterance_id
-        JOIN voice_profile vp ON vp.id = rj.voice_profile_id
-        WHERE rj.project_id = ? AND rj.state = ?
-        ORDER BY rj.created_at ASC, rj.id ASC
-    """
-    params: list[Any] = [project_id, JobState.PENDING.value]
+    sql = _BATCH_JOB_SQL + " ORDER BY rj.created_at ASC, rj.id ASC"
+    params: list[Any] = list(_batch_job_params(project_id, engine_id))
     if limit is not None:
+        if type(limit) is not int or limit < 0:
+            raise ValueError("limit must be a non-negative integer")
         sql += " LIMIT ?"
-        params.append(max(1, int(limit)))
+        params.append(limit)
 
     rows = db.fetchall(sql, params)
     items: list[BatchRenderItem] = []
@@ -446,11 +472,6 @@ def build_batch_request_from_queue(
                 delivery=delivery if isinstance(delivery, dict) else {},
                 seed=int(gen_params.get("seed", 0)) if isinstance(gen_params, dict) else 0,
                 archetype_hints=hints,
-                reference_transcript=(
-                    str(row["reference_transcript"])
-                    if row["reference_transcript"] is not None
-                    else None
-                ),
             )
         )
 
@@ -471,6 +492,7 @@ def build_batch_request_from_queue(
         request_id=request_id,
         task="tts_render_batch",
         engine_id=engine_id,
+        model_revision=_BATCH_MODELS[engine_id],
         items=tuple(items),
         voice_designs=tuple(designs_by_profile.values()),
         project=project_slug,
@@ -1264,8 +1286,9 @@ def main(argv: list[str] | None = None) -> int:
                             errors.append(
                                 {
                                     "job_id": job_id,
+                                    "cache_key": str(item["cache_key"]),
                                     "code": code,
-                                    "message": str(exc),
+                                    "message": "Remote synthesis failed",
                                     "retryable": code == "E_CUDA_OOM",
                                 }
                             )
@@ -1353,8 +1376,9 @@ def main(argv: list[str] | None = None) -> int:
                             errors.append(
                                 {
                                     "job_id": job_id,
+                                    "cache_key": str(item["cache_key"]),
                                     "code": code,
-                                    "message": str(exc),
+                                    "message": "Remote synthesis failed",
                                     "retryable": code == "E_CUDA_OOM",
                                 }
                             )
@@ -1470,8 +1494,9 @@ def main(argv: list[str] | None = None) -> int:
                             errors.append(
                                 {
                                     "job_id": job_id,
+                                    "cache_key": str(item["cache_key"]),
                                     "code": code,
-                                    "message": str(exc),
+                                    "message": "Remote synthesis failed",
                                     "retryable": code == "E_CUDA_OOM",
                                 }
                             )
@@ -1515,6 +1540,8 @@ def main(argv: list[str] | None = None) -> int:
             "version": version,
             "project": project,
             "request_id": request_id,
+            "task": task,
+            "dry_run": dry_run,
             "status": status,
             "engine_id": engine_id,
             "model_revision": model_revision,
@@ -1537,6 +1564,8 @@ def main(argv: list[str] | None = None) -> int:
             "version": version,
             "project": project,
             "request_id": request_id,
+            "task": task,
+            "dry_run": dry_run,
             "status": status,
             "engine_id": engine_id,
             "output_zip": str(output_zip),
@@ -1633,6 +1662,7 @@ def ingest_batch_result_zip(
     *,
     project_id: str,
     expected_request_id: str | None = None,
+    expected_request: BatchRequest | None = None,
     expected_project: str = DEFAULT_PROJECT_SLUG,
     ffmpeg_tools: FFmpegTools | None = None,
     max_files: int = 5000,
@@ -1657,7 +1687,7 @@ def ingest_batch_result_zip(
         raise BatchIngestError(f"Batch result ZIP does not exist: {archive_path}")
 
     with tempfile.TemporaryDirectory(prefix="wvr_ingest_zip_") as raw_tmp:
-        extract_root = Path(raw_tmp).resolve()
+        extract_root = Path(raw_tmp).resolve() / "archive"
         extract_zip_safely(
             archive_path,
             extract_root,
@@ -1671,14 +1701,14 @@ def ingest_batch_result_zip(
 
         try:
             payload = json.loads(result_json_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise BatchIngestError(f"Failed to parse result.json: {exc}") from exc
 
         if not isinstance(payload, dict):
             raise BatchIngestError("result.json must decode to a JSON object")
 
         version = payload.get("version")
-        if version != BATCH_SCHEMA_VERSION:
+        if type(version) is not int or version != BATCH_SCHEMA_VERSION:
             raise BatchIngestError(
                 f"Unsupported result.json version {version!r}; expected {BATCH_SCHEMA_VERSION}"
             )
@@ -1689,8 +1719,8 @@ def ingest_batch_result_zip(
                 f"result.json project {project_slug!r} does not match expected {expected_project!r}"
             )
 
-        request_id = str(payload.get("request_id") or "").strip()
-        if not request_id:
+        request_id = payload.get("request_id")
+        if not isinstance(request_id, str) or not request_id.strip():
             raise BatchIngestError("result.json missing non-empty 'request_id'")
         if expected_request_id is not None and request_id != expected_request_id:
             raise BatchIngestError(
@@ -1707,81 +1737,135 @@ def ingest_batch_result_zip(
         if not isinstance(raw_results, list) or not isinstance(raw_errors, list):
             raise BatchIngestError("result.json 'results' and 'errors' must be lists")
 
-        # Phase 1: Validate every result item, verify SHA-256, decode via FFmpeg, stage WAVs.
-        # Any integrity or decode error aborts BEFORE mutating SQLite!
-        decoded_dir = extract_root / "_decoded_wav"
-        decoded_dir.mkdir(parents=True, exist_ok=True)
-        resolved_tools = ffmpeg_tools or FFmpegTools.resolve()
+        engine_id = payload.get("engine_id")
+        if not isinstance(engine_id, str) or engine_id not in _BATCH_MODELS:
+            raise BatchIntegrityError("Unknown render engine")
+        if payload.get("task", "tts_render_batch") != "tts_render_batch":
+            raise BatchIntegrityError("Voice auditions cannot complete render jobs")
+        is_synthetic = engine_id == "synthetic"
+        if (
+            payload.get("model_revision") != _BATCH_MODELS[engine_id]
+            or payload.get("dry_run", is_synthetic) is not is_synthetic
+            or not isinstance(payload.get("device"), str)
+            or not payload["device"]
+            or (payload["device"] == "cpu-synthetic") != is_synthetic
+        ):
+            raise BatchIntegrityError("Batch model or dry-run mode does not match the engine")
+        if status == "ok" and raw_errors:
+            raise BatchIntegrityError("A successful batch cannot contain failed jobs")
 
-        staged_records: list[dict[str, Any]] = []
-        skipped_count = 0
+        expected_items = {}
+        if expected_request is not None:
+            if (
+                expected_request.request_id != request_id
+                or expected_request.project != project_slug
+                or expected_request.engine_id != engine_id
+                or expected_request.task != "tts_render_batch"
+            ):
+                raise BatchIntegrityError("Batch response does not match the request")
+            expected_items = {item.job_id: item for item in expected_request.items}
 
-        for entry in raw_results:
+        # Check the entire response before writing to the store. A later invalid
+        # entry must not leave the first clip in the project's masters directory.
+        seen_ids: set[str] = set()
+        params = _batch_job_params(project_id, engine_id)
+        entries = [*raw_results, *raw_errors]
+        for index, entry in enumerate(entries):
             if not isinstance(entry, dict):
-                raise BatchIngestError("Every entry in result.json 'results' must be an object")
-            job_id = str(entry.get("job_id") or "").strip()
-            audio_rel_path = str(entry.get("audio_rel_path") or "").strip()
-            expected_sha = str(entry.get("sha256") or "").strip().lower()
-            item_cache_key = str(entry.get("cache_key") or "").strip()
-
-            if not job_id:
-                raise BatchIngestError("Result entry missing 'job_id'")
-            if not _SHA256_HEX_RE.fullmatch(expected_sha):
-                raise BatchIntegrityError(
-                    f"Result entry {job_id!r} has invalid SHA-256 hex digest: {expected_sha!r}"
-                )
-
-            extracted_audio = _resolve_extracted_audio_path(extract_root, audio_rel_path)
-            actual_sha = sha256_file(extracted_audio).lower()
-            if actual_sha != expected_sha:
-                raise BatchIntegrityError(
-                    f"SHA-256 mismatch for {audio_rel_path!r} (job {job_id}): "
-                    f"expected {expected_sha}, got {actual_sha}"
-                )
-
-            job_row = db.fetchone(
-                "SELECT id, state, cache_key FROM render_job WHERE id = ? AND project_id = ?",
-                (job_id, project_id),
+                raise BatchIngestError("Every result or error entry must be an object")
+            job_id = entry.get("job_id")
+            if (
+                not isinstance(job_id, str) or not _SAFE_ID_RE.fullmatch(job_id)
+                or not portable_name(job_id) or ".." in job_id or job_id in seen_ids
+            ):
+                raise BatchIntegrityError("Missing, invalid or duplicate batch job ID")
+            seen_ids.add(job_id)
+            job = db.fetchone(
+                """SELECT rj.cache_key, rj.provider_id, rj.model_revision,
+                          rj.voice_profile_id, ur.utterance_id
+                     FROM render_job rj
+                     JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+                    WHERE rj.project_id = ? AND rj.id = ?""",
+                (project_id, job_id),
             )
-            if job_row is None:
+            if (
+                job is None
+                or job["provider_id"] not in params[1:3]
+                or job["model_revision"] != params[3]
+                or job["cache_key"] != entry.get("cache_key")
+            ):
+                raise BatchIntegrityError(f"Job or cache key mismatch for {job_id!r}")
+            if expected_request is not None:
+                item = expected_items.get(job_id)
+                if item is None or item.cache_key != job["cache_key"]:
+                    raise BatchIntegrityError("Job was not part of this request")
+            if index >= len(raw_results):
+                continue
+            if (
+                job["voice_profile_id"] != entry.get("voice_profile_id")
+                or job["utterance_id"] != entry.get("utterance_id")
+            ):
+                raise BatchIntegrityError("Voice profile or utterance mismatch")
+
+            codecs = (expected_request.audio_codec,) if expected_request else SUPPORTED_AUDIO_CODECS
+            rel_path = entry.get("audio_rel_path")
+            if rel_path not in {f"audio/{job_id}.{codec}" for codec in codecs}:
+                raise BatchIntegrityError(f"Unexpected audio file for {job_id!r}")
+            extracted_audio = _resolve_extracted_audio_path(extract_root, rel_path)
+            expected_sha = str(entry.get("sha256", "")).lower()
+            if not _SHA256_HEX_RE.fullmatch(expected_sha) or sha256_file(
+                extracted_audio
+            ) != expected_sha:
+                raise BatchIntegrityError(f"SHA-256 mismatch for {rel_path!r}")
+            with extracted_audio.open("rb") as audio_file:
+                head = audio_file.read(12)
+            if rel_path.endswith(".flac"):
+                valid = head.startswith(b"fLaC")
+            else:
+                valid = head.startswith(b"RIFF") and head[8:] == b"WAVE"
+            if not valid:
+                raise BatchIntegrityError(f"Wrong audio container for {job_id!r}")
+
+        if expected_request and status == "ok" and seen_ids != expected_items.keys():
+            raise BatchIntegrityError("Successful batch is missing requested jobs")
+
+        def eligible(entry: dict[str, Any]) -> bool:
+            return db.fetchone(
+                _BATCH_JOB_SQL + " AND rj.id = ? AND rj.cache_key = ?",
+                (*params, entry["job_id"], entry["cache_key"]),
+            ) is not None
+
+        staged_records = []
+        skipped_count = 0
+        for entry in raw_results:
+            if not eligible(entry):
                 skipped_count += 1
                 continue
+            decoded_wav = Path(raw_tmp) / f"{uuid.uuid4().hex}.wav"
+            decode_to_wav(extract_root / entry["audio_rel_path"], decoded_wav, tools=ffmpeg_tools)
+            probed = probe_audio(decoded_wav, tools=ffmpeg_tools)
+            if (
+                probed.channels != 1
+                or probed.duration_ms <= 0
+                or probed.sample_rate_hz != entry.get("sample_rate_hz")
+                or type(entry.get("duration_ms")) is not int
+                or abs(probed.duration_ms - entry["duration_ms"]) > 1
+            ):
+                raise BatchIntegrityError(f"Audio metadata mismatch for {entry['job_id']!r}")
+            staged_records.append((entry, decoded_wav, probed))
 
-            row_cache_key = str(job_row["cache_key"])
-            if item_cache_key and row_cache_key and item_cache_key != row_cache_key:
-                raise BatchIntegrityError(
-                    f"Cache key mismatch for render_job {job_id!r}: "
-                    f"expected {row_cache_key}, got {item_cache_key}"
-                )
-
-            if str(job_row["state"]) in (JobState.APPROVED.value, JobState.CANCELLED.value):
-                skipped_count += 1
-                continue
-
-            decoded_wav = decoded_dir / f"{uuid.uuid4().hex}_{job_id}.wav"
-            decode_to_wav(extracted_audio, decoded_wav, tools=resolved_tools)
-            probed = probe_audio(decoded_wav, tools=resolved_tools)
-            stored = artifact_store.store_file("masters", decoded_wav, ext="wav")
-
-            staged_records.append(
-                {
-                    "job_id": job_id,
-                    "stored": stored,
-                    "sample_rate_hz": probed.sample_rate_hz,
-                    "channels": probed.channels,
-                    "duration_ms": probed.duration_ms,
-                }
-            )
-
-        # Phase 2: Commit all artifact rows and render_job transitions atomically.
+        # BEGIN IMMEDIATE excludes another lease or review between this recheck
+        # and the job transition. Already completed and cancelled jobs stay intact.
         now = utc_now_iso()
         artifact_ids: list[str] = []
         completed_job_ids: list[str] = []
         failed_job_ids: list[str] = []
-
         with db.transaction():
-            for rec in staged_records:
-                stored = rec["stored"]
+            for rec, decoded_wav, probed in staged_records:
+                if not eligible(rec):
+                    skipped_count += 1
+                    continue
+                stored = artifact_store.store_file("masters", decoded_wav, ext="wav")
                 artifact_id = f"art-{uuid.uuid4().hex[:16]}"
                 db.execute(
                     """
@@ -1799,9 +1883,9 @@ def ingest_batch_result_zip(
                         stored.sha256,
                         stored.byte_size,
                         "wav",
-                        int(rec["sample_rate_hz"]),
-                        int(rec["channels"]),
-                        int(rec["duration_ms"]),
+                        probed.sample_rate_hz,
+                        probed.channels,
+                        probed.duration_ms,
                         QCStatus.PENDING.value,
                         ApprovalStatus.DRAFT.value,
                         now,
@@ -1819,7 +1903,7 @@ def ingest_batch_result_zip(
                         updated_at = ?
                     WHERE id = ?
                       AND project_id = ?
-                      AND state NOT IN (?, ?)
+                      AND state = ?
                     """,
                     (
                         JobState.SUCCEEDED.value,
@@ -1827,22 +1911,19 @@ def ingest_batch_result_zip(
                         now,
                         rec["job_id"],
                         project_id,
-                        JobState.APPROVED.value,
-                        JobState.CANCELLED.value,
+                        JobState.PENDING.value,
                     ),
                 )
-                if cur.rowcount == 1:
-                    artifact_ids.append(artifact_id)
-                    completed_job_ids.append(str(rec["job_id"]))
-                else:
-                    skipped_count += 1
+                if cur.rowcount != 1:
+                    raise BatchIngestError("Render job changed while committing the batch")
+                artifact_ids.append(artifact_id)
+                completed_job_ids.append(rec["job_id"])
 
             for err_entry in raw_errors:
-                if not isinstance(err_entry, dict):
+                if not eligible(err_entry):
+                    skipped_count += 1
                     continue
-                err_job_id = str(err_entry.get("job_id") or "").strip()
-                if not err_job_id:
-                    continue
+                err_job_id = err_entry["job_id"]
                 err_code = str(err_entry.get("code") or "E_SYNTHESIS_FAILED")
                 err_msg = str(err_entry.get("message") or "Remote batch item failed")
                 cur = db.execute(
@@ -1857,7 +1938,7 @@ def ingest_batch_result_zip(
                         updated_at = ?
                     WHERE id = ?
                       AND project_id = ?
-                      AND state IN (?, ?)
+                      AND state = ?
                     """,
                     (
                         JobState.FAILED.value,
@@ -1867,7 +1948,6 @@ def ingest_batch_result_zip(
                         err_job_id,
                         project_id,
                         JobState.PENDING.value,
-                        JobState.RUNNING.value,
                     ),
                 )
                 if cur.rowcount == 1:
