@@ -145,6 +145,33 @@ class FasterWhisperBackendProtocol(Protocol):
     def unload(self) -> None: ...
 
 
+def whisper_audio_input(model: Any, audio_path: Path) -> Any:
+    """Supply mono samples when PyAV no longer accepts Whisper's metadata_errors."""
+    # Also embedded in the portable runner. Custom backends can take paths.
+    rate = getattr(getattr(model, "feature_extractor", None), "sampling_rate", None)
+    if not isinstance(rate, int):
+        return str(audio_path)
+    import av
+
+    if int(av.__version__.split(".", 1)[0]) < 19:
+        return str(audio_path)
+
+    import numpy as np
+
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+    pcm = bytearray()
+    with av.open(str(audio_path), mode="r") as container:
+        for frame in container.decode(audio=0):
+            frame.pts = None
+            for block in resampler.resample(frame):
+                pcm.extend(block.to_ndarray().tobytes())
+        for block in resampler.resample(None):
+            pcm.extend(block.to_ndarray().tobytes())
+    if not pcm:
+        raise ValueError("No audio samples for transcription")
+    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+
+
 class FasterWhisperBackend:
     """Lazy-loading backend wrapping `faster_whisper.WhisperModel`."""
 
@@ -203,7 +230,7 @@ class FasterWhisperBackend:
     ) -> tuple[Iterable[Any], Any]:
         model = self._ensure_loaded()
         return model.transcribe(
-            str(audio_path),
+            whisper_audio_input(model, audio_path),
             language=language,
             initial_prompt=initial_prompt,
             beam_size=beam_size,

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+import wave
 import weakref
 import zipfile
 from collections.abc import Callable
@@ -471,6 +472,58 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "CUDA"),
         ):
             main(["--output-zip", str(self.paths.root / "no-gpu.zip")])
+
+    def test_portable_whisper_accepts_pyav_19_without_metadata_errors(self) -> None:
+        try:
+            import av
+        except ImportError:
+            self.skipTest("PyAV is an optional ASR dependency")
+        if int(av.__version__.partition(".")[0]) < 19:
+            self.skipTest("This check covers PyAV 19 and newer")
+        script = self.paths.root / "fixture.py"
+        build_single_file_batch_script(BatchRequest(request_id="asr"), script)
+        convert = runpy.run_path(str(script))["whisper_audio_input"]
+        model = SimpleNamespace(feature_extractor=SimpleNamespace(sampling_rate=16000))
+        path = self.paths.root / "input.wav"
+        with wave.open(str(path), "wb") as stream:
+            stream.setparams((2, 2, 24000, 0, "NONE", ""))
+            stream.writeframes(b"\x00\x40\x00\x40" * 24000)
+        pcm = convert(model, path)
+        self.assertEqual(pcm.shape, (16000,))
+        self.assertEqual(str(pcm.dtype), "float32")
+        self.assertAlmostEqual(float(pcm.mean()), 0.5, places=4)
+
+    def test_portable_asr_reports_the_failed_stage_without_discarding_other_clips(self) -> None:
+        script = self.paths.root / "fixture.py"
+        build_single_file_batch_script(BatchRequest(request_id="asr"), script)
+        check = runpy.run_path(str(script))["run_optional_asr_check"]
+        entries = [{"audio_rel_path": f"audio/{name}"} for name in ("bad", "failed", "ok")]
+
+        def decode(model, path):
+            if path.name == "bad":
+                raise TypeError("private decoder detail")
+            return path.name
+
+        def transcribe(audio, **kwargs):
+            if audio == "failed":
+                raise RuntimeError("private inference detail")
+            return [SimpleNamespace(text="Hello", avg_logprob=-0.2)], None
+
+        def factory(*args, **kwargs):
+            return SimpleNamespace(transcribe=transcribe)
+
+        with (
+            patch.dict(sys.modules, faster_whisper=SimpleNamespace(WhisperModel=factory)),
+            patch.dict(check.__globals__, ensure_packages=lambda specs: None,
+                       require_cuda=lambda: None, whisper_audio_input=decode),
+        ):
+            check(results=entries, audio_dir=self.paths.root / "audio", asr_model_id="small.en",
+                  dry_run=False, heartbeat=SimpleNamespace(emit=lambda stage: None),
+                  deadline=float("inf"))
+        self.assertEqual(entries[0]["asr_check"]["stage"], "audio_decode")
+        self.assertEqual(entries[1]["asr_check"]["stage"], "transcribe")
+        self.assertEqual(entries[2]["asr_check"]["text"], "Hello")
+        self.assertNotIn("private", json.dumps(entries))
 
     def test_qwen_uses_native_bfloat16_only_on_supported_cards(self) -> None:
         request, _ = self._render_fixture(1, real_engine=True)

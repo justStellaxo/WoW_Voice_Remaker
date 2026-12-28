@@ -48,6 +48,7 @@ from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN, anchored_delivery
 from wow_voice_remaker.voices.registry import voice_is_eligible
 from wow_voice_remaker.workers.generation import set_seed
+from wow_voice_remaker.workers.real_worker_templates.faster_whisper_asr import whisper_audio_input
 from wow_voice_remaker.workers.real_worker_templates.ming_runtime import MingRuntime
 
 BATCH_SCHEMA_VERSION: int = 1
@@ -911,6 +912,9 @@ class HeartbeatEmitter:
             self.emit()
 
 
+__WHISPER_INPUT__
+
+
 def run_optional_asr_check(
     *,
     results: list[dict[str, Any]],
@@ -941,8 +945,19 @@ def run_optional_asr_check(
                 entry["asr_check"] = {"skipped_budget": True}
                 continue
             clip_path = audio_dir.parent / entry["audio_rel_path"]
-            segs, _info = model.transcribe(str(clip_path), vad_filter=True)
-            seg_list = list(segs)
+            try:
+                audio = whisper_audio_input(model, clip_path)
+            except Exception:
+                entry["asr_check"] = {"error": "E_ASR_FAILED", "stage": "audio_decode"}
+                continue
+            try:
+                segs, _info = model.transcribe(audio, vad_filter=True)
+                seg_list = list(segs)
+            except Exception as exc:
+                if is_cuda_oom(exc):
+                    raise
+                entry["asr_check"] = {"error": "E_ASR_FAILED", "stage": "transcribe"}
+                continue
             text = " ".join(str(s.text).strip() for s in seg_list if str(s.text).strip())
             confs = [
                 max(0.0, min(1.0, math.exp(max(-10.0, min(0.0, float(s.avg_logprob))))))
@@ -1531,9 +1546,10 @@ def main(argv: list[str] | None = None) -> int:
                         heartbeat=heartbeat,
                         deadline=deadline,
                     )
-                except Exception:
+                except Exception as exc:
+                    stage = "out_of_memory" if is_cuda_oom(exc) else "asr_runtime"
                     for entry in results:
-                        entry.setdefault("asr_check", {"error": "E_ASR_FAILED"})
+                        entry.setdefault("asr_check", {"error": "E_ASR_FAILED", "stage": stage})
 
         heartbeat.emit("cleanup")
         cleanup_gpu_memory()
@@ -1597,6 +1613,7 @@ def main(argv: list[str] | None = None) -> int:
             "zip_bytes": output_zip.stat().st_size,
             "completed_count": len(results),
             "failed_count": len(errors),
+            "asr_failed_count": sum("error" in r.get("asr_check", {}) for r in results),
             "duration_s": duration_s,
         }
         with _PRINT_LOCK:
@@ -1633,6 +1650,9 @@ def build_single_file_batch_script(
     script_source = script_source.replace("__SET_SEED__", inspect.getsource(set_seed))
     script_source = script_source.replace("__PCM_CONVERSION__", inspect.getsource(to_pcm16))
     script_source = script_source.replace("__MING_RUNTIME__", inspect.getsource(MingRuntime))
+    script_source = script_source.replace(
+        "__WHISPER_INPUT__", inspect.getsource(whisper_audio_input)
+    )
     try:
         ast.parse(script_source)
     except SyntaxError as exc:  # pragma: no cover - guarded by unit tests
