@@ -263,3 +263,21 @@ Creating an alternate voice version while keeping the previous version active
 preserves the current assignment and jobs. Both text paths validate a whole
 selection before preparing a line or contacting a text provider. All nine
 project scope cases exercise a database with two project identities.
+
+## Conflict resolution and upgrades
+
+With two original CSV fixtures the database reported the chosen line, yet
+the normalizer still prepared the initial one. Both preparation paths, the
+script review views, coverage, rendering and addon lookup keys now follow
+the selected source. Selecting the original again after a third import works.
+Changing source while a text request is running cannot misattribute a late
+reply. A ZIP test confirms the winning source in the manifest and rejects
+the previous package.
+
+Schema 2 keeps the original import and review history. A schema 1 fixture
+with a resolved conflict passed migration, SQLite integrity and foreign-key
+checks. Six simultaneous openers previously tried to add the same column.
+One now performs the upgrade. A deliberately broken final migration rolls
+back all pending changes. A different project ID or unrelated database
+prevents an upgrade. Follow the [workspace upgrade notes](ARCHITECTURE.md)
+when retaining compatibility with v0.1.0.

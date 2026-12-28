@@ -387,6 +387,7 @@ class LLMReviser:
         self,
         *,
         utterance_id: str,
+        selected_conflict_id: str | None,
         spoken_text: str,
         ruleset_version: str,
         llm_model_id: str | None,
@@ -402,24 +403,17 @@ class LLMReviser:
         created_at = utc_now_iso()
 
         with self.db.transaction():
-            max_row = self.db.fetchone(
-                """
-                SELECT COALESCE(MAX(revision_number), 0) AS max_rev
-                FROM utterance_revision
-                WHERE utterance_id = ?
-                """,
-                (utterance_id,),
+            revision_number = self.db.next_revision_number(
+                utterance_id, selected_conflict_id
             )
-            revision_number = int(max_row["max_rev"]) + 1 if max_row is not None else 1
-
             self.db.execute(
                 """
                 INSERT INTO utterance_revision (
                     id, utterance_id, revision_number, spoken_text, spoken_text_sha256,
                     ruleset_version, llm_model_id, delivery_plan_json, transformation_log_json,
                     dynamic_var_status, confidence, evidence_json, approval_status,
-                    reviewed_by, reviewed_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    reviewed_by, reviewed_at, created_at, source_conflict_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     revision_id,
@@ -438,6 +432,7 @@ class LLMReviser:
                     None,
                     None,
                     created_at,
+                    selected_conflict_id,
                 ),
             )
 
@@ -455,8 +450,9 @@ class LLMReviser:
         """Run deterministic normalization first, then request a structured LLM speech revision."""
         utt_row = self.db.fetchone(
             """
-            SELECT id, project_id, game_flavor, locale, content_type, npc_id, source_text
-            FROM utterance
+            SELECT id, project_id, game_flavor, locale, content_type, npc_id,
+                   effective_source_text, selected_conflict_id
+            FROM effective_utterance
             WHERE id = ?
             """,
             (utterance_id,),
@@ -471,14 +467,14 @@ class LLMReviser:
                 SELECT id, entity_type, entity_id, game_flavor, locale, name, subname,
                        race, sex, faction, rank, zones_json, factual_meta_json
                 FROM npc
-                WHERE id = ?
+                WHERE id = ? AND project_id = ?
                 """,
-                (str(utt_row["npc_id"]),),
+                (str(utt_row["npc_id"]), utt_row["project_id"]),
             )
 
         project_id = str(utt_row["project_id"])
         locale = str(utt_row["locale"])
-        source_text = str(utt_row["source_text"])
+        source_text = str(utt_row["effective_source_text"])
 
         # Step 1: Deterministic 6-stage normalization ALWAYS runs first
         normalizer, pron_dict = self._resolve_normalizer(project_id, locale, pronunciation_dict)
@@ -493,6 +489,7 @@ class LLMReviser:
         if det_result.dynamic_var_status == "excluded_dynamic":
             rev_id, rev_num, spoken_sha, created_at = self._insert_revision(
                 utterance_id=utterance_id,
+                selected_conflict_id=utt_row["selected_conflict_id"],
                 spoken_text=det_result.spoken_text,
                 ruleset_version=det_result.ruleset_version,
                 llm_model_id=None,
@@ -576,6 +573,7 @@ class LLMReviser:
             )
             rev_id, rev_num, spoken_sha, created_at = self._insert_revision(
                 utterance_id=utterance_id,
+                selected_conflict_id=utt_row["selected_conflict_id"],
                 spoken_text=det_result.spoken_text,
                 ruleset_version=det_result.ruleset_version,
                 llm_model_id=None,
@@ -659,6 +657,7 @@ class LLMReviser:
 
         rev_id, rev_num, spoken_sha, created_at = self._insert_revision(
             utterance_id=utterance_id,
+            selected_conflict_id=utt_row["selected_conflict_id"],
             spoken_text=proposal.spoken_text,
             ruleset_version=det_result.ruleset_version,
             llm_model_id=proposal.model_id,

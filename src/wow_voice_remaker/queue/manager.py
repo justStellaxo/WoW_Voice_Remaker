@@ -198,7 +198,7 @@ class RenderQueueManager:
             SELECT a.id AS artifact_id, a.rel_path, a.sha256, ur.delivery_plan_json
             FROM render_job rj
             JOIN artifact a ON a.id = rj.master_artifact_id AND a.project_id = rj.project_id
-            JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+            JOIN current_utterance_revision ur ON ur.id = rj.utterance_revision_id
             WHERE rj.project_id = ? AND rj.cache_key = ?
               AND rj.voice_profile_id = ?
               AND (? IS NULL OR rj.utterance_revision_id = ?)
@@ -328,9 +328,9 @@ class RenderQueueManager:
                 ur.delivery_plan_json AS delivery_plan_json,
                 ur.dynamic_var_status AS dynamic_var_status
             FROM utterance u
-            JOIN utterance_revision ur ON ur.id = (
+            JOIN current_utterance_revision ur ON ur.id = (
                 SELECT ur2.id
-                FROM utterance_revision ur2
+                FROM current_utterance_revision ur2
                 WHERE ur2.utterance_id = u.id
                   {rev_filter_sql}
                 ORDER BY ur2.revision_number DESC
@@ -606,7 +606,7 @@ class RenderQueueManager:
                 SELECT vp.*, ur.approval_status AS text_status, ur.dynamic_var_status
                 FROM render_job j
                 JOIN voice_profile vp ON vp.id = j.voice_profile_id AND vp.project_id = j.project_id
-                JOIN utterance_revision ur ON ur.id = j.utterance_revision_id
+                JOIN current_utterance_revision ur ON ur.id = j.utterance_revision_id
                 JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = j.project_id
                 WHERE j.id = ? AND j.state = 'pending'
                 """,
@@ -680,7 +680,7 @@ class RenderQueueManager:
                     vp.reference_transcript AS reference_transcript,
                     vp.reusable_prompt_sha256 AS reusable_prompt_sha256
                 FROM render_job rj
-                JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+                JOIN current_utterance_revision ur ON ur.id = rj.utterance_revision_id
                 JOIN utterance u ON u.id = ur.utterance_id
                 JOIN voice_profile vp ON vp.id = rj.voice_profile_id
                 WHERE rj.id = ?

@@ -133,11 +133,11 @@ def query_approved_export_records(
             u.source_identifier,
             u.npc_id,
             u.speaker_key,
-            u.source_text,
+            u.effective_source_text AS source_text,
             u.raw_payload_json,
-            u.source_id,
+            u.effective_source_id AS source_id,
             n.name AS npc_name
-        FROM utterance u
+        FROM effective_utterance u
         LEFT JOIN npc n ON n.id = u.npc_id
         WHERE u.project_id = ?
           AND u.game_flavor = ?
@@ -162,7 +162,7 @@ def query_approved_export_records(
         latest_any_rev = db.fetchone(
             """
             SELECT id, dynamic_var_status, approval_status
-            FROM utterance_revision
+            FROM current_utterance_revision
             WHERE utterance_id = ?
             ORDER BY revision_number DESC
             LIMIT 1
@@ -179,7 +179,7 @@ def query_approved_export_records(
         approved_rev = db.fetchone(
             """
             SELECT id, spoken_text, dynamic_var_status
-            FROM utterance_revision
+            FROM current_utterance_revision
             WHERE utterance_id = ?
               AND approval_status = ?
             ORDER BY revision_number DESC

@@ -232,6 +232,7 @@ def _cmd_init_db(args: argparse.Namespace) -> int:
     db = project_db_cls(paths.db_path)
     try:
         if callable(getattr(db, "migrate", None)):
+            db.check_workspace_identity(supplied)
             db.migrate()
             with db.transaction():
                 existing = db.resolve_workspace_config(supplied)

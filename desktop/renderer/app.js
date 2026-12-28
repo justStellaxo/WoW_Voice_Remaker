@@ -604,7 +604,7 @@
           <tr>
             <td>${escapeHtml(u.npc_name || u.speaker_key)}</td>
             <td><span class="pill pill-muted">${escapeHtml(u.content_type)}</span></td>
-            <td>${escapeHtml((u.source_text || "").slice(0, 90))}</td>
+            <td>${escapeHtml((u.effective_source_text || u.source_text || "").slice(0, 90))}</td>
             <td>${escapeHtml((u.latest_spoken_text || "—").slice(0, 90))}</td>
             <td><span class="pill pill-blue">${escapeHtml(u.revision_approval_status || "unprepared")}</span></td>
           </tr>

@@ -25,6 +25,7 @@ from wow_voice_remaker.domain import (
     RemakerError,
     SpeakerKey,
     canonical_json,
+    sha256_text,
     utc_now_iso,
 )
 
@@ -58,10 +59,11 @@ def _parse_npc_canonical_key(canonical_key: str) -> tuple[SpeakerKey, str]:
 
 
 def _parse_utterance_canonical_key(canonical_key: str) -> tuple[str, str, str, str, str]:
-    parts = canonical_key.split("|")
-    if len(parts) != 5:
+    parts = canonical_key.split("|", 3)
+    if len(parts) != 4 or "|" not in parts[3]:
         raise RemakerError(f"Malformed utterance canonical_key: {canonical_key!r}")
-    return parts[0], parts[1], parts[2], parts[3], parts[4]
+    source_id, speaker = parts[3].rsplit("|", 1)
+    return parts[0], parts[1], parts[2], source_id, speaker
 
 
 def _serialize_display_ids(display_ids: tuple[int, ...]) -> str | None:
@@ -136,19 +138,8 @@ def _npc_effective_field_source(row: Any, field_name: str) -> str:
 
 
 def _utterance_effective_text_and_source(row: Any) -> tuple[str, str, str]:
-    payload = _parse_json_dict(row["raw_payload_json"])
-    override = payload.get("authoritative_source_text")
-    override_src = payload.get("authoritative_source_id")
-    if isinstance(override, str) and override.strip():
-        from wow_voice_remaker.domain import sha256_text
-
-        resolved_src = (
-            str(override_src)
-            if isinstance(override_src, str) and override_src
-            else str(row["source_id"])
-        )
-        return (override, sha256_text(override), resolved_src)
-    return str(row["source_text"]), str(row["source_text_sha256"]), str(row["source_id"])
+    text = str(row["effective_source_text"])
+    return text, sha256_text(text), str(row["effective_source_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -245,8 +236,8 @@ def reconcile_batch_preview(
     existing_utt_rows = db.fetchall(
         """
         SELECT id, game_flavor, locale, content_type, source_identifier, speaker_key,
-               source_text, source_text_sha256, raw_payload_json, source_id
-        FROM utterance
+               effective_source_text, effective_source_id
+        FROM effective_utterance
         WHERE project_id = ?
         """,
         (project_id,),
@@ -511,8 +502,8 @@ def reconcile_batch_apply(
     utt_rows = db.fetchall(
         """
         SELECT id, game_flavor, locale, content_type, source_identifier, speaker_key,
-               source_text, source_text_sha256, raw_payload_json, source_id
-        FROM utterance
+               effective_source_text, effective_source_id
+        FROM effective_utterance
         WHERE project_id = ?
         """,
         (project_id,),
@@ -614,10 +605,8 @@ def reconcile_batch_apply(
             "content_type": utt.content_type.value,
             "source_identifier": utt.source_identifier,
             "speaker_key": speaker_str,
-            "source_text": utt.source_text,
-            "source_text_sha256": text_hash,
-            "raw_payload_json": canonical_json(utt.raw_payload),
-            "source_id": source_id,
+            "effective_source_text": utt.source_text,
+            "effective_source_id": source_id,
         }
         utterances_inserted += 1
 
@@ -810,86 +799,84 @@ def resolve_conflict(
         canonical_key = str(row["canonical_key"])
         field_name = str(row["field_name"])
 
-        if choose_incoming:
-            if entity_kind == "npc":
-                if field_name not in NPC_CONFLICT_FIELDS:
-                    raise CorpusImportError(
-                        f"Unsupported NPC conflict field for resolution: {field_name!r}"
-                    )
-                speaker_key, locale = _parse_npc_canonical_key(canonical_key)
-                npc_row = db.fetchone(
-                    """
-                    SELECT id, factual_meta_json FROM npc
-                    WHERE project_id = ?
-                      AND game_flavor = ?
-                      AND entity_type = ?
-                      AND entity_id = ?
-                      AND locale = ?
-                    """,
-                    (
-                        project_id,
-                        speaker_key.game_flavor.value,
-                        speaker_key.entity_type,
-                        speaker_key.entity_id,
-                        locale,
-                    ),
+        if entity_kind == "npc":
+            if field_name not in NPC_CONFLICT_FIELDS:
+                raise CorpusImportError(
+                    f"Unsupported NPC conflict field for resolution: {field_name!r}"
                 )
-                if npc_row is None:
-                    raise CorpusImportError(
-                        f"Target NPC for conflict {conflict_id!r} not found: {canonical_key!r}"
-                    )
-                meta_dict = _parse_json_dict(npc_row["factual_meta_json"])
-                resolutions = dict(meta_dict.get("conflict_resolutions", {}))
-                resolutions[field_name] = {
-                    "conflict_id": conflict_id,
-                    "winning_source_id": winning_source_id,
-                    "resolved_value": resolved_value,
-                    "resolved_by": reviewer,
-                    "resolved_at": now,
-                }
-                meta_dict["conflict_resolutions"] = resolutions
+            speaker_key, locale = _parse_npc_canonical_key(canonical_key)
+            npc_row = db.fetchone(
+                """
+                SELECT id, factual_meta_json FROM npc
+                WHERE project_id = ?
+                  AND game_flavor = ?
+                  AND entity_type = ?
+                  AND entity_id = ?
+                  AND locale = ?
+                """,
+                (
+                    project_id,
+                    speaker_key.game_flavor.value,
+                    speaker_key.entity_type,
+                    speaker_key.entity_id,
+                    locale,
+                ),
+            )
+            if npc_row is None:
+                raise CorpusImportError(
+                    f"Target NPC for conflict {conflict_id!r} not found: {canonical_key!r}"
+                )
+            meta_dict = _parse_json_dict(npc_row["factual_meta_json"])
+            resolutions = dict(meta_dict.get("conflict_resolutions", {}))
+            resolutions[field_name] = {
+                "conflict_id": conflict_id,
+                "winning_source_id": winning_source_id,
+                "resolved_value": resolved_value,
+                "resolved_by": reviewer,
+                "resolved_at": now,
+            }
+            meta_dict["conflict_resolutions"] = resolutions
+            db.execute(
+                f"UPDATE npc SET {field_name} = ?, factual_meta_json = ? WHERE id = ?",
+                (resolved_value, canonical_json(meta_dict), npc_row["id"]),
+            )
+        elif entity_kind == "utterance":
+            flavor, locale, content_type, src_id, speaker_str = _parse_utterance_canonical_key(
+                canonical_key
+            )
+            utt_row = db.fetchone(
+                """
+                SELECT id, effective_source_id, effective_source_text FROM effective_utterance
+                WHERE project_id = ?
+                  AND game_flavor = ?
+                  AND locale = ?
+                  AND content_type = ?
+                  AND source_identifier = ?
+                  AND speaker_key = ?
+                """,
+                (project_id, flavor, locale, content_type, src_id, speaker_str),
+            )
+            if utt_row is None:
+                raise CorpusImportError(
+                    f"Target utterance for conflict {conflict_id!r} not found: "
+                    f"{canonical_key!r}"
+                )
+            if field_name != "source_text":
+                raise CorpusImportError(
+                    f"Unsupported utterance conflict field for resolution: {field_name!r}"
+                )
+            if (
+                utt_row["effective_source_id"] != winning_source_id
+                or utt_row["effective_source_text"] != resolved_value
+            ):
+                # Keep the original text, payload and earlier review decisions
+                # intact. The source change also revokes outdated render leases.
                 db.execute(
-                    f"UPDATE npc SET {field_name} = ?, factual_meta_json = ? WHERE id = ?",
-                    (resolved_value, canonical_json(meta_dict), npc_row["id"]),
+                    "UPDATE utterance SET selected_conflict_id = ? WHERE id = ?",
+                    (conflict_id, utt_row["id"]),
                 )
-            elif entity_kind == "utterance":
-                flavor, locale, content_type, src_id, speaker_str = _parse_utterance_canonical_key(
-                    canonical_key
-                )
-                utt_row = db.fetchone(
-                    """
-                    SELECT id, raw_payload_json FROM utterance
-                    WHERE project_id = ?
-                      AND game_flavor = ?
-                      AND locale = ?
-                      AND content_type = ?
-                      AND source_identifier = ?
-                      AND speaker_key = ?
-                    """,
-                    (project_id, flavor, locale, content_type, src_id, speaker_str),
-                )
-                if utt_row is None:
-                    raise CorpusImportError(
-                        f"Target utterance for conflict {conflict_id!r} not found: "
-                        f"{canonical_key!r}"
-                    )
-                # Preserve immutable utterance.source_text (enforced by DB trigger) while
-                # recording the authoritative source resolution in raw_payload_json.
-                payload = _parse_json_dict(utt_row["raw_payload_json"])
-                if field_name == "source_text":
-                    payload["authoritative_source_text"] = resolved_value
-                    payload["authoritative_source_id"] = winning_source_id
-                    payload["authoritative_conflict_id"] = conflict_id
-                    payload["authoritative_resolved_by"] = reviewer
-                    payload["authoritative_resolved_at"] = now
-                    db.execute(
-                        "UPDATE utterance SET raw_payload_json = ? WHERE id = ?",
-                        (canonical_json(payload), utt_row["id"]),
-                    )
-                else:
-                    raise CorpusImportError(
-                        f"Unsupported utterance conflict field for resolution: {field_name!r}"
-                    )
+        else:
+            raise CorpusImportError(f"Unknown conflict entity: {entity_kind!r}")
 
         db.execute(
             """
@@ -946,16 +933,12 @@ def apply_source_priority(
 def get_effective_utterance_text(db: ProjectDatabase, utterance_id: str) -> str:
     """Return the authoritative template text for an utterance (respecting resolved conflicts)."""
     row = db.fetchone(
-        "SELECT source_text, raw_payload_json FROM utterance WHERE id = ?",
+        "SELECT effective_source_text FROM effective_utterance WHERE id = ?",
         (utterance_id,),
     )
     if row is None:
         raise CorpusImportError(f"Utterance not found: {utterance_id!r}")
-    payload = _parse_json_dict(row["raw_payload_json"])
-    override = payload.get("authoritative_source_text")
-    if isinstance(override, str) and override.strip():
-        return override
-    return str(row["source_text"])
+    return str(row["effective_source_text"])
 
 
 # ---------------------------------------------------------------------------
@@ -1462,13 +1445,13 @@ def generate_coverage_report(
         utt_clauses.append("locale = ?")
         utt_params.append(locale_str)
     if source_id is not None:
-        utt_clauses.append("source_id = ?")
+        utt_clauses.append("effective_source_id = ?")
         utt_params.append(source_id)
 
     utt_rows = db.fetchall(
         f"""
-        SELECT id, content_type, npc_id, speaker_key, source_text, raw_payload_json
-        FROM utterance
+        SELECT id, content_type, npc_id, speaker_key, effective_source_text
+        FROM effective_utterance
         WHERE {' AND '.join(utt_clauses)}
         """,
         utt_params,
@@ -1508,7 +1491,7 @@ def generate_coverage_report(
         """
         SELECT r.id, r.utterance_id, r.revision_number, r.approval_status,
                r.dynamic_var_status, r.transformation_log_json
-        FROM utterance_revision r
+        FROM current_utterance_revision r
         INNER JOIN utterance u ON u.id = r.utterance_id
         WHERE u.project_id = ?
         ORDER BY r.utterance_id ASC, r.revision_number DESC
@@ -1530,7 +1513,7 @@ def generate_coverage_report(
         SELECT j.id, r.utterance_id, j.state, j.updated_at, j.created_at,
                a.approval_status AS delivery_approval_status
         FROM render_job j
-        INNER JOIN utterance_revision r ON r.id = j.utterance_revision_id
+        INNER JOIN current_utterance_revision r ON r.id = j.utterance_revision_id
         LEFT JOIN artifact a ON a.id = j.delivery_artifact_id
         WHERE j.project_id = ?
         ORDER BY j.updated_at DESC, j.created_at DESC, j.rowid DESC
@@ -1607,13 +1590,7 @@ def generate_coverage_report(
                 dynamic_exclusions += 1
 
         # Unsupported dynamic variables (from effective text + revision transformation logs)
-        payload = _parse_json_dict(utt["raw_payload_json"])
-        effective_text = (
-            str(payload["authoritative_source_text"])
-            if isinstance(payload.get("authoritative_source_text"), str)
-            and payload["authoritative_source_text"].strip()
-            else str(utt["source_text"])
-        )
+        effective_text = str(utt["effective_source_text"])
         detected_for_utt = detect_unsupported_dynamic_variables(effective_text)
         if not detected_for_utt and latest_rev is not None:
             for log_entry in _parse_json_list(latest_rev["transformation_log_json"]):

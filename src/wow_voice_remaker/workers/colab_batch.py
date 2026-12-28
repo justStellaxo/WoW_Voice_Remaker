@@ -410,7 +410,7 @@ _BATCH_JOB_SQL = """
            vp.rights_status, vp.consent_notes, vp.reviewed_by, vp.approved_at,
            vp.reference_audio_sha256, vp.reusable_prompt_sha256, vp.reference_transcript
       FROM render_job rj
-      JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+      JOIN current_utterance_revision ur ON ur.id = rj.utterance_revision_id
       JOIN utterance u ON u.id = ur.utterance_id AND u.project_id = rj.project_id
       JOIN voice_profile vp ON vp.id = rj.voice_profile_id AND vp.project_id = rj.project_id
      WHERE rj.project_id = ? AND rj.state = 'pending' AND rj.lease_owner IS NULL
@@ -1795,7 +1795,7 @@ def ingest_batch_result_zip(
                 """SELECT rj.cache_key, rj.provider_id, rj.model_revision,
                           rj.voice_profile_id, ur.utterance_id
                      FROM render_job rj
-                     JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+                     JOIN current_utterance_revision ur ON ur.id = rj.utterance_revision_id
                     WHERE rj.project_id = ? AND rj.id = ?""",
                 (project_id, job_id),
             )

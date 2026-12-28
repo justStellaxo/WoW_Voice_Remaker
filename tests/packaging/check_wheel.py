@@ -9,7 +9,9 @@ import tempfile
 from pathlib import Path
 
 from wow_voice_remaker.config import find_repo_root
+from wow_voice_remaker.database import LATEST_SCHEMA_VERSION
 from wow_voice_remaker.recipes.registry import load_archetypes, load_pronunciations
+from wow_voice_remaker.services import StudioService
 
 
 def main() -> None:
@@ -29,6 +31,9 @@ def main() -> None:
                 timeout=60,
             )
             assert json.loads(result.stdout), args
+        with StudioService.init_project(root / "studio") as studio:
+            assert studio.db.schema_version() == LATEST_SCHEMA_VERSION
+            assert studio.list_utterances() == []
         assert load_archetypes()
         assert load_pronunciations()
         fixtures = find_repo_root() / "fixtures" / "bakeoff_eval"

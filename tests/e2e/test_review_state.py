@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+import zipfile
 from pathlib import Path
 
 from tests.helpers import fixture_path, temp_dir
@@ -39,6 +41,40 @@ class TestReviewState(unittest.TestCase):
         row = self.svc.db.fetchone("SELECT rel_path FROM artifact WHERE id=?", (artifact_id,))
         assert row
         return self.svc.artifact_store.resolve_path(row["rel_path"])
+
+    def test_conflict_requires_current_audio_and_exports_the_winning_source(self) -> None:
+        svc = self.svc
+        svc.approve_artifact(self._checked_delivery(), "listener")
+        old_build = svc.build_export()
+        alt = svc.paths.root / "new.csv"
+        lines = fixture_path("vertical_slice", "voiceover_sample.csv").read_text("utf-8")
+        alt.write_text(
+            "\n".join(lines.splitlines()[:2]).replace("Well met", "At last") + "\n",
+            encoding="utf-8",
+        )
+        source = svc.apply_corpus(
+            "voiceover_csv", alt, source_name="alternate", upstream_revision="v2",
+            license_notes="Original test fixture",
+        )
+        conflict, = svc.list_conflicts(status="open")
+        svc.resolve_conflict(conflict.id, source.source_id, "editor")
+        target = svc.paths.root / "selected.zip"
+        with self.assertRaises(ExportValidationError):
+            svc.package_export(old_build["build_id"], target)
+        with self.assertRaises(ExportValidationError):
+            svc.build_export()
+        svc.prepare_text(auto_approve_deterministic=True, reviewed_by="tester")
+        self.assertTrue(svc.list_utterances()[0]["latest_spoken_text"].startswith("At last"))
+        self.assertEqual(svc.build_render_queue().created, 1)
+        self.assertEqual(svc.run_render_queue().succeeded, 1)
+        svc.approve_artifact(self._checked_delivery(), "listener")
+        current = svc.build_export()
+        svc.package_export(current["build_id"], target)
+        with zipfile.ZipFile(target) as package:
+            manifest, = [name for name in package.namelist() if name.endswith("/manifest.json")]
+            snapshots = json.loads(package.read(manifest))["corpus_snapshots"]
+            self.assertEqual([item["source_id"] for item in snapshots], [source.source_id])
+            self.assertIsNone(package.testzip())
 
     def test_staged_build_honors_later_rejection_and_voice_withdrawal(self) -> None:
         aid = self._checked_delivery()

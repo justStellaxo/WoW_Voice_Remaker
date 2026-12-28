@@ -38,7 +38,18 @@ Core tables:
 - `artifact`: master/delivery paths, content hash, duration, format, and QC state.
 - `export_build`: target adapter, manifest, validation state, and output path.
 
-The foundation schema currently creates the main entities. Migrations will be introduced before changing a released schema.
+Opening a matching workspace applies pending migrations together in a SQLite
+write transaction. Schema 2 tracks the selected source conflict on the
+utterance and each speech revision. The `effective_utterance` view returns the
+winning source and the original import. The `current_utterance_revision` view
+selects revisions made for that choice. Previous decisions remain in the
+history. Changing the selection cancels obsolete jobs and requires preparing
+speech for the chosen text again.
+
+Schema 1 workspaces with a recorded choice migrate using the resolved conflict
+and its canonical key. Earlier revisions still belong to the initial text.
+Keep a backup before upgrading a workspace that needs to open in v0.1.0,
+which only understands schema 1.
 
 ### Artifact store
 

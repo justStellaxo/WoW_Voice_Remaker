@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -14,6 +15,7 @@ from wow_voice_remaker.domain import (
     ConfigError,
     IncompatibleSchemaError,
     ProjectConfig,
+    RemakerError,
     SchemaError,
     canonical_json,
     utc_now_iso,
@@ -90,13 +92,12 @@ class ProjectDatabase:
             self._tx_depth = 1
             try:
                 yield conn
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
             except BaseException:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK;")
                 raise
-            else:
-                if conn.in_transaction:
-                    conn.execute("COMMIT;")
             finally:
                 self._tx_depth = 0
         else:
@@ -164,49 +165,74 @@ class ProjectDatabase:
 
         migrations = get_migrations(extra_migrations)
         max_supported = max((m.version for m in migrations), default=LATEST_SCHEMA_VERSION)
-        current_version = self.schema_version()
-
-        if current_version > max_supported:
-            raise IncompatibleSchemaError(
-                f"Database schema version {current_version} is newer than supported "
-                f"version {max_supported}; upgrade wow-voice-remaker to open this project."
-            )
-
-        applied_versions = self._applied_versions()
+        # Acquire the writer slot before reading the version. Two studio
+        # instances opening one workspace must never both run an ALTER TABLE.
         applied_now: list[int] = []
-
-        for migration in migrations:
-            if migration.version in applied_versions:
-                continue
-            if migration.version < current_version:
-                raise SchemaError(
-                    f"Cannot apply out-of-order migration v{migration.version:04d} "
-                    f"({migration.name}) below current schema version {current_version}"
+        with self.transaction():
+            current_version = self.schema_version()
+            if current_version > max_supported:
+                raise IncompatibleSchemaError(
+                    f"Database schema version {current_version} is newer than supported "
+                    f"version {max_supported}. Upgrade wow-voice-remaker to open this project."
                 )
-
-            sql_body = migration.sql.strip()
-            if not sql_body.endswith(";"):
-                sql_body += ";"
-
-            try:
-                conn.executescript(f"BEGIN IMMEDIATE;\n{sql_body}")
-                conn.execute(
-                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-                    (migration.version, migration.name, utc_now_iso()),
-                )
-                conn.execute("COMMIT;")
-            except sqlite3.Error as exc:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise SchemaError(
-                    f"Migration v{migration.version:04d} ({migration.name}) failed: {exc}"
-                ) from exc
-
-            applied_now.append(migration.version)
-            applied_versions.add(migration.version)
-            current_version = migration.version
-
+            applied_versions = self._applied_versions()
+            for migration in migrations:
+                if migration.version in applied_versions:
+                    continue
+                if migration.version < current_version:
+                    raise SchemaError(
+                        f"Cannot apply out-of-order migration v{migration.version:04d} "
+                        f"({migration.name}) below current schema version {current_version}"
+                    )
+                try:
+                    self._execute_migration(conn, migration.sql)
+                    conn.execute(
+                        "INSERT INTO schema_migrations (version, name, applied_at) "
+                        "VALUES (?, ?, ?)",
+                        (migration.version, migration.name, utc_now_iso()),
+                    )
+                except sqlite3.Error as exc:
+                    raise SchemaError(
+                        f"Migration v{migration.version:04d} ({migration.name}) failed: {exc}"
+                    ) from exc
+                applied_now.append(migration.version)
         return applied_now
+
+    @staticmethod
+    def _execute_migration(conn: sqlite3.Connection, sql: str) -> None:
+        # executescript implicitly commits an active transaction. Let SQLite
+        # identify complete statements, including strings and trigger bodies.
+        start = 0
+        for match in re.finditer(";", sql):
+            statement = sql[start:match.end()]
+            if sqlite3.complete_statement(statement):
+                conn.execute(statement)
+                start = match.end()
+        if sql[start:].strip():
+            conn.execute(sql[start:])
+
+    def check_workspace_identity(self, config: ProjectConfig | None) -> None:
+        """Reject a mismatched or unrelated database before any schema change."""
+        tables = self.list_tables()
+        if not tables:
+            return
+        if not {"schema_migrations", "project"}.issubset(tables):
+            raise ConfigError("Unrecognized database. No project migrations applied.")
+        self.resolve_workspace_config(config)
+
+    def next_revision_number(self, utterance_id: str, selected_conflict_id: str | None) -> int:
+        """Reserve the next number inside the write transaction after checking the source."""
+        row = self.fetchone(
+            """
+            SELECT u.selected_conflict_id, COALESCE(MAX(r.revision_number), 0) AS highest
+            FROM utterance u LEFT JOIN utterance_revision r ON u.id = r.utterance_id
+            WHERE u.id = ? GROUP BY u.id
+            """,
+            (utterance_id,),
+        )
+        if row is None or row["selected_conflict_id"] != selected_conflict_id:
+            raise RemakerError("Selected source changed during text preparation. Prepare it again.")
+        return int(row["highest"]) + 1
 
     def resolve_workspace_config(self, config: ProjectConfig | None) -> ProjectConfig | None:
         """Match a workspace identity or recover one unambiguous project from SQLite."""

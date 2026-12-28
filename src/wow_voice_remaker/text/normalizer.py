@@ -857,8 +857,8 @@ class TextPreparationService:
         """Normalize a single utterance and persist a new numbered `utterance_revision` row."""
         row = self.db.fetchone(
             """
-            SELECT id, project_id, locale, source_text
-            FROM utterance
+            SELECT id, project_id, locale, effective_source_text, selected_conflict_id
+            FROM effective_utterance
             WHERE id = ?
             """,
             (utterance_id,),
@@ -868,7 +868,7 @@ class TextPreparationService:
 
         project_id = str(row["project_id"])
         locale = str(row["locale"])
-        source_text = str(row["source_text"])
+        source_text = str(row["effective_source_text"])
 
         normalizer = self._resolve_normalizer(project_id, locale, pronunciation_dict)
         result = normalizer.normalize(
@@ -888,24 +888,17 @@ class TextPreparationService:
         revision_id = f"rev-{uuid.uuid4().hex[:16]}"
 
         with self.db.transaction():
-            max_row = self.db.fetchone(
-                """
-                SELECT COALESCE(MAX(revision_number), 0) AS max_rev
-                FROM utterance_revision
-                WHERE utterance_id = ?
-                """,
-                (utterance_id,),
+            revision_number = self.db.next_revision_number(
+                utterance_id, row["selected_conflict_id"]
             )
-            revision_number = int(max_row["max_rev"]) + 1 if max_row is not None else 1
-
             self.db.execute(
                 """
                 INSERT INTO utterance_revision (
                     id, utterance_id, revision_number, spoken_text, spoken_text_sha256,
                     ruleset_version, llm_model_id, delivery_plan_json, transformation_log_json,
                     dynamic_var_status, confidence, evidence_json, approval_status,
-                    reviewed_by, reviewed_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    reviewed_by, reviewed_at, created_at, source_conflict_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     revision_id,
@@ -924,6 +917,7 @@ class TextPreparationService:
                     None,
                     None,
                     created_at,
+                    row["selected_conflict_id"],
                 ),
             )
 
@@ -990,7 +984,7 @@ class TextPreparationService:
         """Return the highest-numbered revision row for an utterance, or None."""
         row = self.db.fetchone(
             """
-            SELECT * FROM utterance_revision
+            SELECT * FROM current_utterance_revision
             WHERE utterance_id = ?
             ORDER BY revision_number DESC
             LIMIT 1
@@ -1003,7 +997,7 @@ class TextPreparationService:
         """Return all revisions for an utterance ordered by revision_number ascending."""
         rows = self.db.fetchall(
             """
-            SELECT * FROM utterance_revision
+            SELECT * FROM current_utterance_revision
             WHERE utterance_id = ?
             ORDER BY revision_number ASC
             """,

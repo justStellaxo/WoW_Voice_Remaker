@@ -111,3 +111,31 @@ class TestWorkspaceLifecycle(unittest.TestCase):
         self.assertIn("Error", err)
         self.assertFalse(self.paths.config_path.exists())
         self.assertEqual(self.paths.db_path.read_bytes(), b"not a database")
+
+    def test_incorrect_project_cannot_upgrade_a_v1_database(self) -> None:
+        from wow_voice_remaker.migrations import MIGRATIONS
+
+        config = ProjectConfig("p", "Baseline")
+        with ProjectDatabase(self.paths.db_path) as db:
+            with patch("wow_voice_remaker.database.get_migrations", return_value=MIGRATIONS[:1]):
+                db.migrate()
+            db.ensure_project(config, self.root)
+        save_project_config(self.paths, replace(config, project_id="other"))
+        with self.assertRaises(ConfigError), StudioService.open(self.root):
+            pass
+        self.assertEqual(run_cli_capture(["init-db", "--project", str(self.root)])[0], 2)
+        with ProjectDatabase(self.paths.db_path) as db:
+            self.assertEqual(db.schema_version(), 1)
+        save_project_config(self.paths, config)
+        with StudioService.open(self.root) as opened:
+            self.assertEqual(opened.db.schema_version(), 2)
+
+    def test_foreign_database_is_not_populated_with_project_tables(self) -> None:
+        save_project_config(self.paths, ProjectConfig("p", "Existing"))
+        with ProjectDatabase(self.paths.db_path) as db:
+            db.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+        with self.assertRaises(ConfigError), StudioService.open(self.root):
+            pass
+        self.assertEqual(run_cli_capture(["init-db", "--project", str(self.root)])[0], 2)
+        with ProjectDatabase(self.paths.db_path) as db:
+            self.assertEqual(db.list_tables(), {"unrelated"})

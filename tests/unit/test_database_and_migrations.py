@@ -18,7 +18,7 @@ from wow_voice_remaker.domain import (
     sha256_text,
     utc_now_iso,
 )
-from wow_voice_remaker.migrations import Migration
+from wow_voice_remaker.migrations import MIGRATIONS, Migration
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
     {
@@ -145,7 +145,7 @@ class TestDatabaseAndMigrations(unittest.TestCase):
             self.assertEqual(int(busy_timeout[0]), 5000)
 
             applied = db.migrate()
-            self.assertEqual(applied, [1])
+            self.assertEqual(applied, [m.version for m in MIGRATIONS])
             self.assertEqual(db.schema_version(), LATEST_SCHEMA_VERSION)
             self.assertEqual(db.list_tables(), EXPECTED_TABLES)
 
@@ -158,15 +158,15 @@ class TestDatabaseAndMigrations(unittest.TestCase):
 
     def test_migrate_is_strictly_idempotent(self) -> None:
         with ProjectDatabase(self.db_path) as db:
-            self.assertEqual(db.migrate(), [1])
+            self.assertEqual(db.migrate(), [m.version for m in MIGRATIONS])
             self.assertEqual(db.migrate(), [])
-            self.assertEqual(db.schema_version(), 1)
+            self.assertEqual(db.schema_version(), LATEST_SCHEMA_VERSION)
             rows = db.fetchall("SELECT * FROM schema_migrations")
-            self.assertEqual(len(rows), 1)
+            self.assertEqual(len(rows), len(MIGRATIONS))
 
     def test_failed_migration_rolls_back_atomically(self) -> None:
         failing = Migration(
-            version=2,
+            version=LATEST_SCHEMA_VERSION + 1,
             name="broken_migration",
             sql="""
             CREATE TABLE should_not_exist (id INTEGER PRIMARY KEY, label TEXT);
@@ -179,24 +179,112 @@ class TestDatabaseAndMigrations(unittest.TestCase):
             with self.assertRaises(SchemaError):
                 db.migrate(extra_migrations=[failing])
 
-            self.assertEqual(db.schema_version(), 1)
+            self.assertEqual(db.schema_version(), LATEST_SCHEMA_VERSION)
             self.assertNotIn("should_not_exist", db.list_tables())
             self.assertEqual(db.list_tables(), EXPECTED_TABLES)
             rows = db.fetchall("SELECT version FROM schema_migrations")
-            self.assertEqual([r["version"] for r in rows], [1])
+            self.assertEqual([r["version"] for r in rows], [m.version for m in MIGRATIONS])
 
     def test_valid_extra_migration_applies_forward(self) -> None:
-        v2 = Migration(
-            version=2,
+        extra = Migration(
+            version=LATEST_SCHEMA_VERSION + 1,
             name="add_audit_note",
             sql="CREATE TABLE audit_note (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
         )
         with ProjectDatabase(self.db_path) as db:
-            self.assertEqual(db.migrate(), [1])
-            self.assertEqual(db.migrate(extra_migrations=[v2]), [2])
-            self.assertEqual(db.schema_version(), 2)
+            self.assertEqual(db.migrate(), [m.version for m in MIGRATIONS])
+            self.assertEqual(db.migrate(extra_migrations=[extra]), [extra.version])
+            self.assertEqual(db.schema_version(), extra.version)
             self.assertIn("audit_note", db.list_tables())
-            self.assertEqual(db.migrate(extra_migrations=[v2]), [])
+            self.assertEqual(db.migrate(extra_migrations=[extra]), [])
+
+    def test_existing_v1_choice_migrates_without_relabeling_old_speech(self) -> None:
+        from unittest.mock import patch
+
+        from wow_voice_remaker.text.normalizer import TextPreparationService
+
+        with ProjectDatabase(self.db_path) as db:
+            with patch("wow_voice_remaker.database.get_migrations", return_value=MIGRATIONS[:1]):
+                self.assertEqual(db.migrate(), [1])
+            self._seed_minimal_utterance(db)
+            db.execute("""
+                INSERT INTO corpus_source
+                    (id, project_id, adapter_id, source_name, upstream_revision, game_flavor,
+                     locale, import_sha256, license_notes, stats_json, imported_at)
+                SELECT 'src-2', project_id, adapter_id, 'alternative', 'v2', game_flavor,
+                       locale, import_sha256, license_notes, stats_json, imported_at
+                FROM corpus_source WHERE id = 'src-1'
+            """)
+            db.execute("""
+                INSERT INTO reconciliation_conflict
+                    (id, project_id, entity_kind, canonical_key, field_name, existing_source_id,
+                     incoming_source_id, status, winning_source_id, resolved_value, detected_at)
+                VALUES ('choice', 'proj-1', 'utterance',
+                        'classic_era|enUS|accept|quest:101|classic_era:creature:1001',
+                        'source_text', 'src-1', 'src-2', 'resolved', 'src-2', 'New line.', ?)
+            """, (utc_now_iso(),))
+            db.execute("""
+                UPDATE utterance
+                SET raw_payload_json = '{"authoritative_conflict_id":"choice"}'
+            """)
+            db.execute("""
+                INSERT INTO utterance_revision
+                    (id, utterance_id, revision_number, spoken_text, spoken_text_sha256,
+                     ruleset_version, delivery_plan_json, transformation_log_json,
+                     dynamic_var_status, approval_status, created_at)
+                SELECT 'old', id, 1, source_text, source_text_sha256,
+                       'v1', '{}', '[]', 'none', 'approved', created_at FROM utterance
+            """)
+            self.assertEqual(db.migrate(), [2])
+            self.assertFalse(db.migrate())
+            row = db.fetchone("SELECT * FROM effective_utterance")
+            self.assertEqual(row["effective_source_text"], "New line.")
+            self.assertEqual(row["effective_source_id"], "src-2")
+            self.assertTrue(row["source_text"].startswith("Well met"))
+            old = db.fetchone("SELECT * FROM utterance_revision WHERE id = 'old'")
+            self.assertEqual(old["approval_status"], "approved")
+            self.assertIsNone(old["source_conflict_id"])
+            self.assertFalse(db.fetchall("SELECT * FROM current_utterance_revision"))
+            prepared = TextPreparationService(db).prepare_utterance("utt-1")
+            self.assertEqual(prepared.revision_number, 2)
+            self.assertEqual(prepared.result.spoken_text, "New line.")
+            self.assertFalse(db.fetchall("PRAGMA foreign_key_check"))
+            self.assertEqual(db.fetchone("PRAGMA integrity_check")[0], "ok")
+
+    def test_concurrent_migration_acquires_the_version_once(self) -> None:
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        with ProjectDatabase(self.db_path) as db:
+            with patch("wow_voice_remaker.database.get_migrations", return_value=MIGRATIONS[:1]):
+                db.migrate()
+        ready = threading.Barrier(6)
+
+        def migrate() -> list[int]:
+            with ProjectDatabase(self.db_path) as opened:
+                ready.wait(timeout=10)
+                return opened.migrate()
+
+        with ThreadPoolExecutor(6) as pool:
+            outcomes = list(pool.map(lambda _: migrate(), range(6)))
+        self.assertEqual(sorted(outcomes), [[], [], [], [], [], [2]])
+        with ProjectDatabase(self.db_path) as db:
+            self.assertEqual(db.fetchone("PRAGMA integrity_check")[0], "ok")
+            self.assertEqual(db.schema_version(), 2)
+
+    def test_all_pending_migrations_roll_back_together(self) -> None:
+        bad = Migration(
+            version=LATEST_SCHEMA_VERSION + 1,
+            name="partial",
+            sql="CREATE TABLE first(id); INSERT INTO missing_table VALUES ('value;');",
+        )
+        with ProjectDatabase(self.db_path) as db:
+            with self.assertRaises(SchemaError):
+                db.migrate(extra_migrations=[bad])
+            self.assertFalse(db.list_tables())
+            self.assertEqual(db.schema_version(), 0)
+            self.assertEqual(db.migrate(), [1, 2])
 
     def test_incompatible_newer_schema_raises(self) -> None:
         with ProjectDatabase(self.db_path) as db:

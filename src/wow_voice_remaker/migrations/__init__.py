@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from wow_voice_remaker.domain import SchemaError
-from wow_voice_remaker.migrations import v0001_initial
+from wow_voice_remaker.migrations import v0001_initial, v0002_selected_source
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +31,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=v0001_initial.VERSION,
         name=v0001_initial.NAME,
         sql=v0001_initial.SQL,
+    ),
+    Migration(
+        version=v0002_selected_source.VERSION,
+        name=v0002_selected_source.NAME,
+        sql=v0002_selected_source.SQL,
     ),
 )
 

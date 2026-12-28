@@ -203,6 +203,7 @@ class StudioService:
             raise ConfigError(f"No project.json or project database at {paths.root}")
         if supplied is None and "project" not in self._db.list_tables():
             raise ConfigError("Database has no project record to recover")
+        self._db.check_workspace_identity(supplied)
         self._db.migrate()
         with self._db.transaction():
             cfg = self._db.resolve_workspace_config(supplied)
@@ -585,15 +586,18 @@ class StudioService:
             with self.db.transaction():
                 for rev in revisions:
                     if rev.approval_status == ApprovalStatus.DRAFT.value:
-                        self.db.execute(
+                        cur = self.db.execute(
                             """
                             UPDATE utterance_revision
                             SET approval_status = ?, reviewed_by = ?, reviewed_at = ?
-                            WHERE id = ?
+                            WHERE id = ? AND id IN (
+                                SELECT id FROM current_utterance_revision WHERE id = ?
+                            ) AND approval_status = 'draft'
                             """,
-                            (ApprovalStatus.APPROVED.value, reviewer, now, rev.revision_id),
+                            (ApprovalStatus.APPROVED.value, reviewer, now,
+                             rev.revision_id, rev.revision_id),
                         )
-                        approved_count += 1
+                        approved_count += cur.rowcount
 
         return {
             "prepared_count": len(revisions),
@@ -621,8 +625,10 @@ class StudioService:
                 """
                 UPDATE utterance_revision
                 SET approval_status = ?, reviewed_by = ?, reviewed_at = ?
-                WHERE id = ? AND utterance_id IN (
-                    SELECT id FROM utterance WHERE project_id = ?
+                WHERE id = ? AND EXISTS (
+                    SELECT 1 FROM utterance u WHERE u.project_id = ?
+                      AND u.id = utterance_revision.utterance_id
+                      AND u.selected_conflict_id IS utterance_revision.source_conflict_id
                 )
                 """,
                 (ApprovalStatus.APPROVED.value, reviewer, now, revision_id, self.project_id),
@@ -654,13 +660,13 @@ class StudioService:
             rows = self.db.fetchall(
                 f"""
                 SELECT ur.id, ur.utterance_id
-                FROM utterance_revision ur
+                FROM current_utterance_revision ur
                 JOIN utterance u ON u.id = ur.utterance_id
                 WHERE u.project_id = ?
                   AND ur.approval_status IN ({placeholders})
                   AND ur.revision_number = (
                       SELECT MAX(ur2.revision_number)
-                      FROM utterance_revision ur2
+                      FROM current_utterance_revision ur2
                       WHERE ur2.utterance_id = ur.utterance_id
                   )
                 """,
@@ -707,16 +713,17 @@ class StudioService:
             SELECT
                 u.id, u.game_flavor, u.locale, u.content_type, u.source_identifier,
                 u.npc_id, u.speaker_key, u.source_text, u.source_id, u.created_at,
+                u.effective_source_text, u.effective_source_id,
                 n.name AS npc_name, n.race AS npc_race, n.sex AS npc_sex,
                 ur.id AS latest_revision_id,
                 ur.revision_number AS latest_revision_number,
                 ur.spoken_text AS latest_spoken_text,
                 ur.dynamic_var_status AS dynamic_var_status,
                 ur.approval_status AS revision_approval_status
-            FROM utterance u
-            LEFT JOIN npc n ON n.id = u.npc_id
+            FROM effective_utterance u
+            LEFT JOIN npc n ON n.id = u.npc_id AND n.project_id = u.project_id
             LEFT JOIN utterance_revision ur ON ur.id = (
-                SELECT ur2.id FROM utterance_revision ur2
+                SELECT ur2.id FROM current_utterance_revision ur2
                 WHERE ur2.utterance_id = u.id
                 ORDER BY ur2.revision_number DESC
                 LIMIT 1
@@ -732,7 +739,7 @@ class StudioService:
     def get_utterance_detail(self, utterance_id: str) -> dict[str, Any]:
         """Return immutable utterance source text, NPC, revisions, voice assignment, and jobs."""
         utt_row = self.db.fetchone(
-            "SELECT * FROM utterance WHERE project_id = ? AND id = ?",
+            "SELECT * FROM effective_utterance WHERE project_id = ? AND id = ?",
             (self.project_id, utterance_id),
         )
         if utt_row is None:
@@ -741,7 +748,10 @@ class StudioService:
 
         npc = None
         if utterance["npc_id"] is not None:
-            npc_row = self.db.fetchone("SELECT * FROM npc WHERE id = ?", (utterance["npc_id"],))
+            npc_row = self.db.fetchone(
+                "SELECT * FROM npc WHERE id = ? AND project_id = ?",
+                (utterance["npc_id"], self.project_id),
+            )
             if npc_row is not None:
                 npc = dict(npc_row)
 
@@ -753,7 +763,11 @@ class StudioService:
             """,
             (utterance_id,),
         )
-        revisions = [dict(r) for r in rev_rows]
+        revisions = [
+            {**dict(r), "is_current_source":
+                r["source_conflict_id"] == utterance["selected_conflict_id"]}
+            for r in rev_rows
+        ]
 
         resolution = None
         try:
@@ -803,7 +817,7 @@ class StudioService:
             raise ValueError("reviewed_by must be non-empty")
 
         utt_row = self.db.fetchone(
-            "SELECT id FROM utterance WHERE project_id = ? AND id = ?",
+            "SELECT selected_conflict_id FROM utterance WHERE project_id = ? AND id = ?",
             (self.project_id, utterance_id),
         )
         if utt_row is None:
@@ -819,14 +833,14 @@ class StudioService:
             latest = self.db.fetchone(
                 """
                 SELECT revision_number, spoken_text, ruleset_version, dynamic_var_status
-                FROM utterance_revision
+                FROM current_utterance_revision
                 WHERE utterance_id = ?
                 ORDER BY revision_number DESC
                 LIMIT 1
                 """,
                 (utterance_id,),
             )
-            next_num = (int(latest["revision_number"]) + 1) if latest is not None else 1
+            next_num = self.db.next_revision_number(utterance_id, utt_row["selected_conflict_id"])
             prev_text = str(latest["spoken_text"]) if latest is not None else ""
             ruleset = str(latest["ruleset_version"]) if latest is not None else "manual-edit"
             dyn_status = (
@@ -848,8 +862,8 @@ class StudioService:
                     id, utterance_id, revision_number, spoken_text, spoken_text_sha256,
                     ruleset_version, llm_model_id, delivery_plan_json, transformation_log_json,
                     dynamic_var_status, confidence, evidence_json, approval_status,
-                    reviewed_by, reviewed_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+                    reviewed_by, reviewed_at, created_at, source_conflict_id
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
                 """,
                 (
                     rev_id,
@@ -865,6 +879,7 @@ class StudioService:
                     reviewer,
                     now if approve else None,
                     now,
+                    utt_row["selected_conflict_id"],
                 ),
             )
 

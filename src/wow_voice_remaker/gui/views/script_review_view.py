@@ -95,9 +95,10 @@ class ScriptReviewPresenter:
         if self.selected_detail is None:
             return None
         revisions = self.selected_detail.get("revisions", [])
-        if not revisions:
-            return None
-        return dict(revisions[-1])
+        for revision in reversed(revisions):
+            if revision.get("is_current_source", True):
+                return dict(revision)
+        return None
 
     def prepare_text(
         self,
@@ -287,7 +288,13 @@ if pyside6_available():
             self._sync_editors()
 
         def _sync_editors(self) -> None:
-            self.source_text_view.setPlainText(self.presenter.immutable_source_text())
+            original = self.presenter.immutable_source_text()
+            detail = self.presenter.selected_detail or {}
+            selected = detail.get("utterance", {}).get("effective_source_text", original)
+            self.source_text_view.setPlainText(
+                original if original == selected
+                else f"Selected source\n{selected}\n\nOriginal import\n{original}"
+            )
             latest = self.presenter.latest_revision()
             self.spoken_text_editor.setPlainText(
                 str(latest.get("spoken_text", "")) if latest is not None else ""
