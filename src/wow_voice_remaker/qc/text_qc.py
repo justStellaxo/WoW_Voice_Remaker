@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Sequence
+import unicodedata
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,14 +24,64 @@ _NON_WORD_RE = re.compile(r"[^\w\s']+", re.UNICODE)
 _APOSTROPHE_RE = re.compile(r"[’‘`]")
 
 
+def recognition_mode(provider: ASRProvider | None) -> str:
+    if provider is None:
+        return "none"
+    simulated = getattr(provider, "requires_reference_for_simulation", False)
+    return "simulated" if simulated is True else "transcription"
+
+
 def normalize_for_comparison(text: str) -> str:
     """Normalize text for ASR scoring (lowercase, punctuation stripped, spaces collapsed)."""
-    cleaned = _APOSTROPHE_RE.sub("'", text.casefold())
+    cleaned = _APOSTROPHE_RE.sub("'", unicodedata.normalize("NFC", text).casefold())
     cleaned = cleaned.replace("_", " ")
     cleaned = _NON_WORD_RE.sub(" ", cleaned)
     tokens = [tok.strip("'") for tok in cleaned.split()]
     tokens = [tok for tok in tokens if tok]
     return " ".join(tokens)
+
+
+class PronunciationWatchlist:
+    """Unambiguous spoken spellings for one locale, used only after recognition."""
+
+    def __init__(self, entries: Iterable[tuple[str, str]]) -> None:
+        terms: dict[str, str] = {}
+        spellings: dict[str, set[str]] = {}
+        names: dict[str, set[str]] = {}
+        for term, spoken in entries:
+            name = normalize_for_comparison(term)
+            alias = normalize_for_comparison(spoken)
+            if not name or not alias:
+                continue
+            terms.setdefault(name, term)
+            spellings.setdefault(name, set()).add(alias)
+            names.setdefault(alias, set()).add(name)
+
+        self._aliases: dict[str, str] = {}
+        for alias, possible in names.items():
+            if alias in terms:
+                continue
+            name = next(iter(possible))
+            if len(possible) == 1 and len(spellings[name]) == 1:
+                self._aliases[alias] = name
+            else:
+                # Homophones still need to be counted without treating distinct
+                # names or two pronunciations of a homograph as interchangeable.
+                terms[alias] = alias
+        self.terms = tuple(terms.values())
+        alternatives = "|".join(
+            re.escape(key) for key in sorted(self._aliases, key=len, reverse=True)
+        )
+        self._pattern = (
+            re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)") if alternatives else None
+        )
+
+    def for_scoring(self, text: str) -> str:
+        if self._pattern is None:
+            return text
+        return self._pattern.sub(
+            lambda match: self._aliases[match.group()], normalize_for_comparison(text)
+        )
 
 
 def _tokenize_words(text: str) -> list[str]:
@@ -116,6 +168,8 @@ def detect_repetitions(
     hypothesis: str,
     min_ngram: int = 3,
     min_repeats: int = 3,
+    *,
+    reference: str | None = None,
 ) -> list[str]:
     """Detect contiguous repeated n-gram hallucination loops in an ASR transcript."""
     if min_ngram < 1:
@@ -129,6 +183,7 @@ def detect_repetitions(
         return []
 
     max_ngram = min(16, total // min_repeats)
+    scripted = f" {normalize_for_comparison(reference)} " if reference else ""
     covered = [False] * total
     detected: list[str] = []
     seen_phrases: set[str] = set()
@@ -147,7 +202,9 @@ def detect_repetitions(
                 pos += n
             if repeats >= min_repeats:
                 phrase = " ".join(ngram)
-                if phrase not in seen_phrases:
+                # Only a complete contiguous run in the script excuses the repeat.
+                run = " ".join(words[idx:pos])
+                if phrase not in seen_phrases and f" {run} " not in scripted:
                     seen_phrases.add(phrase)
                     detected.append(phrase)
                 for k in range(idx, pos):
@@ -173,6 +230,7 @@ class TextQCReport:
     checks: tuple[QCCheckItem, ...]
     transcript: ASRTranscript | None = None
     skipped: bool = False
+    asr_mode: str = "none"
 
     @property
     def passed(self) -> bool:
@@ -199,6 +257,7 @@ class TextQCReport:
             "failed_codes": list(self.failed_codes),
             "warning_codes": list(self.warning_codes),
             "skipped": self.skipped,
+            "asr_mode": self.asr_mode,
             "asr_model_id": self.transcript.model_id if self.transcript is not None else None,
             "asr_confidence": self.transcript.confidence if self.transcript is not None else None,
             "checks": [c.to_dict() for c in self.checks],
@@ -218,7 +277,7 @@ class TextQCAnalyzer:
         min_repetition_ngram: int = 3,
         min_repetition_repeats: int = 3,
     ) -> None:
-        if warn_wer < 0.0 or max_wer < warn_wer:
+        if not (math.isfinite(max_wer) and 0.0 <= warn_wer <= max_wer):
             raise ValueError(
                 f"Expected 0.0 <= warn_wer <= max_wer, got warn_wer={warn_wer}, max_wer={max_wer}"
             )
@@ -247,18 +306,23 @@ class TextQCAnalyzer:
         *,
         watchlist: Sequence[str] = (),
         transcript: ASRTranscript | None = None,
+        pronunciations: PronunciationWatchlist | None = None,
     ) -> TextQCReport:
         """Evaluate a transcript hypothesis against expected spoken text."""
-        wer = compute_wer(reference_text, hypothesis_text)
-        cer = compute_cer(reference_text, hypothesis_text)
+        ref, hyp = reference_text, hypothesis_text
+        if pronunciations is not None:
+            ref = pronunciations.for_scoring(ref)
+            hyp = pronunciations.for_scoring(hyp)
+            watchlist = (*watchlist, *pronunciations.terms)
+        wer = compute_wer(ref, hyp)
+        cer = compute_cer(ref, hyp)
         combined_watchlist = self._merge_watchlist(watchlist)
-        missing_entities = check_entity_watchlist(
-            reference_text, hypothesis_text, combined_watchlist
-        )
+        missing_entities = check_entity_watchlist(ref, hyp, combined_watchlist)
         repeated_phrases = detect_repetitions(
-            hypothesis_text,
+            hyp,
             min_ngram=self.min_repetition_ngram,
             min_repeats=self.min_repetition_repeats,
+            reference=ref,
         )
 
         checks: list[QCCheckItem] = []
@@ -380,6 +444,7 @@ class TextQCAnalyzer:
             checks=tuple(checks),
             transcript=transcript,
             skipped=False,
+            asr_mode=recognition_mode(self.asr_provider) if transcript is not None else "provided",
         )
 
     def analyze(
@@ -389,6 +454,7 @@ class TextQCAnalyzer:
         *,
         locale: str = "enUS",
         watchlist: Sequence[str] = (),
+        pronunciations: PronunciationWatchlist | None = None,
     ) -> TextQCReport:
         """Transcribe `audio_path` with configured `ASRProvider` and evaluate text QC."""
         if self.asr_provider is None:
@@ -407,7 +473,7 @@ class TextQCAnalyzer:
 
         # A real recognition pass must be independent of the script under test.
         # Only deterministic simulators need the expected text as input.
-        simulate = getattr(self.asr_provider, "requires_reference_for_simulation", False) is True
+        simulate = recognition_mode(self.asr_provider) == "simulated"
         transcript = self.asr_provider.transcribe(
             Path(audio_path), locale, reference_text_hint=reference_text if simulate else None,
         )
@@ -416,10 +482,13 @@ class TextQCAnalyzer:
             transcript.text,
             watchlist=watchlist,
             transcript=transcript,
+            pronunciations=pronunciations,
         )
 
 
 __all__ = [
+    "PronunciationWatchlist",
+    "recognition_mode",
     "QC_ASR_WER_EXCEEDED",
     "QC_ASR_WER_WARNING",
     "QC_ENTITY_MISPRONOUNCED",

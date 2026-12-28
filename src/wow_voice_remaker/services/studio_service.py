@@ -94,7 +94,7 @@ from wow_voice_remaker.qc.signal_qc import (
     QC_HASH_MISMATCH,
     SignalQCAnalyzer,
 )
-from wow_voice_remaker.qc.text_qc import TextQCAnalyzer
+from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, recognition_mode
 from wow_voice_remaker.queue.cache_key import revision_cache_key
 from wow_voice_remaker.queue.manager import (
     QueueBuildReport,
@@ -1581,6 +1581,14 @@ class StudioService:
         workers = cpu_worker_count(max_workers)
         resolved_tools = tools or FFmpegTools.resolve()
         status_filter = "" if include_already_checked else "AND a.qc_status = 'pending'"
+        if not include_already_checked and asr_provider is not None:
+            summary = "(CASE WHEN json_valid(a.qc_summary_json) THEN a.qc_summary_json END)"
+            if recognition_mode(asr_provider) == "simulated":
+                # Legacy records already have a WER even though they lack a mode.
+                missing = f"json_extract({summary}, '$.wer') IS NULL"
+            else:
+                missing = f"json_extract({summary}, '$.asr_mode') IS NOT 'transcription'"
+            status_filter = f"AND (a.qc_status = 'pending' OR {missing})"
 
         rows = self.db.fetchall(
             f"""
@@ -1632,19 +1640,13 @@ class StudioService:
             else None
         )
 
-        # Load DB watchlists per locale upfront on the main thread
-        locale_watchlists: dict[str, tuple[str, ...]] = {}
-        for _, _, _, loc, _ in targets:
-            if loc not in locale_watchlists:
-                wrows = self.db.fetchall(
-                    """
-                    SELECT term FROM pronunciation_entry
-                    WHERE project_id = ? AND locale = ? AND watchlist = 1
-                    ORDER BY term ASC
-                    """,
-                    (self.project_id, loc),
-                )
-                locale_watchlists[loc] = tuple(str(r["term"]) for r in wrows) + tuple(watchlist)
+        # Snapshot one pronunciation table per locale on the SQLite thread.
+        pipeline = QCPipeline(self.db, signal_analyzer, text_analyzer)
+        locale_watchlists = {
+            loc: pipeline.project_watchlist(self.project_id, loc)
+            for loc in {item[3] for item in targets}
+            if text_analyzer is not None
+        }
 
         asr_lock = Lock()
 
@@ -1663,7 +1665,7 @@ class StudioService:
                         audio_path,
                         spoken_text,
                         locale=loc,
-                        watchlist=locale_watchlists.get(loc, ()),
+                        pronunciations=locale_watchlists[loc],
                     )
             return aid, sig_rep, txt_rep
 
@@ -1676,7 +1678,6 @@ class StudioService:
                 analyzed = list(pool.map(_analyze_one, targets))
 
         # Persist QC results atomically on the main SQLite thread
-        pipeline = QCPipeline(self.db, signal_analyzer, text_analyzer)
         reports_out: list[dict[str, Any]] = []
         with self.db.transaction():
             for aid, sig_rep, txt_rep in analyzed:

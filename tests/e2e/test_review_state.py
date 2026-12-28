@@ -9,8 +9,25 @@ from pathlib import Path
 
 from tests.helpers import fixture_path, temp_dir
 from wow_voice_remaker.domain import ExportValidationError, RemakerError
+from wow_voice_remaker.providers.contracts import ASRTranscript
+from wow_voice_remaker.providers.mock_asr import MockASRProvider
 from wow_voice_remaker.services import StudioService
+from wow_voice_remaker.text import PronunciationDictionary, PronunciationEntry
 from wow_voice_remaker.voices.registry import VoiceRegistry
+
+
+class _RecordedTranscript:
+    provider_id = "fixture"
+
+    def __init__(self, words: str) -> None:
+        self.words = words
+
+    def transcribe(
+        self, audio_path: Path, locale: str, *, reference_text_hint: str | None = None
+    ) -> ASRTranscript:
+        if reference_text_hint is not None:
+            raise AssertionError("Recognition must not receive the script")
+        return ASRTranscript(text=self.words, locale=locale, model_id="fixture-v1")
 
 
 class TestReviewState(unittest.TestCase):
@@ -41,6 +58,76 @@ class TestReviewState(unittest.TestCase):
         row = self.svc.db.fetchone("SELECT rel_path FROM artifact WHERE id=?", (artifact_id,))
         assert row
         return self.svc.artifact_store.resolve_path(row["rel_path"])
+
+    def test_project_watchlist_scores_the_actual_spoken_form(self) -> None:
+        svc = self.svc
+        svc.master_succeeded_jobs()
+        PronunciationDictionary([
+            PronunciationEntry("Ost-Haven", "Osthaven"),
+            PronunciationEntry("Garrick", "Gahr-ick", watchlist=False),
+            PronunciationEntry("ridge", "crest", locale="deDE"),
+        ]).save_to_db(svc.db, svc.project_id)
+        spoken = svc.list_utterances()[0]["latest_spoken_text"]
+        self.assertIn("Osthaven", spoken)
+        written = spoken.replace("Osthaven", "Ost-Haven")
+        self.assertEqual(svc.run_qc(asr_provider=_RecordedTranscript(written))["passed"], 1)
+        summary = svc.list_qc_results()[0]["qc_summary"]
+        self.assertEqual(summary["wer"], 0.0)
+        self.assertEqual(summary["transcript"], written)
+        wrong = spoken.replace("Osthaven", "Eastport")
+        result = svc.run_qc(asr_provider=_RecordedTranscript(wrong), include_already_checked=True)
+        self.assertIn("QC_ENTITY_MISPRONOUNCED", result["reports"][0]["failed_codes"])
+
+    def test_signal_recheck_and_simulation_cannot_clear_a_transcript_failure(self) -> None:
+        svc = self.svc
+        aid, = svc.master_succeeded_jobs()["delivery_artifact_ids"]
+        wrong = _RecordedTranscript("A completely different sentence.")
+        initial = svc.run_qc(asr_provider=wrong)
+        self.assertEqual(initial["failed"], 1)
+        for provider in (None, MockASRProvider(), None):
+            with self.subTest(provider=provider):
+                result = svc.run_qc(asr_provider=provider, include_already_checked=True)
+                self.assertEqual(result["failed"], 1)
+                self.assertIn("QC_ASR_WER_EXCEEDED", result["reports"][0]["failed_codes"])
+                summary = svc.list_qc_results()[0]["qc_summary"]
+                self.assertEqual(summary["transcript"], wrong.words)
+                self.assertEqual(summary["asr_model_id"], "fixture-v1")
+                self.assertEqual(svc.approve_passing_artifacts("tester")["approved_count"], 0)
+                with self.assertRaises(RemakerError):
+                    svc.approve_artifact(aid, "reviewer")
+                checks = svc.list_qc_results(artifact_id=aid)
+                self.assertEqual(
+                    sum(c["check_code"] == "QC_ASR_WER_EXCEEDED" for c in checks), 1
+                )
+        good = _RecordedTranscript(svc.list_utterances()[0]["latest_spoken_text"])
+        self.assertEqual(
+            svc.run_qc(asr_provider=good, include_already_checked=True)["passed"], 1
+        )
+        self.assertEqual(svc.approve_passing_artifacts("tester")["approved_count"], 1)
+
+    def test_requesting_asr_checks_previously_signal_only_or_simulated_artifacts(self) -> None:
+        svc = self.svc
+        self._checked_delivery()
+        self.assertEqual(svc.run_qc(asr_provider=MockASRProvider())["evaluated"], 1)
+        self.assertEqual(svc.list_qc_results()[0]["qc_summary"]["asr_mode"], "simulated")
+        wrong = _RecordedTranscript("Wrong words")
+        self.assertEqual(svc.run_qc(asr_provider=wrong)["failed"], 1)
+        self.assertEqual(svc.run_qc(asr_provider=wrong)["evaluated"], 0)
+
+    def test_new_warning_reopens_approval_until_the_warning_has_been_reviewed(self) -> None:
+        svc = self.svc
+        aid = self._checked_delivery()
+        svc.approve_artifact(aid, "reviewer")
+        words = svc.list_utterances()[0]["latest_spoken_text"].split()
+        words[0:2] = ["North", "west"]
+        report = svc.run_qc(asr_provider=_RecordedTranscript(" ".join(words)))
+        self.assertEqual(report["warning"], 1)
+        self.assertEqual(svc.list_render_jobs()[0]["state"], "succeeded")
+        self.assertEqual(svc.list_qc_results()[0]["approval_status"], "needs_review")
+        self.assertEqual(svc.approve_passing_artifacts("tester")["approved_count"], 0)
+        svc.approve_artifact(aid, "reviewer", allow_warning=True)
+        self.assertEqual(svc.run_qc(include_already_checked=True)["warning"], 1)
+        self.assertEqual(svc.list_render_jobs()[0]["state"], "approved")
 
     def test_pack_links_approved_files_without_private_review_notes_or_urls(self) -> None:
         svc = self.svc

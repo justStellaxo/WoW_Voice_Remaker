@@ -22,7 +22,7 @@ from wow_voice_remaker.providers.contracts import ASRProvider, SynthesisRequest,
 from wow_voice_remaker.providers.mock_asr import MockASRProvider
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.qc.signal_qc import SignalQCAnalyzer
-from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, check_entity_watchlist
+from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, check_entity_watchlist, recognition_mode
 from wow_voice_remaker.security.secrets import LogRedactor
 
 DEFAULT_BAKEOFF_SEEDS: tuple[int, ...] = (101, 202, 303)
@@ -356,10 +356,7 @@ class BakeoffRunner:
             out_root = Path(tempfile.mkdtemp(dir=out_root, prefix="run-"))
             (out_root / "samples").mkdir()
 
-        asr_mode = "none"
-        if self.asr_provider is not None:
-            simulated = getattr(self.asr_provider, "requires_reference_for_simulation", False)
-            asr_mode = "simulated" if simulated is True else "transcription"
+        asr_mode = recognition_mode(self.asr_provider)
         redactor = LogRedactor()
 
         mastering = AudioMasteringPipeline(artifact_store=None, tools=self.tools)

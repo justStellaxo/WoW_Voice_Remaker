@@ -23,6 +23,7 @@ from wow_voice_remaker.qc.text_qc import (
     QC_ASR_WER_WARNING,
     QC_ENTITY_MISPRONOUNCED,
     QC_REPETITION_DETECTED,
+    PronunciationWatchlist,
     TextQCAnalyzer,
     check_entity_watchlist,
     compute_cer,
@@ -34,6 +35,50 @@ HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is n
 
 
 class TestTextQCMetrics(unittest.TestCase):
+    def test_nonfinite_thresholds_cannot_silence_a_transcription_error(self) -> None:
+        for invalid in [float("nan"), float("inf")]:
+            with self.assertRaises(ValueError):
+                TextQCAnalyzer(max_wer=invalid)
+            with self.assertRaises(ValueError):
+                TextQCAnalyzer(warn_wer=invalid)
+
+    def test_scoring_recognizes_written_and_spoken_names_but_counts_every_mention(self) -> None:
+        names = PronunciationWatchlist([
+            ("Kaelthar", "Kayl-thar"), ("Kaelthar Keep", "Kayl-thar Keep")
+        ])
+        analyzer = TextQCAnalyzer()
+        reference = "Find Kayl-thar outside Kayl-thar Keep."
+        heard = "Find Kaelthar outside Kayl thar keep!"
+        match = analyzer.analyze_transcript(reference, heard, pronunciations=names)
+        self.assertEqual((match.wer, match.cer), (0.0, 0.0))
+        self.assertEqual((match.reference_text, match.hypothesis_text), (reference, heard))
+        missed = analyzer.analyze_transcript(
+            reference, "Find the guard outside Kaelthar Keep.", pronunciations=names
+        )
+        self.assertEqual(missed.missing_entities, ("Kaelthar",))
+        self.assertIn(QC_ENTITY_MISPRONOUNCED, missed.failed_codes)
+        self.assertNotEqual(analyzer.analyze_transcript(reference, heard).wer, 0.0)
+
+    def test_aliases_do_not_join_ambiguous_names_or_match_inside_words(self) -> None:
+        names = PronunciationWatchlist([
+            ("Dawn", "Don"), ("Donn", "Don"), ("Esta", "Est-ah")
+        ])
+        analyzer = TextQCAnalyzer()
+        result = analyzer.analyze_transcript("Don", "Dawn", pronunciations=names)
+        self.assertIn(QC_ENTITY_MISPRONOUNCED, result.failed_codes)
+        result = analyzer.analyze_transcript("Est-ahl", "Estal", pronunciations=names)
+        self.assertEqual(result.missing_entities, ())
+        self.assertEqual(compute_wer("Für Éla", "Fu\u0308r E\u0301la"), 0.0)
+
+    def test_scripted_repeat_is_not_a_hallucination(self) -> None:
+        script = "Hold the line! Hold the line! Hold the line!"
+        analyzer = TextQCAnalyzer()
+        exact = analyzer.analyze_transcript(script, script)
+        self.assertTrue(exact.passed)
+        self.assertEqual(exact.repeated_phrases, ())
+        loop = analyzer.analyze_transcript(script, script + " Hold the line!")
+        self.assertIn(QC_REPETITION_DETECTED, loop.failed_codes)
+
     def test_wer_and_cer_math_and_normalization(self) -> None:
         self.assertEqual(
             compute_wer("Greetings, traveler! Stand firm.", "greetings traveler stand firm"),

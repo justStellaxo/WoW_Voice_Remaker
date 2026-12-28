@@ -619,3 +619,22 @@ batch. The next batch sees subsequent edits. Glimmer receives only the
 pronunciations actually applied to the primary sentence. The three
 normalization, revision and text-routing suites cover these cases, including
 an unrelated partial name and duplicate fields in an imported JSON rule.
+
+## Transcript and signal rechecks
+
+The old project watchlist searched only for the written name after the script
+had already been changed to the spoken spelling. “Kayl-thar” could disappear
+without an alert, while a correct “Kaelthar” transcript scored 100% word error
+on that name alone. QC now scores unambiguous spellings together for enabled
+entries of the matching locale. It counts every mention and preserves the raw
+transcript. Names that share a pronunciation stay distinct. Unicode accents are
+normalized, and a repeated command triggers a loop alert only when the full
+repetition is absent from the script.
+
+A second issue let a signal-only check erase a failed transcript. Subsequent
+signal checks retain the current text checks, transcription time, model, WER
+and CER. A simulation cannot clear a measured or unclassified legacy failure.
+An explicit recognition request now includes signal-only and simulated results.
+A new warning reopens a prior approval. Rechecking the same accepted warning
+keeps the review decision. The end-to-end suite exercises both individual and
+batch approval on mastered recordings with controlled transcripts.

@@ -26,7 +26,8 @@ from wow_voice_remaker.qc.signal_qc import (
     SignalQCAnalyzer,
     SignalQCReport,
 )
-from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, TextQCReport
+from wow_voice_remaker.qc.text_qc import PronunciationWatchlist, TextQCAnalyzer, TextQCReport
+from wow_voice_remaker.text.pronunciation import PronunciationDictionary
 
 
 def _read_summary(raw: str | None) -> dict[str, Any]:
@@ -81,17 +82,11 @@ class QCPipeline:
         self.signal_analyzer = signal_analyzer
         self.text_analyzer = text_analyzer
 
-    def _load_project_watchlist(self, project_id: str, locale: str) -> list[str]:
-        rows = self.db.fetchall(
-            """
-            SELECT term
-            FROM pronunciation_entry
-            WHERE project_id = ? AND locale = ? AND watchlist = 1
-            ORDER BY term ASC
-            """,
-            (project_id, locale),
+    def project_watchlist(self, project_id: str, locale: str) -> PronunciationWatchlist:
+        rules = PronunciationDictionary.load_from_db(self.db, project_id, locale=locale)
+        return PronunciationWatchlist(
+            (entry.term, entry.spoken_form) for entry in rules if entry.watchlist
         )
-        return [str(row["term"]) for row in rows]
 
     def evaluate_artifact(
         self,
@@ -129,13 +124,12 @@ class QCPipeline:
             and QC_DECODE_FAILED not in signal_report.failed_codes
             and QC_HASH_MISMATCH not in signal_report.failed_codes
         ):
-            db_watchlist = self._load_project_watchlist(project_id, locale)
-            combined_watchlist = (*db_watchlist, *watchlist)
             text_report = self.text_analyzer.analyze(
                 path,
                 spoken_text,
                 locale=locale,
-                watchlist=combined_watchlist,
+                watchlist=watchlist,
+                pronunciations=self.project_watchlist(project_id, locale),
             )
 
         return self.persist_analysis(
@@ -151,6 +145,28 @@ class QCPipeline:
             (JobState.SUCCEEDED.value, utc_now_iso(), artifact_id, JobState.APPROVED.value),
         )
 
+    def _previous_text_checks(
+        self, artifact_id: str, previous: dict[str, Any]
+    ) -> tuple[QCCheckItem, ...]:
+        # A caller may append checks for history. Retain only the latest set (the
+        # three original WER, name and repetition checks on projects without a count).
+        count = previous.get("asr_check_count", 3)
+        rows = self.db.fetchall(
+            """SELECT * FROM qc_result WHERE artifact_id = ?
+               AND check_category IN ('asr', 'text')
+               ORDER BY rowid DESC LIMIT ?""",
+            (artifact_id, count),
+        )
+        return tuple(
+            QCCheckItem(
+                category=row["check_category"], code=row["check_code"],
+                passed=bool(row["passed"]), severity=row["severity"],
+                measured_value=row["measured_value"], threshold_value=row["threshold_value"],
+                details=_read_summary(row["details_json"]),
+            )
+            for row in reversed(rows)
+        )
+
     def persist_analysis(
         self,
         artifact_id: str,
@@ -160,58 +176,7 @@ class QCPipeline:
         replace_existing: bool = True,
     ) -> QCReport:
         """Store automated checks alongside the latest human review and override history."""
-        all_checks: tuple[QCCheckItem, ...] = signal_report.checks + (
-            text_report.checks if text_report is not None else ()
-        )
-        failed_codes = tuple(c.code for c in all_checks if not c.passed)
-        warning_codes = tuple(c.code for c in all_checks if c.severity == "warning")
-
-        if failed_codes:
-            qc_status = QCStatus.FAILED
-        elif warning_codes:
-            qc_status = QCStatus.WARNING
-        else:
-            qc_status = QCStatus.PASSED
-
         checked_at = utc_now_iso()
-        summary = {
-            "qc_status": qc_status.value,
-            "checked_at": checked_at,
-            "total_checks": len(all_checks),
-            "failed_codes": list(failed_codes),
-            "warning_codes": list(warning_codes),
-            "duration_ms": (
-                signal_report.probe.duration_ms if signal_report.probe is not None else None
-            ),
-            "measured_lufs": (
-                signal_report.loudness.input_i
-                if signal_report.loudness is not None
-                and math.isfinite(signal_report.loudness.input_i)
-                else None
-            ),
-            "measured_true_peak_dbtp": (
-                signal_report.loudness.input_tp
-                if signal_report.loudness is not None
-                and math.isfinite(signal_report.loudness.input_tp)
-                else None
-            ),
-            "wer": (
-                text_report.wer
-                if text_report is not None and not text_report.skipped
-                else None
-            ),
-            "cer": (
-                text_report.cer
-                if text_report is not None and not text_report.skipped
-                else None
-            ),
-            "transcript": (
-                text_report.transcript.text
-                if text_report is not None and text_report.transcript is not None
-                else None
-            ),
-        }
-
         with self.db.transaction():
             artifact = self.db.fetchone(
                 "SELECT approval_status, qc_summary_json FROM artifact WHERE id = ?",
@@ -219,23 +184,110 @@ class QCPipeline:
             )
             if artifact is None:
                 raise RemakerError(f"Artifact not found: {artifact_id!r}")
+            previous = _read_summary(artifact["qc_summary_json"])
+            prior_mode = previous.get("asr_mode")
+            if prior_mode is None:
+                prior_mode = "legacy" if previous.get("wer") is not None else "none"
+
+            # A narrower recheck must not erase a recognition result or clear its gate.
+            if text_report is not None and (
+                text_report.skipped
+                or (text_report.asr_mode == "simulated" and prior_mode not in ("simulated", "none"))
+            ):
+                text_report = None
+            if text_report is not None:
+                text_checks = text_report.checks
+                transcript = text_report.transcript
+                text_summary = {
+                    "asr_mode": text_report.asr_mode,
+                    "asr_checked_at": checked_at,
+                    "asr_check_count": len(text_checks),
+                    "asr_model_id": transcript.model_id if transcript is not None else None,
+                    "transcript": text_report.hypothesis_text,
+                    "wer": text_report.wer,
+                    "cer": text_report.cer,
+                }
+            else:
+                text_checks = (
+                    self._previous_text_checks(artifact_id, previous)
+                    if prior_mode != "none" else ()
+                )
+                text_summary = {
+                    "asr_mode": prior_mode,
+                    "asr_checked_at": previous.get(
+                        "asr_checked_at", previous.get("checked_at") if text_checks else None
+                    ),
+                    "asr_check_count": len(text_checks),
+                    "asr_model_id": previous.get("asr_model_id"),
+                    "transcript": previous.get("transcript"),
+                    "wer": previous.get("wer"),
+                    "cer": previous.get("cer"),
+                }
+
+            all_checks = signal_report.checks + text_checks
+            failed_codes = tuple(c.code for c in all_checks if not c.passed)
+            warning_codes = tuple(c.code for c in all_checks if c.severity == "warning")
+
+            if failed_codes:
+                qc_status = QCStatus.FAILED
+            elif warning_codes:
+                qc_status = QCStatus.WARNING
+            else:
+                qc_status = QCStatus.PASSED
+
+            summary = {
+                "qc_status": qc_status.value,
+                "checked_at": checked_at,
+                "total_checks": len(all_checks),
+                "failed_codes": list(failed_codes),
+                "warning_codes": list(warning_codes),
+                "duration_ms": (
+                    signal_report.probe.duration_ms if signal_report.probe is not None else None
+                ),
+                "measured_lufs": (
+                    signal_report.loudness.input_i
+                    if signal_report.loudness is not None
+                    and math.isfinite(signal_report.loudness.input_i)
+                    else None
+                ),
+                "measured_true_peak_dbtp": (
+                    signal_report.loudness.input_tp
+                    if signal_report.loudness is not None
+                    and math.isfinite(signal_report.loudness.input_tp)
+                    else None
+                ),
+                **text_summary,
+            }
+
             next_approval = str(artifact["approval_status"])
-            if qc_status == QCStatus.FAILED:
+            new_warning = qc_status == QCStatus.WARNING and (
+                previous.get("qc_status") != QCStatus.WARNING.value
+                or previous.get("warning_codes") != list(warning_codes)
+                or previous.get("transcript") != text_summary["transcript"]
+            )
+            if qc_status == QCStatus.FAILED or new_warning:
                 if next_approval == ApprovalStatus.APPROVED.value:
                     next_approval = ApprovalStatus.NEEDS_REVIEW.value
                 self._withdraw_job_approval(artifact_id)
 
-            previous = _read_summary(artifact["qc_summary_json"])
             for key in ("approval", "rejection"):
                 if key in previous:
                     summary[key] = previous[key]
 
             if replace_existing:
-                self.db.execute(
-                    "DELETE FROM qc_result WHERE artifact_id = ? AND check_category != 'review'",
-                    (artifact_id,),
-                )
-            for item in all_checks:
+                if text_report is None:
+                    self.db.execute(
+                        "DELETE FROM qc_result WHERE artifact_id = ? AND check_category = 'signal'",
+                        (artifact_id,),
+                    )
+                else:
+                    self.db.execute(
+                        "DELETE FROM qc_result WHERE artifact_id = ? "
+                        "AND check_category != 'review'",
+                        (artifact_id,),
+                    )
+            new_checks = all_checks if text_report is not None else signal_report.checks
+            for item in new_checks:
                 self.db.execute(
                     """
                     INSERT INTO qc_result (
