@@ -152,6 +152,16 @@ anchor requires an approved profile and a matching local reference hash.
 It replaces the base prompt. The base transcript is only valid for the same
 recording. Portable batches omit lines that need a local recording.
 
+### Speech cultures
+
+`recipes/speech_cultures.json` describes how groups speak, which speakers belong to them and how well each entry is supported by a source. `voices/cultures.py` validates it and derives a speaker's culture from race, faction, zone and subzone without database access. The importers do not provide subzones yet. The resolver reads them from `subzone` or `subzones` in the NPC's factual metadata.
+
+Culture rules use the assignment scope `culture` with the key `{culture}:{sex}:{age band}:{role}`. They rank below exact NPCs and named overrides and above archetypes. A culture without a fitting voice uses its parent culture. Among equal rules, a hash of speaker and rule decides, so an added voice takes over only some speakers. Projects without culture rules never read the catalog.
+
+`voices/culture_casting.py` creates the voices as drafts and joins each character description with the accent sentence of its culture. The project stores its own copy of the catalog in `speech_cultures.json`. The previous copy shows whether a voice still equals its catalog entry or was edited by the user. Changing a sentence creates a new version of the untouched voices, whose profile revision hash changes the cache key of their lines only.
+
+`voices/accents.py` keeps three facts apart: the declared source of an accent, what is known about the engine, and the check of one voice version. The checks are in `voice_accents.json` beside the database and expire when the profile revision hash changes. Copy both files together with the database when you back up a project.
+
 ## Generation and review
 
 Job states are `pending`, `running`, `succeeded`, `failed`, `cancelled`, and `approved`. A succeeded render is not automatically approved.

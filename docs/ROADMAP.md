@@ -44,6 +44,7 @@ Exit condition: the full pipeline passes deterministic automated tests on CPU-on
 - Run the MOSS-TTS v1.5 (`Local-Transformer` / `8B`) and OmniVoice workers with real weights. The adapters exist and pass model-free tests. OmniVoice weights are non-commercial (CC-BY-NC).
 - Optionally evaluate Fish Audio Drama 3 (INT4 / MoE offload or API) for dramatic acting scenes.
 - Run the existing evaluation corpus and blind listening tool with real speech.
+- Find an engine or rights-cleared recordings that produce the accents of the [speech cultures](SPEECH_CULTURES.md). Qwen3-TTS VoiceDesign ignored all 11 accents from the British Isles in our test. No accent is confirmed by ear yet.
 - Compare profile versions, delivery anchors and assignment fallbacks by ear.
 - Select one default engine while retaining provider independence.
 
@@ -63,8 +64,8 @@ Exit condition: complete reviewed enUS quest accept/progress/completion and supp
 ## Phase 4: TBC
 
 - Validate the TBC importers on approved snapshots. An original synthetic fixture with reused Vanilla IDs, Blood Elf and Draenei speakers passes from import to both exports.
-- Decide whether factions and zones should influence voice assignment. They are imported but not used for it.
-- Add baseline voices for further TBC races. They use the narrator until then.
+- [x] Use faction, zone and subzone for voice assignment through optional [speech cultures](SPEECH_CULTURES.md), including Blood Elves and Draenei. Subzones work only if the source provides them.
+- Add baseline archetypes for further TBC races. Without speech cultures they use the narrator.
 - Verify the TBC Anniversary and legacy 2.4.3 exports in both live clients.
 - Publish coverage and known-gap reports.
 

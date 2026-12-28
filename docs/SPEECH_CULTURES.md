@@ -1,0 +1,205 @@
+# Speech cultures: a guide for listeners
+
+In Azeroth you can often tell who is speaking with your eyes closed. A speech culture
+describes how one race, faction or region talks, so that our new voices keep that feeling.
+This page is for people who judge voices by ear. You need no technical knowledge.
+
+All voices are original designs. We describe accent, rhythm and manner in words. We never
+copy a performer, a character or a recording from the game.
+
+## An accent in the description is not an accent in the voice
+
+**No accent in this project is confirmed yet.** Many speech engines read "a strong Scottish
+accent" and speak plain American English anyway.
+
+We tested Qwen3-TTS VoiceDesign with 30 voice designs. Two public accent classifiers rated
+all 11 designs with a Scottish, Irish, Received Pronunciation or West Country accent as North
+American. The same classifiers recognised 12 of 13 control voices from the British Isles. They
+are not reliable for Caribbean, Slavic, Indian or African accents. For those we expect the same
+failure but have no measurement.
+
+Each culture therefore names where its accent should come from:
+
+| Source | Meaning |
+| --- | --- |
+| `prompt` | The engine follows the written description. |
+| `tag` | The engine takes a short label such as "British accent". |
+| `reference` | The engine copies the accent of a recording. The speaker must have agreed, or the licence must allow it. |
+
+The studio compares this with what is known about the selected engine. If the accent cannot
+work, you see "accent not achievable with this engine" next to the culture. "Untested" means
+exactly that. It is not a promise.
+
+Every voice also has an accent status:
+
+| Status | Meaning |
+| --- | --- |
+| Unverified | Nobody has checked it. Every new or changed voice starts here. |
+| Measured | A tool rated the accent. The result can be right or wrong. |
+| Confirmed by ear | A person listened and found it right. The studio never sets this by itself. |
+
+Approving a voice and confirming its accent are separate decisions.
+
+## How to judge a voice
+
+Listen to at least three lines: a short greeting, a long quest text and an emotional line.
+
+1. **Can you follow every word** on the first listen? If not, reject it, however good the accent is.
+2. **Would you guess the race** without seeing the name?
+3. **Is the accent even?** It should not appear in one word and vanish in the next.
+4. **Is it respectful?** An accent is a way of speaking, not a joke. Check the "avoid" note.
+5. **Would you still enjoy it** after an hour of questing?
+6. **Is it a new voice?** Reject it if it reminds you of a particular actor or character.
+
+Confirm the accent only for the version you heard. Any change to the voice resets the status.
+
+If you know an accent from your own life, your opinion counts more than any description here.
+
+## The words stay as they are
+
+The voice must match the quest text on screen, so the studio does not rewrite it. If the text
+says "ye" or "mon", the voice says it. If a dwarf's text is plain English, the accent carries
+the character alone. Quality checks accept both spellings when a recognizer writes "you" for "ye".
+
+A project can allow light dialect wording as an experiment. It needs a text model, and each
+changed line waits for a script review.
+
+## How a speaker gets a culture
+
+The first rule that fits decides:
+
+1. The catalog names this NPC.
+2. Membership in a group, such as the Defias Brotherhood.
+3. The town or camp.
+4. The zone.
+5. The home city or nation, such as Stormwind.
+6. The race.
+
+- A place never changes the race. A dwarf in Westfall sounds like a dwarf.
+- If an NPC appears in several zones with different cultures, the studio uses what they share.
+  A human in both Westfall and Elwynn Forest gets the general human voice.
+- If the race is missing, there is no culture. The studio lists these speakers and does not guess.
+  The exception is a group that belongs to a single race, such as the Bloodscalp trolls.
+
+Speakers of one culture spread over its voices by sex, age and role. The choice stays the same
+when you build again. A new voice only takes over some speakers and leaves the others alone.
+
+## The cultures
+
+The last column says how sure we are about the *intention*. It says nothing about whether an
+engine can produce it. There is no official guide to accents in Warcraft.
+
+- **Wiki**: the community wiki describes it. Accent, rhythm or manner may still contain our own additions.
+- **Player opinion**: players hear it this way, and some disagree.
+- **Our design**: we found no source and chose something that fits the setting.
+
+| Culture | ID | Intended accent | Evidence |
+| --- | --- | --- | --- |
+| Human | `human` | American accent | Player opinion |
+| Human, Stormwind and Elwynn | `human.stormwind` | American accent | Player opinion |
+| Human, Westfall and Redridge countryside | `human.westfall` | Rural american accent | Our design |
+| Human, Duskwood | `human.duskwood` | American accent | Our design |
+| Human, Lordaeron and the northern refugees | `human.lordaeron` | American accent | Our design |
+| Human, Alterac and the Syndicate | `human.alterac` | American accent | Our design |
+| Human, Dalaran and the Kirin Tor | `human.dalaran` | American accent | Our design |
+| Human, Stromgarde and Arathi | `human.stromgarde` | American accent | Our design |
+| Human, Theramore and Kul Tiras | `human.kul_tiras` | West country accent | Player opinion |
+| Human, Defias Brotherhood | `human.defias` | Rural american accent | Our design |
+| Human, pirates and buccaneers | `human.pirate` | West country accent | Our design |
+| Human, Gilneas | `human.gilneas` | British accent | Wiki |
+| Dwarf, Ironforge and Khaz Modan | `dwarf` | Scottish accent | Wiki |
+| Dwarf, Wildhammer | `dwarf.wildhammer` | Scottish accent | Our design |
+| Dwarf, Dark Iron | `dwarf.dark_iron` | Scottish accent | Our design |
+| Gnome | `gnome` | Inland northern american accent | Wiki |
+| Gnome, leper gnomes | `gnome.leper` | Inland northern american accent | Our design |
+| Night elf | `night_elf` | Mid-atlantic accent | Player opinion |
+| Night elf, Shen'dralar Highborne | `night_elf.shendralar` | British accent | Our design |
+| Orc, Orgrimmar and Durotar | `orc` | American accent | Player opinion |
+| Orc, Blackrock clan | `orc.blackrock` | American accent | Our design |
+| Orc, Frostwolf clan | `orc.frostwolf` | American accent | Our design |
+| Tauren | `tauren` | American accent | Wiki |
+| Tauren, Grimtotem | `tauren.grimtotem` | American accent | Our design |
+| Troll, Darkspear and other jungle trolls | `troll` | Jamaican accent | Wiki |
+| Troll, Gurubashi, Bloodscalp and Skullsplitter | `troll.gurubashi` | Jamaican accent | Wiki |
+| Troll, Sandfury and other sand trolls | `troll.sandfury` | Jamaican accent | Wiki |
+| Troll, forest trolls | `troll.forest` | Cuban accent | Wiki |
+| Troll, Frostmane and other ice trolls | `troll.frostmane` | Jamaican accent | Wiki |
+| Troll, Zandalar tribe | `troll.zandalar` | West african accent | Wiki |
+| Forsaken, Undercity | `forsaken` | Mid-atlantic accent | Wiki |
+| Undead, Scourge, spirits and liches | `forsaken.scourge` | None | Our design |
+| Skyborne (Shen'dorei) | `skyborne` | British accent | Our design |
+| Skyborne, High Order (Alliance) | `skyborne.high_order` | British accent | Our design |
+| Skyborne, Windshapers (Horde) | `skyborne.windshaper` | Welsh accent | Our design |
+| High elf | `high_elf` | British accent | Our design |
+| Blood elf (TBC) | `blood_elf` | British accent | Player opinion |
+| Draenei (TBC) | `draenei` | Eastern european accent | Wiki |
+| Goblin | `goblin` | New jersey accent | Wiki |
+| Goblin, Steamwheedle Cartel | `goblin.steamwheedle` | New jersey accent | Wiki |
+| Goblin, Venture Company | `goblin.venture` | New jersey accent | Wiki |
+| Ogre | `ogre` | American accent | Wiki |
+| Dragons and dragonkin | `dragonkin` | British accent | Our design |
+| Murloc | `murloc` | None | Wiki |
+| Gnoll | `gnoll` | None | Wiki |
+| Kobold | `kobold` | None | Wiki |
+| Quilboar | `quilboar` | None | Wiki |
+| Centaur | `centaur` | None | Our design |
+| Furbolg | `furbolg` | None | Our design |
+| Naga | `naga` | British accent | Our design |
+| Demons | `demon` | British accent | Our design |
+| Satyr | `demon.satyr` | British accent | Our design |
+| Elementals | `elemental` | None | Our design |
+| Dryads and keepers of the grove | `dryad` | None | Our design |
+| Ancients and treants | `ancient` | None | Our design |
+| Giants and ettins | `giant` | None | Our design |
+| Harpy | `harpy` | None | Our design |
+| Trogg | `trogg` | None | Our design |
+| Worgen | `worgen` | British accent | Player opinion |
+| Qiraji and silithid | `qiraji` | None | Our design |
+| Titan constructs, earthen and machines | `construct` | None | Our design |
+
+The full descriptions, sources and notes are in
+[`recipes/speech_cultures.json`](../recipes/speech_cultures.json).
+
+Some entries deserve attention:
+
+- **Skyborne**: nobody describes how they speak. Replace our design once their voices are known.
+- **Draenei and blood elves**: sources and players disagree about the accent.
+- **Zandalar**: the wiki notes a Jamaican-style accent before Battle for Azeroth and an African one
+  since. We follow the newer one, although Classic used the older.
+- **Forest trolls**: the wiki hears a Cuban accent, unlike the other trolls.
+- **Kul Tiras and Theramore**: players name the West Country for retail. This is not a claim about Classic.
+- **Tauren**: we avoid any imitation of Native American speech.
+- **Murlocs**: pure gurgling cannot be checked by speech recognition. A person must listen.
+
+## Working with cultures
+
+Preview first. Adding cultures to an existing project gives most speakers another voice, and
+their lines wait until you approve it.
+
+```bash
+wow-voice-remaker voices seed-archetypes --project ./projects/demo
+wow-voice-remaker voices seed-cultures --project ./projects/demo --used-only --preview
+wow-voice-remaker voices seed-cultures --project ./projects/demo --used-only
+wow-voice-remaker voices cultures --project ./projects/demo
+wow-voice-remaker voices cultures --project ./projects/demo --speaker classic_era:creature:1234
+```
+
+The archetypes provide the narrator and the voices for speakers without a culture.
+
+Change one sentence to update all voices of a culture. Cultures that inherit it change as well,
+and only the affected lines need a new recording:
+
+```bash
+wow-voice-remaker voices set-accent --project ./projects/demo --culture dwarf --accent "Your new sentence." --preview
+```
+
+Record what you heard, then approve the voice:
+
+```bash
+wow-voice-remaker voices check-accent --project ./projects/demo --voice culture.dwarf.male_1 --status confirmed_by_ear --reviewer "Your name"
+wow-voice-remaker voices approve --project ./projects/demo --voice-id vp-0123456789abcdef --reviewer "Your name"
+```
+
+The project keeps its own copy of the catalog, so an update of the studio does not change your
+cast. `seed-cultures --update` takes over the new catalog. This replaces your own accent sentences,
+but voices whose description you edited yourself stay as they are.

@@ -112,10 +112,17 @@ Voice identity and line delivery are separate concepts.
 ```text
 exact NPC profile
   -> named-character override
+  -> speech culture (race, faction, zone and subzone)
   -> race + sex + age + role archetype
   -> race + sex baseline
   -> narrator
 ```
+
+The [speech cultures](docs/SPEECH_CULTURES.md) describe how each race, faction and region
+speaks. They are optional, and projects without them keep their voices. An accent in a
+description does not mean that an engine produces it: Qwen3-TTS VoiceDesign ignored the accents in
+our test. The studio shows which accents the selected engine cannot reach, and only a person
+can confirm one by ear.
 
 For engines that support both voice design and cloning (such as Ming-3.0-tts, VoxCPM2, and Qwen3-TTS), the preferred rights-conscious workflow is to design an original voice from text, approve a short reference clip, and then reuse that locked reference (or reusable clone prompt, as in Qwen3-TTS Base) for all of that character's lines. User-supplied cloning references must be accompanied by appropriate permission.
 
@@ -307,7 +314,7 @@ failures. Simulated transcripts are labeled in the review screen.
 desktop/                      Electron desktop app with Model Cookbook and seven studio views
 docs/                         Architecture, model cookbook, roadmap, implementation & test plan
 fixtures/                     100% original synthetic vertical-slice & bake-off fixtures (no Blizzard IP)
-recipes/                      Reviewed model catalog, one-click cookbook presets, 40 archetypes, pronunciations
+recipes/                      Reviewed model catalog, one-click cookbook presets, 40 archetypes, speech cultures, pronunciations
 src/wow_voice_remaker/
   cli.py                      Dependency-light command line entry point
   config.py                   Project paths, system doctor, and WoW discovery
@@ -323,7 +330,7 @@ src/wow_voice_remaker/
   workers/                    JSON-Lines stdio v1.0 supervisor, VRAM scheduler, synthetic worker
   corpus/                     VoiceOver CSV, CMaNGOS, Questie Lua, SavedVariables importers & coverage
   text/                       WoW token parser, 6-stage normalizer, pronunciation dict, LLM hook
-  voices/                     Voice registry, 5-tier fallback assignment, selective invalidation
+  voices/                     Voice registry, speech cultures, fallback assignment, selective invalidation
   queue/                      Persistent render queue, canonical cache keys, crash recovery
   audio/                      Mastering presets, pure-Python PCM stats, real FFmpeg/ffprobe pipeline
   qc/                         Signal QC, WER/CER/watch-list/repetition QC, approval gating
@@ -349,6 +356,7 @@ data/exports/                 Packaged ZIPs
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Speech cultures: a guide for listeners](docs/SPEECH_CULTURES.md)
 - [Implementation plan and model-free test concept](docs/IMPLEMENTATION_PLAN.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Model cookbook and evaluation](docs/MODELS.md)
