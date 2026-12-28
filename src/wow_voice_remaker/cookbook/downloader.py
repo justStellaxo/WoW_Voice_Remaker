@@ -35,6 +35,7 @@ from wow_voice_remaker.cookbook.model_files import (
     WEIGHT_EXTENSIONS,
     model_directory,
     model_file_path,
+    require_offline_files,
 )
 from wow_voice_remaker.domain import (
     ModelRecipe,
@@ -719,6 +720,7 @@ class HuggingFaceProvisioner:
             for item in repo_files
         ):
             raise SecurityError(f"Repository has no supported model weights for {recipe.id}")
+        require_offline_files(recipe, {item["path"] for item in repo_files if item["size"] != 0})
         files_total = len(repo_files)
         bytes_total = sum(int(item["size"] or 0) for item in repo_files)
 
@@ -836,6 +838,7 @@ class HuggingFaceProvisioner:
         if cancel_event is not None and cancel_event.is_set():
             raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
         total_actual_bytes = sum(rec.size for rec in records)
+        require_offline_files(recipe, {rec.path for rec in records if rec.size > 0})
         receipt_payload = {
             "schema_version": "1.0",
             "status": "verified",

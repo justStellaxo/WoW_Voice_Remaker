@@ -187,3 +187,14 @@ speaker cloning. A reference take determines the delivery in this mode.
 Free-form delivery instructions and voice design use separate upstream tasks.
 The upstream Tiny environment and actual GPU inference still require validation
 with the studio's supported Python versions.
+
+### Offline transcription files
+
+The [Large V3 Turbo checkpoint](https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/tree/main)
+ships `model.bin`, `config.json`, `preprocessor_config.json`, `tokenizer.json`
+and `vocabulary.json`. All five must appear in the receipt, be nonempty and
+match their recorded sizes and hashes. The
+[Faster-Whisper loader](https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py)
+can try a separate tokenizer lookup when a local checkpoint lacks its own
+tokenizer. Install an incomplete checkpoint again from the catalog before
+using it offline.

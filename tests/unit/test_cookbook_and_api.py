@@ -483,6 +483,8 @@ class TestHuggingFaceProvisioner(unittest.TestCase):
             },
             "dropbox-dash/faster-whisper-large-v3-turbo": {
                 "config.json": b'{"asr":"whisper"}', "model.bin": b"mock",
+                "preprocessor_config.json": b"{}", "tokenizer.json": b"{}",
+                "vocabulary.json": b"[]",
             },
         }
         with (
@@ -534,6 +536,8 @@ class TestStudioAPIServer(unittest.TestCase):
             },
             "dropbox-dash/faster-whisper-large-v3-turbo": {
                 "config.json": b'{"model":"whisper"}', "model.bin": b"mock",
+                "preprocessor_config.json": b"{}", "tokenizer.json": b"{}",
+                "vocabulary.json": b"[]",
             },
         }
         fake_doctor = _make_doctor_report(

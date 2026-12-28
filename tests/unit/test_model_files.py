@@ -51,6 +51,40 @@ class TestModelFiles(unittest.TestCase):
     def _provision(self, **args):
         return self.loader.provision_recipe(self.recipe, license_accepted=True, **args)
 
+    def test_whisper_requires_all_offline_files_including_the_tokenizer(self) -> None:
+        self.recipe = self.loader.registry.get("faster-whisper-large-v3-turbo")
+        paths = ["config.json", "model.bin", "preprocessor_config.json",
+                 "tokenizer.json", "vocabulary.json"]
+        for missing in paths:
+            self.tree = [dict(self.entry, path=path) for path in paths if path != missing]
+            with self.subTest(missing=missing), self.assertRaises(SecurityError):
+                self._provision(dry_run=True)
+        self.tree = [dict(self.entry, path=path) for path in paths]
+        result = self._provision()
+        self.assertTrue(is_recipe_installed(self.recipe, self.models))
+        receipt = result.target_dir / "provision_receipt.json"
+        data = json.loads(receipt.read_text("utf-8"))
+        data["files"] = [rec for rec in data["files"] if rec["path"] != "tokenizer.json"]
+        data["total_bytes"] -= len(self.payload)
+        receipt.write_text(json.dumps(data), "utf-8")
+        self.assertFalse(is_recipe_installed(self.recipe, self.models))
+
+    def test_receipt_rejects_duplicate_consent_and_boolean_file_sizes(self) -> None:
+        self.payload = b"x"
+        self.tree = [{"path": "model.bin", "size": 1}]
+        result = self._provision()
+        receipt = result.target_dir / "provision_receipt.json"
+        saved = receipt.read_text("utf-8")
+        for old, new in [
+            ('"license_accepted": true', '"license_accepted": false, "license_accepted": true'),
+            ('"size": 1', '"size": true'),
+            ('"total_bytes": 1', '"total_bytes": true'),
+        ]:
+            with self.subTest(field=old):
+                self.assertIn(old, saved)
+                receipt.write_text(saved.replace(old, new), "utf-8")
+                self.assertFalse(is_recipe_installed(self.recipe, self.models))
+
     def test_receipt_must_match_files_and_revision(self) -> None:
         result = self._provision()
         self.assertTrue(is_recipe_installed(self.recipe, self.models))

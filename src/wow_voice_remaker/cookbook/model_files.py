@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
-import json
 import re
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
-from wow_voice_remaker.domain import ModelRecipe, SecurityError, sha256_file
+from wow_voice_remaker.domain import ModelRecipe, SecurityError, sha256_file, strict_json_loads
 from wow_voice_remaker.security.paths import is_link, portable_name
 
 WEIGHT_EXTENSIONS = frozenset({".safetensors", ".bin", ".gguf", ".onnx"})
 RECEIPT_NAME = "provision_receipt.json"
+WHISPER_RECIPE_ID = "faster-whisper-large-v3-turbo"
+WHISPER_FILES = frozenset({
+    "config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"
+})
+
+
+def require_offline_files(recipe: ModelRecipe, paths: set[str]) -> None:
+    """Keep the bundled recognizer from falling back to a hosted tokenizer."""
+    if recipe.id == WHISPER_RECIPE_ID:
+        missing = WHISPER_FILES - paths
+        if missing:
+            raise SecurityError(f"Missing files for offline ASR: {', '.join(sorted(missing))}")
 
 
 def model_file_path(root: Path, relative: str) -> Path:
@@ -59,13 +70,14 @@ def has_verified_receipt(recipe: ModelRecipe, models_root: Path) -> bool:
         receipt = model_file_path(folder, RECEIPT_NAME)
         if not receipt.is_file():
             return False
-        data = json.loads(receipt.read_text("utf-8"))
+        data = strict_json_loads(receipt.read_text("utf-8"))
         if (
             not isinstance(data, dict) or data.get("schema_version") != "1.0"
             or data.get("status") != "verified" or data.get("recipe_id") != recipe.id
             or data.get("revision") != revision
             or data.get("model_identifier") != recipe.model_identifier
             or not isinstance(data.get("files"), list)
+            or type(data.get("total_bytes")) is not int
             or not isinstance(data.get("license"), dict)
             or data["license"].get("license_id") != recipe.license_id
             or data["license"].get("license_accepted") is not True
@@ -74,6 +86,7 @@ def has_verified_receipt(recipe: ModelRecipe, models_root: Path) -> bool:
         ):
             return False
         seen: set[str] = set()
+        nonempty: set[str] = set()
         total = 0
         has_weights = False
         for item in data["files"]:
@@ -85,14 +98,17 @@ def has_verified_receipt(recipe: ModelRecipe, models_root: Path) -> bool:
                 return False
             seen.add(relative.casefold())
             stat = path.stat()
-            if stat.st_size != item.get("size"):
+            if type(item.get("size")) is not int or stat.st_size != item["size"]:
                 return False
+            if stat.st_size > 0:
+                nonempty.add(relative)
             key = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
             digest = sha256_file(path) if stat.st_size < 1024**2 else _file_digest(path, key)
             if digest != item.get("sha256"):
                 return False
             has_weights |= path.suffix.lower() in WEIGHT_EXTENSIONS and stat.st_size > 0
             total += stat.st_size
+        require_offline_files(recipe, nonempty)
         return has_weights and total == data.get("total_bytes")
     except (OSError, RuntimeError, ValueError, SecurityError):
         return False

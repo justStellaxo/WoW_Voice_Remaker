@@ -638,3 +638,10 @@ An explicit recognition request now includes signal-only and simulated results.
 A new warning reopens a prior approval. Rechecking the same accepted warning
 keeps the review decision. The end-to-end suite exercises both individual and
 batch approval on mastered recordings with controlled transcripts.
+
+The original installer accepted a recognizer with weights alone. Model
+planning, verification and the installed indicator now check the five
+[offline transcription files](MODELS.md#offline-transcription-files).
+Receipt parsing also rejects duplicate license decisions and Boolean byte
+counts. The model, provisioning and project API suites exercise these
+conditions using in-memory and loopback fixtures.
