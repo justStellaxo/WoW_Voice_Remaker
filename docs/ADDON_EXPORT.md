@@ -82,7 +82,9 @@ Do not assume that a modern client and legacy 1.12/2.4.3 clients share identical
 
 The exporter fails validation when:
 
+- the metadata, load order, fixed loader, table names or player event mappings are inconsistent
 - a Lua lookup points to a missing file
+- the measured duration or encoded stream differs from the lookup or client preset
 - multiple records claim the same incompatible lookup key
 - an artifact cannot be decoded
 - duration is absent or implausible

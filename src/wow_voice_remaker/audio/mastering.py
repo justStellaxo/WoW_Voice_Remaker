@@ -304,9 +304,10 @@ def probe_audio(
             f"Invalid non-finite/negative duration {duration_s} for {audio_path}"
         )
 
-    raw_br = fmt.get("bit_rate")
+    # The container rate includes tags and padding, especially on short clips.
+    raw_br = audio_stream.get("bit_rate")
     if raw_br in (None, "", "N/A"):
-        raw_br = audio_stream.get("bit_rate")
+        raw_br = fmt.get("bit_rate")
     bit_rate: int | None = None
     if raw_br not in (None, "", "N/A"):
         try:

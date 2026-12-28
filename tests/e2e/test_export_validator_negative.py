@@ -7,11 +7,14 @@ import os
 import shutil
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 from tests.helpers import fixture_path
+from wow_voice_remaker.domain import sha256_file
 from wow_voice_remaker.export import (
     VAL_AUDIO_DECODE_FAILED,
+    VAL_AUDIO_FORMAT_MISMATCH,
     VAL_CASE_PATH_COLLISION,
     VAL_DUPLICATE_LOOKUP_KEY,
     VAL_IMPLAUSIBLE_DURATION,
@@ -19,6 +22,7 @@ from wow_voice_remaker.export import (
     VAL_MISSING_DISCLOSURE,
     VAL_MISSING_REQUIRED_FILE,
     VAL_PATH_ESCAPE,
+    VAL_PLAYER_CONTRACT,
     VAL_SIZE_LIMIT_EXCEEDED,
     StagingValidator,
 )
@@ -74,6 +78,62 @@ class TestExportValidatorNegative(unittest.TestCase):
         shutil.copytree(self._golden_staging, dst)
         return dst
 
+    def _refresh_inventory(self, root: Path, rel: str) -> None:
+        manifest_path = root / "generated/manifest.json"
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        row = data["files"][rel]
+        row["byte_size"] = (root / rel).stat().st_size
+        row["sha256"] = sha256_file(root / rel)
+        manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_player_registration_cannot_be_broken_even_with_matching_hashes(self) -> None:
+        toc = "AI_VoiceOverData_Classic.toc"
+        lookup = "generated/lookup-data.lua"
+        lengths = "generated/sound-length-data.lua"
+        for rel, old, new in (
+            (toc, "DataModule-Version: 1", "DataModule-Version: 2"),
+            (toc, "generated/sound-length-data.lua\nModule.lua",
+             "Module.lua\ngenerated/sound-length-data.lua"),
+            ("Module.lua", "DataModules:Register", "DataModules:Skip"),
+            (lookup, "_Lookup =", "_Wrong ="),
+            (lookup, '["player"]', '["other"]'),
+            (lookup, '["quest_id"] = 9101', '["quest_id"] = 0'),
+            (lengths, "_SoundLengths =", "_Wrong ="),
+        ):
+            with self.subTest(file=rel, value=old), tempfile.TemporaryDirectory() as td:
+                root = self._clone_staging(Path(td))
+                file = root / rel
+                original = file.read_text(encoding="utf-8")
+                self.assertIn(old, original)
+                file.write_text(original.replace(old, new, 1), encoding="utf-8")
+                self._refresh_inventory(root, rel)
+                report = StagingValidator().validate(root)
+                self.assertIn(VAL_PLAYER_CONTRACT, report.error_codes)
+
+    def test_a_plausible_but_wrong_playback_duration_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._clone_staging(Path(td))
+            rel = "generated/sound-length-data.lua"
+            lines = (root / rel).read_text(encoding="utf-8").splitlines()
+            lines = [
+                line.partition("=")[0] + "= 21.123," if "q9101_accept_" in line else line
+                for line in lines
+            ]
+            (root / rel).write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self._refresh_inventory(root, rel)
+            self.assertIn(VAL_IMPLAUSIBLE_DURATION, StagingValidator().validate(root).error_codes)
+
+    def test_decodable_pcm_instead_of_mp3_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._clone_staging(Path(td))
+            path = next(root.rglob("*.mp3"))
+            with wave.open(str(path), "wb") as out:
+                out.setparams((1, 2, 44100, 0, "NONE", ""))
+                out.writeframes(b"\0\0" * 44100)
+            self._refresh_inventory(root, path.relative_to(root).as_posix())
+            report = StagingValidator().validate(root)
+            self.assertIn(VAL_AUDIO_FORMAT_MISMATCH, report.error_codes)
+
     def test_baseline_staging_passes(self) -> None:
         report = StagingValidator().validate(self._golden_staging)
         self.assertTrue(report.passed, msg=report.to_dict())
@@ -83,6 +143,7 @@ class TestExportValidatorNegative(unittest.TestCase):
     def test_01_val_missing_required_file(self) -> None:
         for rel in (
             "AI_VoiceOverData_Classic.toc",
+            "Module.lua",
             "generated/lookup-data.lua",
             "generated/sound-length-data.lua",
             "generated/manifest.json",

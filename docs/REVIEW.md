@@ -462,3 +462,15 @@ checks covered title collisions, quest-log entries, item and object names,
 and gossip with and without a GUID. The 50-line golden fixture retained
 every existing sound path and lookup entry. The dev tests exercise the
 registration API offline. Live playback and timing still need a game client.
+
+## Staged player validation
+
+Nine additional negative cases initially passed validation even with a
+broken loader, changed TOC order, unusable Lua globals or event keys,
+incorrect timing, or a WAV file carrying an MP3 extension. Each fixture
+was rehashed to isolate content checks from inventory checks. Validation
+now compares the fixed loader bytes without running staged code, checks
+the player mappings and compares the encoded stream and measured duration
+with the preset and sound table. FFprobe's audio stream bitrate takes
+precedence over the container bitrate, which includes tags and padding.
+All 40 clips in the four player integration builds passed these checks.

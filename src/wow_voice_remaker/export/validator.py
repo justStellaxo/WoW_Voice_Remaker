@@ -1,4 +1,4 @@
-"""Strict staging-tree validator enforcing all 9 negative checks from ADDON_EXPORT.md."""
+"""Validate a staged module, its player interface, audio and provenance."""
 
 from __future__ import annotations
 
@@ -11,7 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from wow_voice_remaker.audio.mastering import FFmpegTools, probe_audio, verify_decode_back
+from wow_voice_remaker.audio.mastering import (
+    AudioProbeInfo,
+    FFmpegTools,
+    probe_audio,
+    verify_decode_back,
+)
 from wow_voice_remaker.config import cpu_worker_count
 from wow_voice_remaker.corpus.lua_parser import LuaParseError, parse_lua_assignments
 from wow_voice_remaker.domain import AudioMasteringError, sha256_file, utc_now_iso
@@ -24,6 +29,13 @@ from wow_voice_remaker.export.manifest import (
     MANIFEST_SCHEMA_VERSION,
     validate_manifest_disclosures,
 )
+from wow_voice_remaker.export.player import MODULE_FILE
+from wow_voice_remaker.export.player_checks import (
+    VAL_AUDIO_FORMAT_MISMATCH,
+    VAL_IMPLAUSIBLE_DURATION,
+    VAL_PLAYER_CONTRACT,
+    validate_player_files,
+)
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 
 # Standardized staging validation error codes
@@ -31,7 +43,6 @@ VAL_MISSING_REQUIRED_FILE = "VAL_MISSING_REQUIRED_FILE"
 VAL_MISSING_AUDIO_FILE = "VAL_MISSING_AUDIO_FILE"
 VAL_DUPLICATE_LOOKUP_KEY = "VAL_DUPLICATE_LOOKUP_KEY"
 VAL_AUDIO_DECODE_FAILED = "VAL_AUDIO_DECODE_FAILED"
-VAL_IMPLAUSIBLE_DURATION = "VAL_IMPLAUSIBLE_DURATION"
 VAL_CASE_PATH_COLLISION = "VAL_CASE_PATH_COLLISION"
 VAL_PATH_ESCAPE = "VAL_PATH_ESCAPE"
 VAL_SIZE_LIMIT_EXCEEDED = "VAL_SIZE_LIMIT_EXCEEDED"
@@ -113,6 +124,9 @@ def _validate_inventory(
     root: Path,
     staged_files: list[tuple[str, Path]],
     lookup_count: int,
+    parsed_lookup: dict[str, Any],
+    parsed_lengths: dict[str, Any],
+    probes: dict[str, AudioProbeInfo],
 ) -> list[ValidationIssue]:
     """Bind the adapter, module, coverage and exact staged bytes to the manifest."""
     from wow_voice_remaker.export import list_export_adapters
@@ -139,6 +153,10 @@ def _validate_inventory(
         or not manifest["build_id"].strip()
     ):
         mismatch("Manifest identity does not match the staged addon and adapter")
+    else:
+        issues.extend(validate_player_files(
+            root, spec, manifest.get("locale"), parsed_lookup, parsed_lengths, probes,
+        ))
 
     coverage = manifest.get("coverage")
     if (
@@ -412,7 +430,9 @@ class StagingValidator:
                         )
                     )
 
-            for required in ("generated/lookup-data.lua", "generated/sound-length-data.lua"):
+            for required in (
+                "generated/lookup-data.lua", "generated/sound-length-data.lua", MODULE_FILE,
+            ):
                 if required not in listed_files:
                     issues.append(ValidationIssue(
                         code=VAL_MISSING_REQUIRED_FILE, severity="error",
@@ -445,6 +465,8 @@ class StagingValidator:
         # ------------------------------------------------------------------
         # Check 2 & 3: Parse lookup-data.lua, duplicate keys, path escapes, missing audio
         # ------------------------------------------------------------------
+        parsed_lookup: dict[str, Any] = {}
+        parsed_lengths: dict[str, Any] = {}
         lookup_entries: list[tuple[str, str, dict[str, Any]]] = []
         referenced_audio_paths: dict[str, Path] = {}
         referenced_sound_ids: set[str] = set()
@@ -668,23 +690,22 @@ class StagingValidator:
             if file_path.suffix.lower() in _AUDIO_EXTENSIONS:
                 audio_to_verify.setdefault(rel, file_path)
 
+        probes: dict[str, AudioProbeInfo] = {}
         checked_audio = 0
         if audio_to_verify:
             tools = self._get_tools()
             items = sorted(audio_to_verify.items())
             checked_audio = len(items)
 
-            def _check_audio(pair: tuple[str, Path]) -> tuple[str, bool, bool, str | None]:
+            def _check_audio(
+                pair: tuple[str, Path],
+            ) -> tuple[str, bool, AudioProbeInfo | None, str | None]:
                 rel_p, a_path = pair
                 dec_ok = verify_decode_back(a_path, tools=tools)
-                pr_ok = False
-                pr_err: str | None = None
                 try:
-                    info = probe_audio(a_path, tools=tools)
-                    pr_ok = info.duration_ms > 0
+                    return rel_p, dec_ok, probe_audio(a_path, tools=tools), None
                 except AudioMasteringError as exc:
-                    pr_err = str(exc)
-                return rel_p, dec_ok, pr_ok, pr_err
+                    return rel_p, dec_ok, None, str(exc)
 
             workers = min(cpu_worker_count(), len(items))
             if workers == 1:
@@ -693,8 +714,10 @@ class StagingValidator:
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     results = list(pool.map(_check_audio, items))
 
-            for rel, decode_ok, probe_ok, probe_err in results:
-                if not decode_ok or not probe_ok:
+            for rel, decode_ok, info, probe_err in results:
+                if info:
+                    probes[rel] = info
+                if not decode_ok or not info or info.duration_ms <= 0:
                     issues.append(
                         ValidationIssue(
                             code=VAL_AUDIO_DECODE_FAILED,
@@ -730,7 +753,8 @@ class StagingValidator:
                     )
                 )
                 issues.extend(_validate_inventory(
-                    manifest_data, staging_root, staged_files, len(lookup_entries)
+                    manifest_data, staging_root, staged_files, len(lookup_entries),
+                    parsed_lookup, parsed_lengths, probes,
                 ))
                 manifest_files = manifest_data.get("files")
                 if isinstance(manifest_files, Mapping):
@@ -772,6 +796,7 @@ __all__ = [
     "DEFAULT_MIN_DURATION_S",
     "StagingValidator",
     "VAL_AUDIO_DECODE_FAILED",
+    "VAL_AUDIO_FORMAT_MISMATCH",
     "VAL_CASE_PATH_COLLISION",
     "VAL_DUPLICATE_LOOKUP_KEY",
     "VAL_IMPLAUSIBLE_DURATION",
@@ -781,5 +806,6 @@ __all__ = [
     "VAL_MISSING_DISCLOSURE",
     "VAL_MISSING_REQUIRED_FILE",
     "VAL_PATH_ESCAPE",
+    "VAL_PLAYER_CONTRACT",
     "VAL_SIZE_LIMIT_EXCEEDED",
 ]
