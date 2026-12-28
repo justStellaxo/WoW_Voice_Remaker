@@ -225,6 +225,34 @@ class TestRenderQueue(unittest.TestCase):
         params.update(overrides)
         return self.queue.build_queue(self.project_id, **params)
 
+    def test_generation_controls_checked_before_build_or_lease(self) -> None:
+        for value in (True, None, "20", 0.1, 2**64, -(2**63) - 1):
+            with self.subTest(seed=value), self.assertRaises(ValueError):
+                self._build_default(generation_params={"seed": value})
+        for value in (True, 1.5):
+            with self.subTest(max_attempts=value), self.assertRaises(ValueError):
+                self._build_default(max_attempts=value)
+            for name in ("batch_size", "max_jobs", "lease_ttl_seconds"):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    self.queue.run_batch(self.project_id, _ScriptedTTSProvider(), **{name: value})
+        self._add_utterance("u1", "An original line.")
+        provider = _ScriptedTTSProvider()
+        for seed in (-(2**63), 2**64 - 1):
+            self.assertEqual(self._build_default(generation_params={"seed": seed}).created, 1)
+            self.queue.run_batch(self.project_id, provider)
+            self.assertEqual(provider.calls[-1].seed, seed)
+
+    def test_invalid_saved_settings_cannot_render_with_silent_defaults(self) -> None:
+        self._add_utterance("u1", "An original line.")
+        self._build_default()
+        self.db.execute(
+            "UPDATE render_job SET generation_params_json = ?", ('{"seed":7,"seed":9}',)
+        )
+        provider = _ScriptedTTSProvider()
+        self.queue.run_batch(self.project_id, provider)
+        self.assertFalse(provider.calls)
+        self.assertEqual(len(self.queue.list_jobs(self.project_id, state=JobState.FAILED)), 1)
+
     def test_revocation_aborts_pending_and_inflight_jobs(self) -> None:
         for i in range(2):
             self._add_utterance(f"u{i}", f"An original line {i}.")

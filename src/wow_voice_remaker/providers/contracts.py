@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from wow_voice_remaker.domain import CapabilitySet, CastingBrief, DeliveryPlan
+from wow_voice_remaker.domain import CapabilitySet, CastingBrief, DeliveryPlan, validate_seed
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +26,9 @@ class SynthesisRequest:
     archetype_hints: dict[str, str] = field(default_factory=dict)
     extra_params: dict[str, Any] = field(default_factory=dict)
     fault_inject: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_seed(self.seed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +56,9 @@ class DesignVoiceRequest:
     output_wav_path: Path
     seed: int = 0
     archetype_hints: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        validate_seed(self.seed)
 
 
 @dataclass(frozen=True, slots=True)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -23,10 +22,11 @@ from wow_voice_remaker.domain import (
     SecurityError,
     WorkerError,
     canonical_json,
+    strict_json_object,
     utc_now_iso,
 )
 from wow_voice_remaker.providers.contracts import SynthesisRequest, SynthesisResult, TTSProvider
-from wow_voice_remaker.queue.cache_key import revision_cache_key
+from wow_voice_remaker.queue.cache_key import normalize_generation_params, revision_cache_key
 from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
@@ -52,16 +52,6 @@ def _parse_utc_iso(raw: str) -> datetime:
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)
-
-
-def _parse_json_object(raw: Any) -> dict[str, Any]:
-    if not raw or not isinstance(raw, str):
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,7 +205,7 @@ class RenderQueueManager:
         try:
             for row in rows:
                 # Older databases used the text alone, even for non-neutral delivery.
-                plan = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
+                plan = DeliveryPlan.from_dict(strict_json_object(row["delivery_plan_json"]))
                 if plan != delivery:
                     continue
                 try:
@@ -303,10 +293,10 @@ class RenderQueueManager:
             raise ValueError("mastering_preset_id must be non-empty")
         if not clean_preset_hash:
             raise ValueError("mastering_preset_hash must be non-empty")
-        if max_attempts < 1:
+        if type(max_attempts) is not int or max_attempts < 1:
             raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
 
-        norm_gen_params: dict[str, Any] = dict(generation_params or {})
+        norm_gen_params = normalize_generation_params(generation_params)
         gen_params_json = canonical_json(norm_gen_params)
 
         if only_approved_revisions:
@@ -378,7 +368,7 @@ class RenderQueueManager:
                     profile = self.registry.require_profile(profile_id)
                     profile_cache[profile_id] = profile
 
-                delivery = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
+                delivery = DeliveryPlan.from_dict(strict_json_object(row["delivery_plan_json"]))
                 anchor = profile["delivery_anchors"].get(delivery.style.strip().lower(), {})
                 if (
                     resolution.needs_reassignment
@@ -725,13 +715,10 @@ class RenderQueueManager:
         output_wav_path: Path,
     ) -> SynthesisRequest:
         project_id = str(job_ctx["project_id"])
-        gen_params = _parse_json_object(job_ctx["generation_params_json"])
-
-        raw_seed = gen_params.get("seed", 0)
-        try:
-            seed = int(raw_seed) if raw_seed is not None else 0
-        except (TypeError, ValueError):
-            seed = 0
+        gen_params = normalize_generation_params(
+            strict_json_object(job_ctx["generation_params_json"])
+        )
+        seed = gen_params.get("seed", 0)
 
         raw_fault = gen_params.get("fault_inject")
         fault_inject = str(raw_fault) if isinstance(raw_fault, str) and raw_fault else None
@@ -740,9 +727,11 @@ class RenderQueueManager:
             k: v for k, v in gen_params.items() if k not in ("seed", "fault_inject")
         }
 
-        delivery_data = _parse_json_object(job_ctx["delivery_plan_json"])
+        delivery_data = strict_json_object(job_ctx["delivery_plan_json"])
+        anchor = job_ctx.get("anchor_params")
         delivery = anchored_delivery(
-            DeliveryPlan.from_dict(delivery_data), _parse_json_object(job_ctx.get("anchor_params"))
+            DeliveryPlan.from_dict(delivery_data),
+            strict_json_object(anchor) if anchor is not None else {},
         )
 
         archetype_hints: dict[str, str] = {}
@@ -965,11 +954,11 @@ class RenderQueueManager:
         The caller owns provider lifetimes. Only synthesis leaves the database thread.
         Pausing stops new leases and lets jobs already in flight finish.
         """
-        if batch_size < 1:
+        if type(batch_size) is not int or batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {batch_size}")
-        if max_jobs is not None and max_jobs < 0:
+        if max_jobs is not None and (type(max_jobs) is not int or max_jobs < 0):
             raise ValueError(f"max_jobs must be >= 0 or None, got {max_jobs}")
-        if lease_ttl_seconds < 1:
+        if type(lease_ttl_seconds) is not int or lease_ttl_seconds < 1:
             raise ValueError(f"lease_ttl_seconds must be >= 1, got {lease_ttl_seconds}")
         clean_owner = lease_owner.strip()
         if not clean_owner:
@@ -1073,7 +1062,7 @@ class RenderQueueManager:
                                 project_id, leased["cache_key"],
                                 profile_id=leased["voice_profile_id"],
                                 delivery=DeliveryPlan.from_dict(
-                                    _parse_json_object(leased["delivery_plan_json"])
+                                    strict_json_object(leased["delivery_plan_json"])
                                 ),
                             )
                             if cached is not None:

@@ -489,6 +489,34 @@ class TestStdlibImportPurity(unittest.TestCase):
 
 
 class TestQwen3TTSWorkerAdapter(unittest.TestCase):
+    def test_seed_is_set_after_cold_model_load_and_before_inference(self) -> None:
+        backend = Qwen3TTSBackend()
+        calls = []
+
+        def generate(**_kwargs: Any) -> tuple[list[list[float]], int]:
+            calls.append("generate")
+            return [[0.1, -0.1] * 1200], 24000
+
+        def load(_checkpoint: str) -> Any:
+            calls.append("load")
+            return types.SimpleNamespace(
+                generate_voice_design=generate, generate_voice_clone=generate
+            )
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            _FakeTorchContext(),
+            patch.object(sys.modules["torch"], "manual_seed", side_effect=calls.append),
+            patch.object(backend, "_load_model", side_effect=load),
+        ):
+            for idx, ref in enumerate((None, Path(tmp) / "0.wav", Path(tmp) / "0.wav")):
+                backend.synthesize(
+                    text="Test.", locale="enUS", seed=idx, output_wav_path=Path(tmp) / f"{idx}.wav",
+                    delivery=DeliveryPlan(instruction="Calm"), reference_audio_path=ref,
+                )
+            backend.unload()
+        self.assertEqual(calls, ["load", 0, "generate", "load", 1, "generate", 2, "generate"])
+
     def test_rpc_lifecycle_design_extract_synthesize_and_shutdown(self) -> None:
         backend = _MockQwen3Backend()
         probe = MockGpuProbe(vram_total_mb=24576, vram_used_mb=4600)

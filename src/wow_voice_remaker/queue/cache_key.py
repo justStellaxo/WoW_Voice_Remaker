@@ -7,7 +7,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from wow_voice_remaker.domain import DeliveryPlan, GameFlavor, canonical_json, sha256_text
+from wow_voice_remaker.domain import (
+    DeliveryPlan,
+    GameFlavor,
+    canonical_json,
+    sha256_text,
+    validate_seed,
+)
 
 
 def _require_non_empty_str(field_name: str, value: Any) -> str:
@@ -56,6 +62,18 @@ def _normalize_json_value(value: Any, *, path: str) -> Any:
     )
 
 
+def normalize_generation_params(params: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Use the same settings for the cache key, local synthesis and batch export."""
+    if params is None:
+        return {}
+    if not isinstance(params, Mapping):
+        raise TypeError(f"generation_params must be a mapping or None, got {type(params).__name__}")
+    normalized = _normalize_json_value(params, path="generation_params")
+    if "seed" in normalized:
+        validate_seed(normalized["seed"])
+    return normalized
+
+
 @dataclass(frozen=True, slots=True)
 class RenderCacheKeyInput:
     """Exact acoustic and rendering inputs hashed into a render job cache key.
@@ -88,17 +106,7 @@ class RenderCacheKeyInput:
             "mastering_preset_hash", self.mastering_preset_hash
         )
 
-        if self.generation_params is None:
-            norm_params: dict[str, Any] = {}
-        elif isinstance(self.generation_params, Mapping):
-            norm_params = _normalize_json_value(
-                self.generation_params, path="generation_params"
-            )
-        else:
-            raise TypeError(
-                "generation_params must be a mapping or None, "
-                f"got {type(self.generation_params).__name__}"
-            )
+        norm_params = normalize_generation_params(self.generation_params)
 
         object.__setattr__(self, "game_flavor", flavor)
         object.__setattr__(self, "locale", locale)

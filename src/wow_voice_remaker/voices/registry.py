@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -15,6 +14,7 @@ from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     AssignmentScope,
     CreationMethod,
+    DeliveryPlan,
     ProfileStatus,
     ProvenanceError,
     RecipeValidationError,
@@ -776,24 +776,7 @@ class VoiceRegistry:
                     raise ProvenanceError("Delivery anchor reference requires a SHA-256 digest")
                 norm_ref_sha = norm_ref_sha.lower()
             params_dict = dict(style_params or {})
-            for key in ("pace", "energy"):
-                if key not in params_dict:
-                    continue
-                val = params_dict[key]
-                if type(val) not in (int, float) or not math.isfinite(val):
-                    raise ValueError(f"Delivery {key} must be a finite number")
-                if key == "pace" and val <= 0:
-                    raise ValueError("Delivery pace must be positive")
-                if key == "energy" and not 0 <= val <= 1:
-                    raise ValueError("Delivery energy must be between 0 and 1")
-            for key in ("instruction", "style"):
-                if key in params_dict and not isinstance(params_dict[key], str):
-                    raise ValueError(f"Delivery {key} must be text")
-            if "tags" in params_dict and (
-                not isinstance(params_dict["tags"], (list, tuple))
-                or not all(isinstance(tag, str) for tag in params_dict["tags"])
-            ):
-                raise ValueError("Delivery tags must be a list of strings")
+            DeliveryPlan.from_dict(params_dict)
             params_json = canonical_json(params_dict)
             anchor_id = f"vda-{uuid.uuid4().hex[:16]}"
 

@@ -45,6 +45,13 @@ class BakeoffTests(unittest.TestCase):
             self._run(provider, seeds=(5, 5, 5))
         provider.synthesize.assert_not_called()
 
+    def test_unsupported_seeds_fail_before_synthesis(self) -> None:
+        provider = Mock(model_revision="test")
+        for seed in (True, 0.4, -(2**63) - 1, 2**64):
+            with self.subTest(seed=seed), self.assertRaisesRegex(ValueError, "(?i)seed"):
+                self._run(provider, seeds=(seed,))
+        provider.synthesize.assert_not_called()
+
     def test_items_and_filters_are_checked_before_rendering(self) -> None:
         provider = Mock(model_revision="test")
         for items in (

@@ -288,6 +288,43 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         self.assertNotIn("do not send", json.dumps(request.to_payload()))
         self.assertNotIn("Hello.", json.dumps(request.to_payload()))
 
+    def test_batch_settings_match_local_checks(self) -> None:
+        req, _ = self._render_fixture(1)
+        for field in ("items", "voice_designs"):
+            for invalid in (
+                {"seed": True}, {"seed": 1.2}, {"seed": "1"}, {"seed": 2**64},
+                {"locale": None}, {"archetype_hints": {"voice": False}},
+            ):
+                payload = req.to_payload()
+                payload["input"][field][0].update(invalid)
+                with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                    BatchRequest.from_payload(payload)
+        for invalid in (None, "calm", {"pace": -1}, {"tags": "angry"}):
+            with self.subTest(delivery=invalid), self.assertRaises(ValueError):
+                replace(req.items[0], delivery=invalid)
+        for invalid in ('{"seed":true}', '{"seed":1,"seed":2}', '[]', '{"temp":1e999}'):
+            self.db.execute("UPDATE render_job SET generation_params_json=?", (invalid,))
+            with self.subTest(settings=invalid), self.assertRaises(ValueError):
+                build_batch_request_from_queue(
+                    self.db, self.project_id, request_id="selection", engine_id="synthetic"
+                )
+
+    def test_marker_and_archive_reject_ambiguous_documents(self) -> None:
+        _, archive = self._render_fixture(1)
+        for field in ('"version":2', '"metering":1e999'):
+            with self.subTest(field=field), self.assertRaises(BatchIngestError):
+                parse_result_json_marker('RESULT_JSON {' + field + ',"version":1}')
+            changed = self.paths.root / "bad-document.zip"
+            with zipfile.ZipFile(archive) as source, zipfile.ZipFile(changed, "w") as target:
+                for name in source.namelist():
+                    data = source.read(name)
+                    if name == "result.json":
+                        data = data.replace(b"{", b"{" + field.encode() + b",", 1)
+                    target.writestr(name, data)
+            with self.subTest(field=field), self.assertRaisesRegex(BatchIngestError, "parse"):
+                self._ingest(changed)
+        self.assertEqual(len(self.queue.list_jobs(self.project_id, state=JobState.PENDING)), 1)
+
     def test_request_validation_and_selection(self) -> None:
         req, _ = self._render_fixture(2)
         for kwargs in (
@@ -442,6 +479,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         main = runpy.run_path(str(script))["main"]
         active = weakref.WeakSet()
         loads = []
+        seeds = []
         spoken = request.items[0].text
 
         class FakeModel:
@@ -471,7 +509,9 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
 
         modules = {
             "torch": SimpleNamespace(
-                bfloat16="bfloat16", cuda=SimpleNamespace(is_available=lambda: True)
+                bfloat16="bfloat16",
+                cuda=SimpleNamespace(is_available=lambda: True),
+                manual_seed=seeds.append,
             ),
             "qwen_tts": SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=FakeModel)),
             "faster_whisper": SimpleNamespace(WhisperModel=FakeModel),
@@ -484,6 +524,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         ):
             self.assertEqual(main(["--output-zip", str(archive)]), 0)
         self.assertFalse(active)
+        self.assertEqual(seeds, [request.voice_designs[0].seed, request.items[0].seed])
         self.assertEqual([x[0] for x in loads], [
             "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
             "Qwen/Qwen3-TTS-12Hz-1.7B-Base",

@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import gc
 import os
-import random
 import sys
 import threading
 import time
@@ -25,6 +24,7 @@ from wow_voice_remaker.domain import (
     sha256_file,
     sha256_text,
 )
+from wow_voice_remaker.workers.generation import request_delivery, request_seed, set_seed
 from wow_voice_remaker.workers.gpu_probe import GpuProbe, NvidiaSmiGpuProbe
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
@@ -148,25 +148,6 @@ def _peak_torch_vram_mb() -> int:
     return 0
 
 
-def _set_seed(seed: int) -> None:
-    random.seed(seed)
-    np_mod = sys.modules.get("numpy")
-    if np_mod is not None:
-        try:
-            np_mod.random.seed(seed % (2**32))
-        except Exception:
-            pass
-    torch_mod = sys.modules.get("torch")
-    if torch_mod is not None:
-        try:
-            torch_mod.manual_seed(seed)
-            cuda_mod = getattr(torch_mod, "cuda", None)
-            if cuda_mod is not None and cuda_mod.is_available():
-                cuda_mod.manual_seed_all(seed)
-        except Exception:
-            pass
-
-
 @runtime_checkable
 class Qwen3TTSBackendProtocol(Protocol):
     """Injectable inference backend contract for `Qwen3TTSWorker`."""
@@ -284,7 +265,7 @@ class Qwen3TTSBackend:
         output_wav_path: Path,
     ) -> dict[str, Any]:
         model = self._ensure_design_model()
-        _set_seed(seed)
+        set_seed(seed)
         language = map_locale_to_qwen_language(locale)
         wavs, sr = model.generate_voice_design(
             text=audition_text,
@@ -411,12 +392,12 @@ class Qwen3TTSBackend:
         reference_transcript: str | None = None,
         delivery: DeliveryPlan | None = None,
     ) -> dict[str, Any]:
-        _set_seed(seed)
         language = map_locale_to_qwen_language(locale)
 
         if reusable_prompt_path is not None:
             prompt_items = self._load_saved_prompt(reusable_prompt_path)
             model = self._ensure_base_model()
+            set_seed(seed)
             wavs, sr = model.generate_voice_clone(
                 text=text,
                 language=language,
@@ -425,6 +406,7 @@ class Qwen3TTSBackend:
         elif reference_audio_path is not None:
             model = self._ensure_base_model()
             ref_text = (reference_transcript or "").strip()
+            set_seed(seed)
             wavs, sr = model.generate_voice_clone(
                 text=text,
                 language=language,
@@ -442,6 +424,7 @@ class Qwen3TTSBackend:
                     retryable=False,
                 )
             model = self._ensure_design_model()
+            set_seed(seed)
             wavs, sr = model.generate_voice_design(
                 text=text,
                 language=language,
@@ -595,7 +578,7 @@ class Qwen3TTSWorker(BaseStdioWorker):
         audition_text = self._require_str(params, "audition_text")
         locale = self._require_str(params, "locale")
         output_wav_path = Path(self._require_str(params, "output_wav_path"))
-        seed = int(params.get("seed", 0))
+        seed = request_seed(params)
 
         if cancel_event.is_set():
             raise WorkerError(E_CANCELLED, f"design_voice {request_id} cancelled")
@@ -685,14 +668,9 @@ class Qwen3TTSWorker(BaseStdioWorker):
         locale = self._require_str(params, "locale")
         self._require_str(params, "voice_profile_id")
         output_wav_path = Path(self._require_str(params, "output_wav_path"))
-        seed = int(params.get("seed", 0))
+        seed = request_seed(params)
 
-        raw_delivery = params.get("delivery")
-        delivery = (
-            DeliveryPlan.from_dict(raw_delivery)
-            if isinstance(raw_delivery, dict)
-            else DeliveryPlan()
-        )
+        delivery = request_delivery(params)
         raw_prompt = params.get("reusable_prompt_path")
         prompt_path = Path(raw_prompt) if raw_prompt else None
         raw_ref = params.get("reference_audio_path")

@@ -22,6 +22,7 @@ from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
     E_CUDA_OOM,
+    E_INVALID_PARAMS,
     E_MALFORMED_FRAME,
     E_PROTOCOL_VERSION,
     E_SYNTHESIS_FAILED,
@@ -121,6 +122,27 @@ class TestProtocolFraming(unittest.TestCase):
 
 
 class TestWorkerSupervisorIPC(unittest.TestCase):
+    def test_bad_controls_rejected_before_authoring_a_clip(self) -> None:
+        sup = WorkerSupervisor(_synthetic_worker_cmd())
+        self.addCleanup(sup.shutdown)
+        sup.start_and_handshake()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "clip.wav"
+            params = {
+                "job_id": "j", "text": "Test.", "locale": "enUS",
+                "voice_profile_id": "v", "output_wav_path": str(output),
+            }
+            for invalid in (
+                {"seed": "0"}, {"seed": False}, {"seed": 2**64},
+                {"delivery": "calm"}, {"delivery": {"tags": "slow"}},
+            ):
+                with self.subTest(params=invalid), self.assertRaises(WorkerError) as raised:
+                    sup._call("synthesize", {**params, **invalid})
+                self.assertEqual(raised.exception.code, E_INVALID_PARAMS)
+                self.assertFalse(output.exists())
+            sup._call("synthesize", {**params, "seed": -42})
+            self.assertTrue(output.exists())
+
     def test_1_full_happy_path_and_subprocess_provider(self) -> None:
         progress_seen: list[dict[str, object]] = []
         with tempfile.TemporaryDirectory() as tmp:

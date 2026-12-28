@@ -17,7 +17,13 @@ from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTool
 from wow_voice_remaker.audio.presets import CLASSIC_VOICEOVER_MP3_64K, MasteringPreset
 from wow_voice_remaker.audio.worker_wav import verify_synthesis_result
 from wow_voice_remaker.config import cpu_worker_count
-from wow_voice_remaker.domain import DeliveryPlan, RemakerError, sha256_text, utc_now_iso
+from wow_voice_remaker.domain import (
+    DeliveryPlan,
+    RemakerError,
+    sha256_text,
+    utc_now_iso,
+    validate_seed,
+)
 from wow_voice_remaker.providers.contracts import ASRProvider, SynthesisRequest, TTSProvider
 from wow_voice_remaker.providers.mock_asr import MockASRProvider
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
@@ -279,7 +285,7 @@ class BakeoffRunner:
         tools: FFmpegTools | None = None,
         min_seeds: int = 3,
     ) -> None:
-        if min_seeds < 1:
+        if type(min_seeds) is not int or min_seeds < 1:
             raise ValueError(f"min_seeds must be >= 1, got {min_seeds}")
         self.preset = preset
         self.asr_provider = asr_provider
@@ -309,9 +315,7 @@ class BakeoffRunner:
             if max_workers is not None and max_workers > 1:
                 raise ValueError("Parallel evaluation requires built-in synthetic providers")
             workers = 1
-        seed_tuple = tuple(seeds)
-        if not all(type(seed) is int for seed in seed_tuple):
-            raise ValueError("Bake-off seeds must be integers")
+        seed_tuple = tuple(validate_seed(seed) for seed in seeds)
         if len(set(seed_tuple)) != len(seed_tuple):
             raise ValueError("Bake-off seeds must be distinct")
         corpus = load_eval_corpus(eval_corpus_path)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -234,6 +235,21 @@ def strict_json_loads(text: str) -> Any:
     )
 
 
+def strict_json_object(text: str) -> dict[str, Any]:
+    """Load persisted object settings without accepting ambiguous values or defaults."""
+    parsed = strict_json_loads(text)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a JSON object")
+    return parsed
+
+
+def validate_seed(seed: Any) -> int:
+    """Accept precisely the integer range supported by torch.manual_seed."""
+    if type(seed) is not int or not -(2**63) <= seed < 2**64:
+        raise ValueError("Generation seed must be an integer from -2**63 to 2**64 - 1")
+    return seed
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -449,6 +465,29 @@ class DeliveryPlan:
     instruction: str = ""
     tags: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        for key in ("style", "instruction"):
+            if not isinstance(getattr(self, key), str):
+                raise ValueError(f"Delivery {key} must be text")
+        for key in ("pace", "energy"):
+            value = getattr(self, key)
+            try:
+                finite = type(value) in (int, float) and math.isfinite(value)
+            except OverflowError as exc:
+                raise ValueError(f"Delivery {key} must be a finite number") from exc
+            if not finite:
+                raise ValueError(f"Delivery {key} must be a finite number")
+            object.__setattr__(self, key, float(value))
+        if self.pace <= 0:
+            raise ValueError("Delivery pace must be positive")
+        if not 0 <= self.energy <= 1:
+            raise ValueError("Delivery energy must be between 0 and 1")
+        if not isinstance(self.tags, (list, tuple)) or not all(
+            isinstance(tag, str) for tag in self.tags
+        ):
+            raise ValueError("Delivery tags must be a list of strings")
+        object.__setattr__(self, "tags", tuple(self.tags))
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "style": self.style,
@@ -459,13 +498,15 @@ class DeliveryPlan:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> DeliveryPlan:
+    def from_dict(cls, data: Mapping[str, Any]) -> DeliveryPlan:
+        if not isinstance(data, Mapping):
+            raise ValueError("Delivery plan must be a JSON object")
         return cls(
-            style=str(data.get("style", "neutral")),
-            pace=float(data.get("pace", 1.0)),
-            energy=float(data.get("energy", 0.5)),
-            instruction=str(data.get("instruction", "")),
-            tags=tuple(str(t) for t in data.get("tags", ())),
+            style=data.get("style", "neutral"),
+            pace=data.get("pace", 1.0),
+            energy=data.get("energy", 0.5),
+            instruction=data.get("instruction", ""),
+            tags=data.get("tags", ()),
         )
 
 

@@ -82,7 +82,9 @@ class _TinyModel:
     {
         "ming_tts": SimpleNamespace(MingTTS=_DenseModel),
         "ming_tiny": SimpleNamespace(MingTinyTTS=_TinyModel),
-        "torch": SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)),
+        "torch": SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False), manual_seed=lambda seed: None,
+        ),
     },
 )
 class TestMingRuntime(unittest.TestCase):

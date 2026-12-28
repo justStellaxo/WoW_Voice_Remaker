@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import gc
 import os
-import random
 import sys
 import threading
 import time
@@ -18,6 +17,7 @@ from typing import Any, BinaryIO, Protocol, TextIO, runtime_checkable
 
 from wow_voice_remaker.audio.worker_wav import inspect_wav_file, write_wav_atomic
 from wow_voice_remaker.domain import CapabilitySet, DeliveryPlan, WorkerError
+from wow_voice_remaker.workers.generation import request_delivery, request_seed, set_seed
 from wow_voice_remaker.workers.gpu_probe import GpuProbe, NvidiaSmiGpuProbe
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
@@ -105,25 +105,6 @@ def _peak_torch_vram_mb() -> int:
     except Exception:
         return 0
     return 0
-
-
-def _set_seed(seed: int) -> None:
-    random.seed(seed)
-    np_mod = sys.modules.get("numpy")
-    if np_mod is not None:
-        try:
-            np_mod.random.seed(seed % (2**32))
-        except Exception:
-            pass
-    torch_mod = sys.modules.get("torch")
-    if torch_mod is not None:
-        try:
-            torch_mod.manual_seed(seed)
-            cuda_mod = getattr(torch_mod, "cuda", None)
-            if cuda_mod is not None and cuda_mod.is_available():
-                cuda_mod.manual_seed_all(seed)
-        except Exception:
-            pass
 
 
 def _format_voxcpm_prompt(text: str, style_instruction: str) -> str:
@@ -218,7 +199,7 @@ class VoxCPM2Backend:
     ) -> dict[str, Any]:
         _ = locale
         model = self._ensure_loaded()
-        _set_seed(seed)
+        set_seed(seed)
         prompt_text = _format_voxcpm_prompt(audition_text, description)
         wav = model.generate(
             text=prompt_text,
@@ -251,7 +232,7 @@ class VoxCPM2Backend:
     ) -> dict[str, Any]:
         _ = (locale, delivery)
         model = self._ensure_loaded()
-        _set_seed(seed)
+        set_seed(seed)
 
         kwargs: dict[str, Any] = {
             "cfg_value": self.cfg_value,
@@ -421,7 +402,7 @@ class VoxCPM2Worker(BaseStdioWorker):
         audition_text = self._require_str(params, "audition_text")
         locale = self._require_str(params, "locale")
         output_wav_path = Path(self._require_str(params, "output_wav_path"))
-        seed = int(params.get("seed", 0))
+        seed = request_seed(params)
 
         if cancel_event.is_set():
             raise WorkerError(E_CANCELLED, f"design_voice {request_id} cancelled")
@@ -468,14 +449,9 @@ class VoxCPM2Worker(BaseStdioWorker):
         locale = self._require_str(params, "locale")
         self._require_str(params, "voice_profile_id")
         output_wav_path = Path(self._require_str(params, "output_wav_path"))
-        seed = int(params.get("seed", 0))
+        seed = request_seed(params)
 
-        raw_delivery = params.get("delivery")
-        delivery = (
-            DeliveryPlan.from_dict(raw_delivery)
-            if isinstance(raw_delivery, dict)
-            else DeliveryPlan()
-        )
+        delivery = request_delivery(params)
         raw_ref = params.get("reference_audio_path")
         ref_path = Path(raw_ref) if raw_ref else None
         raw_ref_text = params.get("reference_transcript")

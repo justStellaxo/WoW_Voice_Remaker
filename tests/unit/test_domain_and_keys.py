@@ -209,6 +209,21 @@ class TestCanonicalKeys(unittest.TestCase):
 
 
 class TestHashingAndDataclasses(unittest.TestCase):
+    def test_delivery_metadata_is_checked_before_coercion(self) -> None:
+        for invalid in (
+            {"pace": True}, {"pace": 0}, {"pace": "2"}, {"pace": float("inf")},
+            {"energy": -0.5}, {"energy": 1.1}, {"energy": float("nan")},
+            {"tags": "angry"}, {"tags": ["brisk", 1]}, {"instruction": None}, {"style": None},
+        ):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                DeliveryPlan.from_dict(invalid)
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                DeliveryPlan(**invalid)
+        self.assertEqual(
+            DeliveryPlan.from_dict({"pace": 1, "energy": 0, "tags": ["calm"]}),
+            DeliveryPlan(energy=0, tags=("calm",)),
+        )
+
     def test_timestamp_and_hashing_helpers(self) -> None:
         ts = utc_now_iso()
         self.assertRegex(ts, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")

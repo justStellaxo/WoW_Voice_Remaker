@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from wow_voice_remaker.domain import CapabilitySet, DeliveryPlan, WorkerError
+from wow_voice_remaker.domain import CapabilitySet, WorkerError
 from wow_voice_remaker.providers.contracts import (
     DesignVoiceRequest,
     ExtractPromptRequest,
@@ -21,6 +21,7 @@ from wow_voice_remaker.providers.synthetic_tts import (
     SUPPORTED_SAMPLE_RATES,
     SyntheticTTSProvider,
 )
+from wow_voice_remaker.workers.generation import request_delivery, request_seed
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
     E_CUDA_OOM,
@@ -168,13 +169,8 @@ class SyntheticTTSWorker(BaseStdioWorker):
                 details={"job_id": job_id},
             )
 
-        raw_delivery = params.get("delivery")
-        delivery = (
-            DeliveryPlan.from_dict(raw_delivery)
-            if isinstance(raw_delivery, dict)
-            else DeliveryPlan()
-        )
-        seed = int(params.get("seed", 0))
+        delivery = request_delivery(params)
+        seed = request_seed(params)
         ref_audio = params.get("reference_audio_path")
         ref_transcript = params.get("reference_transcript")
         prompt_path = params.get("reusable_prompt_path")
@@ -235,7 +231,7 @@ class SyntheticTTSWorker(BaseStdioWorker):
         audition_text = self._require_str(params, "audition_text")
         locale = self._require_str(params, "locale")
         output_wav_path = Path(self._require_str(params, "output_wav_path"))
-        seed = int(params.get("seed", 0))
+        seed = request_seed(params)
         raw_hints = params.get("archetype_hints")
         archetype_hints = (
             {str(k): str(v) for k, v in raw_hints.items()} if isinstance(raw_hints, dict) else {}

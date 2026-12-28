@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from wow_voice_remaker.domain import WorkerError
+from wow_voice_remaker.domain import WorkerError, strict_json_loads
 
 PROTOCOL_VERSION: str = "1.0"
 MAX_FRAME_BYTES: int = 4 * 1024 * 1024  # 4 MiB
@@ -143,10 +143,6 @@ def encode_frame(
     return encoded
 
 
-def _reject_constant(_value: str) -> None:
-    raise ValueError("Non-standard JSON number")
-
-
 def decode_frame(
     raw: bytes | str,
     *,
@@ -189,7 +185,7 @@ def decode_frame(
         raise WorkerError(E_MALFORMED_FRAME, "Received empty protocol frame", retryable=False)
 
     try:
-        obj = json.loads(stripped, parse_constant=_reject_constant)
+        obj = strict_json_loads(stripped)
     except (ValueError, RecursionError) as exc:
         raise WorkerError(
             E_MALFORMED_FRAME,

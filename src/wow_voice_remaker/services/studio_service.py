@@ -60,6 +60,7 @@ from wow_voice_remaker.domain import (
     canonical_json,
     sha256_file,
     sha256_text,
+    strict_json_object,
     utc_now_iso,
 )
 from wow_voice_remaker.eval.bakeoff import (
@@ -95,7 +96,7 @@ from wow_voice_remaker.qc.signal_qc import (
     SignalQCReport,
 )
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, TextQCReport, recognition_mode
-from wow_voice_remaker.queue.cache_key import revision_cache_key
+from wow_voice_remaker.queue.cache_key import normalize_generation_params, revision_cache_key
 from wow_voice_remaker.queue.manager import (
     QueueBuildReport,
     QueueRunReport,
@@ -1513,12 +1514,14 @@ class StudioService:
                             game_flavor=snapshot["game_flavor"], locale=snapshot["locale"],
                             spoken_text_sha256=snapshot["spoken_text_sha256"],
                             delivery=DeliveryPlan.from_dict(
-                                json.loads(snapshot["delivery_plan_json"] or "{}")
+                                strict_json_object(snapshot["delivery_plan_json"])
                             ),
                             profile_hash=snapshot["profile_revision_hash"],
                             provider_id=snapshot["provider_id"],
                             model_revision=snapshot["model_revision"],
-                            generation_params=json.loads(snapshot["generation_params_json"]),
+                            generation_params=normalize_generation_params(
+                                strict_json_object(snapshot["generation_params_json"])
+                            ),
                             preset_hash=override_preset.preset_hash,
                         )
                     stored = self._artifact_store.store_file("delivery", out_file, ext=res.format)

@@ -692,3 +692,25 @@ The Debian installer includes Python and FFmpeg in its dependency list. The
 AppImage desktop command no longer requests an unsandboxed process. Studio
 [enables sandboxing before ready](https://www.electronjs.org/docs/latest/tutorial/sandbox)
 and declines to start the API or renderer when the launcher disables it.
+
+The Windows CI smoke test now launches the native Electron app and the Python
+service together. It verified the sandboxed renderer, lack of direct Node access
+and visible model and preset catalogs in [run 52230989416](https://github.com/justStellaxo/WoW_Voice_Remaker/actions/runs/52230989416).
+
+## Consistent synthesis controls
+
+Local synthesis could turn a malformed seed into zero or truncate a fraction,
+while a portable job could fail on the same saved value. A string supplied as
+delivery tags became individual letters. The queue, batch builder, IPC workers
+and evaluation runner now validate their inputs before synthesis. Seeds must
+be integers within the [PyTorch range](https://docs.pytorch.org/docs/2.16/generated/torch.manual_seed.html).
+Invalid legacy settings require correction before rendering. Duplicate JSON
+keys and non-finite numbers also invalidate worker messages and batch results.
+
+A CPU-only check using Python, NumPy and PyTorch 2.11 reproduced the same
+random samples for five seeds including both limits. PyTorch rejected the next
+integer past each limit. A real synthetic worker rejected five invalid requests
+without writing output, then rendered a valid job in the same process. The
+portable Qwen test records the seeds received by its simulated model runtime.
+The local Qwen adapter now seeds after each lazy checkpoint load, including
+the first call and switches between voice design and cloning.

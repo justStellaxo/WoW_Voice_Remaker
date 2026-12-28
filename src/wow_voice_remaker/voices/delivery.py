@@ -24,15 +24,12 @@ def anchored_delivery(plan: DeliveryPlan, anchor: Mapping[str, Any]) -> Delivery
     if not anchor:
         return plan
     defaults = DeliveryPlan()
-    style = str(anchor.get("style") or plan.style).strip() or plan.style
-    pace = float(anchor.get("pace", plan.pace)) if plan.pace == defaults.pace else plan.pace
-    energy = (
-        float(anchor.get("energy", plan.energy)) if plan.energy == defaults.energy else plan.energy
-    )
+    base = DeliveryPlan.from_dict(anchor)
+    style = base.style.strip() if "style" in anchor and base.style.strip() else plan.style
+    pace = base.pace if plan.pace == defaults.pace else plan.pace
+    energy = base.energy if plan.energy == defaults.energy else plan.energy
     instruction = " ".join(
-        text
-        for text in (str(anchor.get("instruction", "")).strip(), plan.instruction.strip())
-        if text
+        text for text in (base.instruction.strip(), plan.instruction.strip()) if text
     )
-    tags = tuple(dict.fromkeys((*anchor.get("tags", ()), *plan.tags)))
+    tags = tuple(dict.fromkeys((*base.tags, *plan.tags)))
     return DeliveryPlan(style=style, pace=pace, energy=energy, instruction=instruction, tags=tags)

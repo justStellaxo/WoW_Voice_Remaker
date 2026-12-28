@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import base64
 import inspect
-import json
 import os
 import re
 import tempfile
@@ -37,13 +36,18 @@ from wow_voice_remaker.domain import (
     canonical_json,
     sha256_bytes,
     sha256_file,
+    strict_json_loads,
+    strict_json_object,
     utc_now_iso,
+    validate_seed,
 )
+from wow_voice_remaker.queue.cache_key import normalize_generation_params
 from wow_voice_remaker.security.archives import extract_zip_safely
 from wow_voice_remaker.security.paths import portable_name
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN, anchored_delivery
 from wow_voice_remaker.voices.registry import voice_is_eligible
+from wow_voice_remaker.workers.generation import set_seed
 from wow_voice_remaker.workers.real_worker_templates.ming_runtime import MingRuntime
 
 BATCH_SCHEMA_VERSION: int = 1
@@ -90,6 +94,14 @@ def _validate_safe_id(value: str, field_name: str) -> str:
     return cleaned
 
 
+def _checked_hints(hints: Mapping[str, str]) -> dict[str, str]:
+    if not isinstance(hints, Mapping) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in hints.items()
+    ):
+        raise ValueError("archetype_hints must map strings to strings")
+    return dict(hints)
+
+
 @dataclass(frozen=True, slots=True)
 class BatchVoiceDesignItem:
     """Voice design definition included in a remote GPU batch request."""
@@ -113,6 +125,8 @@ class BatchVoiceDesignItem:
             raise ValueError("BatchVoiceDesignItem.audition_text must be non-empty")
         if not isinstance(self.locale, str) or not self.locale.strip():
             raise ValueError("BatchVoiceDesignItem.locale must be non-empty")
+        validate_seed(self.seed)
+        object.__setattr__(self, "archetype_hints", _checked_hints(self.archetype_hints))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -120,23 +134,19 @@ class BatchVoiceDesignItem:
             "description": self.description,
             "audition_text": self.audition_text,
             "locale": self.locale,
-            "seed": int(self.seed),
+            "seed": self.seed,
             "archetype_hints": dict(self.archetype_hints),
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BatchVoiceDesignItem:
-        raw_hints = data.get("archetype_hints")
-        hints = (
-            {str(k): str(v) for k, v in raw_hints.items()} if isinstance(raw_hints, Mapping) else {}
-        )
         return cls(
             voice_profile_id=data["voice_profile_id"],
             description=data["description"],
             audition_text=data["audition_text"],
-            locale=str(data.get("locale", "enUS")),
-            seed=int(data.get("seed", 0)),
-            archetype_hints=hints,
+            locale=data.get("locale", "enUS"),
+            seed=data.get("seed", 0),
+            archetype_hints=data.get("archetype_hints", {}),
         )
 
 
@@ -171,6 +181,13 @@ class BatchRenderItem:
             raise ValueError("BatchRenderItem.text must be non-empty")
         if not isinstance(self.locale, str) or not self.locale.strip():
             raise ValueError("BatchRenderItem.locale must be non-empty")
+        validate_seed(self.seed)
+        object.__setattr__(self, "archetype_hints", _checked_hints(self.archetype_hints))
+        DeliveryPlan.from_dict(self.delivery)
+        object.__setattr__(self, "delivery", dict(self.delivery))
+        for value in (self.reference_transcript, self.reference_audio_b64):
+            if value is not None and not isinstance(value, str):
+                raise ValueError("Batch reference values must be text")
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -181,7 +198,7 @@ class BatchRenderItem:
             "locale": self.locale,
             "voice_profile_id": self.voice_profile_id,
             "delivery": dict(self.delivery),
-            "seed": int(self.seed),
+            "seed": self.seed,
             "archetype_hints": dict(self.archetype_hints),
         }
         if self.reference_transcript is not None:
@@ -192,26 +209,18 @@ class BatchRenderItem:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BatchRenderItem:
-        raw_delivery = data.get("delivery")
-        delivery = dict(raw_delivery) if isinstance(raw_delivery, Mapping) else {}
-        raw_hints = data.get("archetype_hints")
-        hints = (
-            {str(k): str(v) for k, v in raw_hints.items()} if isinstance(raw_hints, Mapping) else {}
-        )
-        ref_txt = data.get("reference_transcript")
-        ref_b64 = data.get("reference_audio_b64")
         return cls(
             job_id=data["job_id"],
             utterance_id=data["utterance_id"],
             cache_key=data["cache_key"],
             text=data["text"],
-            locale=str(data.get("locale", "enUS")),
+            locale=data.get("locale", "enUS"),
             voice_profile_id=data.get("voice_profile_id", ""),
-            delivery=delivery,
-            seed=int(data.get("seed", 0)),
-            archetype_hints=hints,
-            reference_transcript=str(ref_txt) if ref_txt is not None else None,
-            reference_audio_b64=str(ref_b64) if ref_b64 is not None else None,
+            delivery=data.get("delivery", {}),
+            seed=data.get("seed", 0),
+            archetype_hints=data.get("archetype_hints", {}),
+            reference_transcript=data.get("reference_transcript"),
+            reference_audio_b64=data.get("reference_audio_b64"),
         )
 
 
@@ -259,6 +268,8 @@ class BatchRequest:
             )
         if not isinstance(self.run_asr_check, bool):
             raise ValueError("run_asr_check must be a boolean")
+        if not isinstance(self.asr_model, str) or not self.asr_model.strip():
+            raise ValueError("asr_model must be non-empty text")
         revision = _BATCH_MODELS[self.engine_id]
         if self.task == "voice_design_batch" and self.engine_id == "qwen3-tts-1.7b":
             revision = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
@@ -331,7 +342,7 @@ class BatchRequest:
             time_budget_s=inp.get("time_budget_s", DEFAULT_TIME_BUDGET_S),
             save_margin_s=inp.get("save_margin_s", DEFAULT_SAVE_MARGIN_S),
             run_asr_check=inp.get("run_asr_check", False),
-            asr_model=str(inp.get("asr_model", DEFAULT_ASR_MODEL)),
+            asr_model=inp.get("asr_model", DEFAULT_ASR_MODEL),
             heartbeat_interval_s=inp.get("heartbeat_interval_s", DEFAULT_HEARTBEAT_INTERVAL_S),
             model_revision=(
                 str(inp["model_revision"]) if inp.get("model_revision") is not None else None
@@ -464,19 +475,10 @@ def build_batch_request_from_queue(
             break
         if not voice_is_eligible(dict(row)):
             continue
-        try:
-            gen_params = json.loads(str(row["generation_params_json"] or "{}"))
-        except json.JSONDecodeError:
-            gen_params = {}
-        try:
-            delivery = json.loads(str(row["delivery_plan_json"] or "{}"))
-        except json.JSONDecodeError:
-            delivery = {}
-
-        anchor = json.loads(row["anchor_params"] or "{}")
-        plan = anchored_delivery(
-            DeliveryPlan.from_dict(delivery if isinstance(delivery, dict) else {}), anchor
-        )
+        gen_params = normalize_generation_params(strict_json_object(row["generation_params_json"]))
+        delivery = DeliveryPlan.from_dict(strict_json_object(row["delivery_plan_json"]))
+        anchor = row["anchor_params"]
+        plan = anchored_delivery(delivery, strict_json_object(anchor) if anchor is not None else {})
         vp_id = str(row["voice_profile_id"])
         locale = str(row["locale"])
         hints: dict[str, str] = {}
@@ -492,7 +494,7 @@ def build_batch_request_from_queue(
                 locale=locale,
                 voice_profile_id=vp_id,
                 delivery=plan.to_dict(),
-                seed=int(gen_params.get("seed", 0)) if isinstance(gen_params, dict) else 0,
+                seed=gen_params.get("seed", 0),
                 archetype_hints=hints,
             )
         )
@@ -536,8 +538,8 @@ def parse_result_json_marker(stdout_text: str) -> dict[str, Any]:
     if found is None:
         raise BatchIngestError(f"Missing {RESULT_JSON_MARKER} marker line in runner stdout")
     try:
-        parsed = json.loads(found)
-    except json.JSONDecodeError as exc:
+        parsed = strict_json_loads(found)
+    except (ValueError, RecursionError) as exc:
         raise BatchIngestError(f"Invalid JSON in {RESULT_JSON_MARKER} line: {exc}") from exc
     if not isinstance(parsed, dict):
         raise BatchIngestError(f"{RESULT_JSON_MARKER} payload must be a JSON object")
@@ -713,23 +715,7 @@ def is_cuda_oom(exc: BaseException) -> bool:
     )
 
 
-def set_seed(seed: int) -> None:
-    random.seed(seed)
-    np_mod = sys.modules.get("numpy")
-    if np_mod is not None:
-        try:
-            np_mod.random.seed(seed % (2**32))
-        except Exception:
-            pass
-    torch_mod = sys.modules.get("torch")
-    if torch_mod is not None:
-        try:
-            torch_mod.manual_seed(seed)
-            if torch_mod.cuda.is_available():
-                torch_mod.cuda.manual_seed_all(seed)
-        except Exception:
-            pass
-
+__SET_SEED__
 
 def map_qwen_lang(locale: str) -> str:
     cleaned = locale.strip().replace("-", "").replace("_", "").lower()
@@ -1634,6 +1620,7 @@ def build_single_file_batch_script(
     wrapped_b64 = "\n".join(textwrap.wrap(encoded_b64, width=88))
 
     script_source = _BATCH_RUNNER_TEMPLATE.replace("__PAYLOAD_ZLIB_B64__", wrapped_b64)
+    script_source = script_source.replace("__SET_SEED__", inspect.getsource(set_seed))
     script_source = script_source.replace("__PCM_CONVERSION__", inspect.getsource(to_pcm16))
     script_source = script_source.replace("__MING_RUNTIME__", inspect.getsource(MingRuntime))
     try:
@@ -1733,8 +1720,8 @@ def ingest_batch_result_zip(
             raise BatchIngestError("result.zip is missing required root 'result.json'")
 
         try:
-            payload = json.loads(result_json_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            payload = strict_json_loads(result_json_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
             raise BatchIngestError(f"Failed to parse result.json: {exc}") from exc
 
         if not isinstance(payload, dict):

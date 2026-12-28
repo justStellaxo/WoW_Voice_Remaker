@@ -84,7 +84,12 @@ class WorkerLifecycleTests(unittest.TestCase):
         self.assertNotIn("voice-reference-text", str(failure.exception.details))
 
     def test_strict_json_and_boolean_response(self) -> None:
-        for bad in (b'{"protocol_version":"1.0","value":NaN}', b"[" * 1500 + b"]" * 1500):
+        for bad in (
+            b'{"protocol_version":"1.0","value":NaN}',
+            b'{"protocol_version":"1.0","value":1e999}',
+            b'{"protocol_version":"1.0","params":{"seed":10,"seed":20}}',
+            b"[" * 1500 + b"]" * 1500,
+        ):
             with self.assertRaises(WorkerError):
                 decode_frame(bad)
         with self.assertRaises(WorkerError):
