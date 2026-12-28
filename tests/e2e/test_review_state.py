@@ -42,6 +42,40 @@ class TestReviewState(unittest.TestCase):
         assert row
         return self.svc.artifact_store.resolve_path(row["rel_path"])
 
+    def test_pack_links_approved_files_without_private_review_notes_or_urls(self) -> None:
+        svc = self.svc
+        svc.approve_artifact(self._checked_delivery(), "listener")
+        job, = svc.list_render_jobs()
+        line, = svc.list_utterances()
+        private_url = "https://corpus.invalid/lines?access=private-example#account"
+        # Simulate the free-form consent and reviewer fields of a local project.
+        with svc.db.transaction():
+            svc.db.execute(
+                "UPDATE voice_profile SET consent_notes=?, reviewed_by=? WHERE id=?",
+                ("local consent record #4321", "reviewer@example.invalid", job["voice_profile_id"]),
+            )
+            svc.db.execute(
+                "UPDATE corpus_source SET source_url=? WHERE id=?",
+                (private_url, line["source_id"]),
+            )
+        build = svc.build_export()
+        archive = svc.package_export(build["build_id"], svc.paths.root / "privacy.zip")
+        with zipfile.ZipFile(archive) as package:
+            path, = [name for name in package.namelist() if name.endswith("/manifest.json")]
+            raw = package.read(path).decode("utf-8")
+            for value in ("private-example", "reviewer@example.invalid", "local consent record"):
+                with self.subTest(value=value):
+                    self.assertNotIn(value, raw)
+            manifest = json.loads(raw)
+            audio, = [v for k, v in manifest["files"].items() if k.endswith(".mp3")]
+            self.assertEqual(audio["profile_id"], job["voice_profile_id"])
+            self.assertEqual(audio["source_id"], line["source_id"])
+            self.assertEqual(audio["provider_id"], job["provider_id"])
+            self.assertEqual(audio["model_revision"], job["model_revision"])
+        profile = VoiceRegistry(svc.db).get_profile(job["voice_profile_id"])
+        self.assertEqual(profile["consent_notes"], "local consent record #4321")
+        self.assertEqual(profile["reviewed_by"], "reviewer@example.invalid")
+
     def test_conflict_requires_current_audio_and_exports_the_winning_source(self) -> None:
         svc = self.svc
         svc.approve_artifact(self._checked_delivery(), "listener")

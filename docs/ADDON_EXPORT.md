@@ -66,6 +66,18 @@ AI_VoiceOverData_<Flavor>/
 
 `manifest.json` is for desktop/release tooling and is not required to be loaded by WoW.
 
+Each audio entry in `files` links to its corpus snapshot, voice profile
+and rendering model through `source_id`, `profile_id`, `provider_id`
+and `model_revision`. Rebuild older staging folders to add these links.
+The existing approved recordings can be reused. Reviewer names and
+free-form consent notes stay in the local database. Only plain HTTP(S)
+source links without embedded credentials, query strings or fragments
+are copied into the pack.
+
+Before sharing, review the public names and identifiers, attribution
+and copyright fields, license notes, source links and known limitations.
+These fields, game text needed for lookup and audio are part of the ZIP.
+
 ## Audio pipeline
 
 1. Provider output is decoded and stored as a lossless master.

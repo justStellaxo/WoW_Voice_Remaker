@@ -567,3 +567,12 @@ preserves the error when FFmpeg could decode a shorter clip. It reads
 one 20 ms window at a time, subtracts each channel's mean for activity
 and reports the strongest signed channel bias. Tests cover 8-, 16-, 24-
 and 32-bit integer samples, partial windows, stereo DC and missing bytes.
+
+## Exported review records
+
+The original ZIP included free-form consent notes, reviewer names and
+the entire source URL. A synthetic project reproduced all three leaks.
+The manifest now links each recording to its source, voice and model
+revision. Reviewer identities and consent details stay in the local
+profile. The ZIP test checks both the public fields and the intact
+local record. Rebuild previous exports to include the per-file links.

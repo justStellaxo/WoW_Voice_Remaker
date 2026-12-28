@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from wow_voice_remaker import __version__
 from wow_voice_remaker.database import ProjectDatabase
@@ -129,6 +130,22 @@ def _collect_models_and_disclosures(
     return models, disclosures
 
 
+def _public_source_url(value: str | None) -> str | None:
+    """Keep plain attribution links. Local paths and signed URLs belong in the project."""
+    if not value or "\\" in value or any(char.isspace() for char in value):
+        return None
+    try:
+        url = urlsplit(value)
+        if (
+            url.scheme in ("https", "http") and url.hostname
+            and url.username is None and not url.query and not url.fragment
+        ):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
 def _collect_corpus_snapshots(
     db: ProjectDatabase,
     project_id: str,
@@ -171,7 +188,7 @@ def _collect_corpus_snapshots(
                 "source_id": str(row["id"]),
                 "adapter_id": str(row["adapter_id"]),
                 "source_name": str(row["source_name"]),
-                "source_url": row["source_url"],
+                "source_url": _public_source_url(row["source_url"]),
                 "upstream_revision": str(row["upstream_revision"]),
                 "game_flavor": str(row["game_flavor"]),
                 "locale": str(row["locale"]),
@@ -197,9 +214,9 @@ def _collect_voice_profiles(
     rows = db.fetchall(
         f"""
         SELECT id, slug, version, display_name, archetype_id, creation_method,
-               rights_status, consent_notes, provider_id, model_revision,
+               rights_status, provider_id, model_revision,
                reference_audio_sha256, profile_revision_hash, status,
-               reviewed_by, approved_at
+               approved_at
         FROM voice_profile
         WHERE project_id = ? AND id IN ({placeholders})
         ORDER BY slug ASC, version ASC, id ASC
@@ -218,13 +235,12 @@ def _collect_voice_profiles(
                 "archetype_id": row["archetype_id"],
                 "creation_method": str(row["creation_method"]),
                 "rights_status": str(row["rights_status"]),
-                "consent_notes": str(row["consent_notes"]),
+                "consent_notes": "Approval recorded in the local voice profile.",
                 "provider_id": str(row["provider_id"]),
                 "model_revision": str(row["model_revision"]),
                 "reference_audio_sha256": row["reference_audio_sha256"],
                 "profile_revision_hash": str(row["profile_revision_hash"]),
                 "status": str(row["status"]),
-                "reviewed_by": row["reviewed_by"],
                 "approved_at": row["approved_at"],
             }
         )
@@ -269,6 +285,15 @@ def _approval_digest(records: Sequence[ExportRecord]) -> str:
     )))
 
 
+def _audio_provenance(record: ExportRecord) -> dict[str, str]:
+    return {
+        "source_id": record.source_id,
+        "profile_id": record.voice_profile_id,
+        "provider_id": record.provider_id,
+        "model_revision": record.model_revision,
+    }
+
+
 def approvals_still_current(
     manifest: Mapping[str, Any],
     db: ProjectDatabase,
@@ -280,8 +305,12 @@ def approvals_still_current(
     current = [rec for rec in approved_records if rec.staged_rel_path in files]
     if not current or len(current) != manifest["coverage"]["exported_count"]:
         return False
-    if any(files[rec.staged_rel_path]["sha256"] != rec.artifact_sha256 for rec in current):
-        return False
+    for rec in current:
+        entry = files[rec.staged_rel_path]
+        if entry["sha256"] != rec.artifact_sha256 or any(
+            entry.get(key) != value for key, value in _audio_provenance(rec).items()
+        ):
+            return False
     # Builds predating the digest can still be checked by path, SHA and provenance.
     if "approvals_sha256" in manifest and _approval_digest(current) != manifest["approvals_sha256"]:
         return False
@@ -328,6 +357,8 @@ def build_export_manifest(
     )
     voice_profiles = _collect_voice_profiles(db, project_id, records)
     files = collect_staged_file_hashes(staging_dir)
+    for record in records:
+        files[record.staged_rel_path].update(_audio_provenance(record))
 
     counts_by_content_type = dict(sorted(Counter(rec.content_type for rec in records).items()))
     counts_by_category = dict(sorted(Counter(rec.lookup_category for rec in records).items()))

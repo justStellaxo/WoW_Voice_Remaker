@@ -175,12 +175,23 @@
     },
     "files": {
       "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "required": ["sha256", "byte_size"],
-        "properties": {
-          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "byte_size": { "type": "integer", "minimum": 0 }
+      "patternProperties": {
+        ".*": {
+          "type": "object",
+          "required": ["sha256", "byte_size"],
+          "properties": {
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "byte_size": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "^generated/sounds/": {
+          "required": ["source_id", "profile_id", "provider_id", "model_revision"],
+          "properties": {
+            "source_id": { "type": "string", "minLength": 1 },
+            "profile_id": { "type": "string", "minLength": 1 },
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model_revision": { "type": "string", "minLength": 1 }
+          }
         }
       }
     },
