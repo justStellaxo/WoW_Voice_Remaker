@@ -85,6 +85,7 @@ from wow_voice_remaker.providers.contracts import (
     TTSProvider,
 )
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
+from wow_voice_remaker.providers.text_openai import local_glimmer_provider
 from wow_voice_remaker.qc.pipeline import QCPipeline
 from wow_voice_remaker.qc.signal_qc import (
     QC_DECODE_FAILED,
@@ -524,6 +525,7 @@ class StudioService:
         utterance_ids: Sequence[str] | None = None,
         use_llm: bool = False,
         text_provider: TextProvider | None = None,
+        llm_base_url: str | None = None,
         auto_approve_deterministic: bool = False,
         reviewed_by: str = "system",
         max_chunk_chars: int = 280,
@@ -541,24 +543,36 @@ class StudioService:
             default_policy=eff_policy,
             max_chunk_chars=max_chunk_chars,
         )
+        if type(use_llm) is not bool:
+            raise ValueError("use_llm must be a boolean")
         if use_llm:
-            reviser = LLMReviser(
-                self.db,
-                text_provider,
-                policy=eff_policy,
-                max_chunk_chars=max_chunk_chars,
-            )
             target_ids = prep_service.select_utterances(
                 self.project_id, locale=eff_locale, utterance_ids=utterance_ids
             )
-            outcomes = [
-                reviser.propose_revision(uid, policy=eff_policy)
-                for uid in target_ids
-            ]
+            local = text_provider is None
+            if local:
+                text_provider = local_glimmer_provider(llm_base_url)
+            reviser = LLMReviser(
+                self.db, text_provider, policy=eff_policy, max_chunk_chars=max_chunk_chars
+            )
+            unavailable = None
+            outcomes = []
+            for uid in target_ids:
+                outcome = reviser.propose_revision(
+                    uid, policy=eff_policy, unavailable_code=unavailable
+                )
+                outcomes.append(outcome)
+                # A line-specific response error should not disable the entire batch.
+                if local and outcome.fallback_error_code in {
+                    "transport_error", "timeout", "model_unavailable", "busy", "invalid_project",
+                    "unsupported_schema", "http_401", "http_403", "http_404",
+                }:
+                    unavailable = outcome.fallback_error_code
             return {
                 "prepared_count": len(outcomes),
-                "used_llm": True,
+                "used_llm": any(o.used_llm for o in outcomes),
                 "llm_applied": sum(1 for o in outcomes if o.used_llm),
+                "llm_error_code": unavailable,
                 "fallback_count": sum(1 for o in outcomes if o.fallback_used),
                 "needs_review_count": sum(
                     1 for o in outcomes if o.approval_status == ApprovalStatus.NEEDS_REVIEW.value

@@ -29,7 +29,8 @@
   function showToast(message, variant = "info") {
     const container = $("toast-container");
     const el = document.createElement("div");
-    el.className = `toast ${variant === "error" ? "toast-error" : variant === "success" ? "toast-success" : ""}`;
+    const variants = new Set(["success", "error", "warning"]);
+    el.className = variants.has(variant) ? `toast toast-${variant}` : "toast";
     el.textContent = message;
     container.appendChild(el);
     setTimeout(() => {
@@ -98,6 +99,9 @@
   }
 
   function updateWorkspaceBanner(project, paths) {
+    if (state.activeProject?.project_id !== project?.project_id) {
+      $("use-local-glimmer").checked = false;
+    }
     state.activeProject = project || null;
     if (!project) {
       $("workspace-name").textContent = "No workspace open";
@@ -814,13 +818,23 @@
     });
 
     // Scripts
-    $("btn-prepare-text").addEventListener("click", async () => {
+    $("btn-prepare-text").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
       try {
-        const res = await apiPost("/api/text/prepare", { auto_approve_deterministic: true });
-        showToast(`Prepared ${res.result.prepared_count} utterance revisions.`, "success");
+        const useLLM = $("use-local-glimmer").checked;
+        const { result } = await apiPost("/api/text/prepare", {
+          use_llm: useLLM, auto_approve_deterministic: !useLLM
+        });
+        const summary = useLLM
+          ? `Glimmer drafts ${result.llm_applied}, rule-based fallback ${result.fallback_count}.`
+          : `Prepared ${result.prepared_count} utterance revisions.`;
+        showToast(summary, result.fallback_count ? "warning" : "success");
         refreshUtterances();
       } catch (err) {
         showToast(`Prepare text failed: ${err.message}`, "error");
+      } finally {
+        button.disabled = false;
       }
     });
     $("btn-approve-scripts").addEventListener("click", async () => {

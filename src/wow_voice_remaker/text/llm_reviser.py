@@ -58,6 +58,7 @@ class LLMRevisionOutcome:
     deterministic_result: NormalizationResult
     proposal: SpeechRevisionProposal | None
     created_at: str
+    fallback_error_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +335,7 @@ class LLMReviser:
         policy: DynamicVarPolicy | None = None,
         pronunciation_dict: PronunciationDictionary | None = None,
         fallback_to_deterministic: bool = True,
+        unavailable_code: str | None = None,
         max_chunk_chars: int | None = None,
     ) -> LLMRevisionOutcome:
         """Run deterministic normalization first, then request a structured LLM speech revision."""
@@ -416,11 +418,14 @@ class LLMReviser:
         fallback_reason: str | None = None
         fallback_error_code: str | None = None
 
-        if self.text_provider is None:
+        if self.text_provider is None or unavailable_code:
             if not fallback_to_deterministic:
-                raise ProviderError("No TextProvider configured for LLM speech revision")
-            fallback_reason = "No TextProvider configured"
-            fallback_error_code = "no_provider"
+                raise ProviderError("Text provider unavailable for speech revision")
+            fallback_reason = (
+                "Text provider unavailable for this batch" if unavailable_code
+                else "No TextProvider configured"
+            )
+            fallback_error_code = unavailable_code or "no_provider"
         else:
             try:
                 raw_proposal = self.text_provider.propose_speech_revision(
@@ -487,6 +492,7 @@ class LLMReviser:
                 used_llm=False,
                 fallback_used=True,
                 fallback_reason=fallback_reason,
+                fallback_error_code=fallback_error_code,
                 llm_model_id=None,
                 confidence=None,
                 evidence=(),

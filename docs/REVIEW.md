@@ -292,3 +292,10 @@ truncated replies, ambiguous endpoint configuration and string-valued
 booleans. Server messages, refusal text and unexpected request IDs are kept
 out of diagnostics and persisted error strings. All provider tests use
 fixtures or a local test server.
+
+The CLI previously passed no text provider with `--use-llm`, so every line
+used the fallback. The Studio API ignored that switch. Both now opt into
+the configured local Glimmer client. The CLI, local API and real offscreen
+Qt tests use an ephemeral loopback server and check the request, review
+gate, fallback counts and handling of an unavailable model. An unavailable
+service receives one request per run. No model or cloud job is started.

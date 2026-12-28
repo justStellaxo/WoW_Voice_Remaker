@@ -333,6 +333,7 @@ def _cmd_text_prepare(args: argparse.Namespace) -> int:
         result = svc.prepare_text(
             policy=args.policy,
             use_llm=args.use_llm,
+            llm_base_url=args.llm_base_url,
             auto_approve_deterministic=args.auto_approve,
             reviewed_by=args.reviewer,
         )
@@ -342,6 +343,10 @@ def _cmd_text_prepare(args: argparse.Namespace) -> int:
         f"excluded_dynamic={result['excluded_dynamic_count']}, "
         f"approved={result['approved_count']})"
     )
+    if args.use_llm:
+        text += f" Glimmer applied={result['llm_applied']}, fallback={result['fallback_count']}"
+        if result["llm_error_code"]:
+            text += f" ({result['llm_error_code']})"
     _emit(result, as_json=args.json, text=text)
     return 0
 
@@ -904,7 +909,14 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[p.value for p in DynamicVarPolicy],
         default=None,
     )
-    t_prep.add_argument("--use-llm", action="store_true")
+    t_prep.add_argument(
+        "--use-llm", action="store_true",
+        help="Request draft revisions from the local glimmer-local service. No auto-approval.",
+    )
+    t_prep.add_argument(
+        "--llm-base-url", default=None,
+        help="Loopback base URL for --use-llm (default WOW_VR_GLIMMER_BASE_URL or localhost:8000).",
+    )
     t_prep.add_argument("--auto-approve", action="store_true")
     t_prep.add_argument("--reviewer", default="cli")
     t_prep.set_defaults(handler=_cmd_text_prepare)

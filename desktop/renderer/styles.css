@@ -834,6 +834,11 @@ select:focus {
   color: #fecaca;
 }
 
+.toast.toast-warning {
+  border-color: var(--amber);
+  color: #fde68a;
+}
+
 .toast.toast-success {
   border-color: var(--green);
   color: #bbf7d0;

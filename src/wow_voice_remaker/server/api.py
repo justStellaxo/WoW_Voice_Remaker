@@ -635,6 +635,7 @@ class StudioAPIServer:
                     policy=body.get("policy"),
                     locale=body.get("locale"),
                     utterance_ids=body.get("utterance_ids"),
+                    use_llm=_boolean(body, "use_llm"),
                     auto_approve_deterministic=_boolean(body, "auto_approve_deterministic"),
                     reviewed_by=str(body.get("reviewed_by", "studio-user")),
                     max_chunk_chars=int(body.get("max_chunk_chars", 280)),

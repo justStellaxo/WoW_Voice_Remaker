@@ -7,6 +7,7 @@ import ipaddress
 import json
 import logging
 import math
+import os
 import re
 import time
 import urllib.error
@@ -741,6 +742,21 @@ def _server_error_code(raw_detail: str, status: int) -> str:
     if isinstance(code, str) and code in {*_HTTP_STATUS_DEFAULT_CODES.values(), "invalid_project"}:
         return code
     return default
+
+
+def local_glimmer_provider(base_url: str | None = None) -> OpenAICompatibleTextProvider:
+    """Connect only to an already running local service, without starting a model."""
+    return OpenAICompatibleTextProvider(
+        base_url=base_url if base_url is not None else os.environ.get(
+            "WOW_VR_GLIMMER_BASE_URL", "http://127.0.0.1:8000/v1"
+        ),
+        model_id="glimmer-local",
+        project_id=DEFAULT_PROJECT_ID,
+        local_only=True,
+        allow_local_auth=False,
+        use_strict_json_schema=True,
+        max_retries=0,
+    )
 
 
 class OpenAICompatibleTextProvider:

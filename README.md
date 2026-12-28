@@ -174,6 +174,28 @@ Run the dependency-free test suite (zero AI models, zero PyTorch, zero GPU requi
 PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+### Optional local text drafts
+
+Text preparation uses deterministic rules by default. To request speech
+drafts from an already running local Glimmer service, use
+
+```bash
+wow-voice-remaker text prepare --project ./studio --use-llm --json
+```
+
+The client uses the `glimmer-local` alias at `http://127.0.0.1:8000/v1`
+with the `wowvoice` project header and a 32K context budget. Set
+`WOW_VR_GLIMMER_BASE_URL` or pass `--llm-base-url` to select another loopback
+endpoint. This option starts no model and sends no credentials. It supplies
+the selected source line, deterministic speech text and relevant factual
+hints. When the service is offline, the remaining lines use the rules.
+Check `llm_applied`, `fallback_count` and `llm_error_code` in the output.
+Review the results explicitly. In this mode `--auto-approve` leaves every
+draft pending.
+
+In Electron, **Local Glimmer drafts** applies to the project's current locale.
+The Qt script review option applies to the selected line.
+
 ### Parallel CPU jobs
 
 After preparing a workspace and building its synthetic render queue, run each step with

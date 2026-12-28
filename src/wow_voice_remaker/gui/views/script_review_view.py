@@ -191,6 +191,7 @@ class ScriptReviewPresenter:
 
 if pyside6_available():
     from PySide6.QtWidgets import (
+        QCheckBox,
         QComboBox,
         QHBoxLayout,
         QLabel,
@@ -226,6 +227,8 @@ if pyside6_available():
             self.reviewer_input = QLineEdit("studio-user", self)
             toolbar.addWidget(self.reviewer_input)
 
+            self.glimmer_checkbox = QCheckBox("Local Glimmer for selected line", self)
+            toolbar.addWidget(self.glimmer_checkbox)
             self.prepare_button = QPushButton("Prepare Text", self)
             self.prepare_button.clicked.connect(self._on_prepare_clicked)
             toolbar.addWidget(self.prepare_button)
@@ -263,6 +266,8 @@ if pyside6_available():
 
         def refresh(self, service: StudioService | None = None) -> None:
             """Refresh utterance list and side-by-side source/revision editors."""
+            if service is not None and service is not self.presenter.service:
+                self.glimmer_checkbox.setChecked(False)
             try:
                 self.presenter.refresh(service)
             except Exception as exc:
@@ -313,18 +318,31 @@ if pyside6_available():
 
         def _on_prepare_clicked(self, _checked: bool = False) -> None:
             try:
+                use_llm = self.glimmer_checkbox.isChecked()
+                selected = self.presenter.selected_utterance_id
+                if use_llm and selected is None:
+                    self.status_label.setText("Select a line for local Glimmer first.")
+                    return
                 report = self.presenter.prepare_text(
                     policy=self.policy_combo.currentText(),
+                    utterance_ids=[selected] if use_llm and selected else None,
+                    use_llm=use_llm,
                     reviewed_by=self.reviewer_input.text().strip() or "studio-user",
                 )
             except Exception as exc:
                 self.presenter.last_error = str(exc)
                 self.status_label.setText(f"Prepare text failed: {exc}")
                 return
-            self.status_label.setText(
+            status = (
                 f"Prepared {report.get('prepared_count', 0)} revisions "
-                f"(needs_review: {report.get('needs_review_count', 0)})."
+                f"({report.get('needs_review_count', 0)} need review)."
             )
+            if use_llm:
+                status += (
+                    f" Glimmer applied {report['llm_applied']}, "
+                    f"fallback {report['fallback_count']}."
+                )
+            self.status_label.setText(status)
             self.refresh()
 
         def _on_save_revision_clicked(self, _checked: bool = False) -> None:

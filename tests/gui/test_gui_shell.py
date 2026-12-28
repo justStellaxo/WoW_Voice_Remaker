@@ -907,6 +907,45 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
 
         cls._app = QApplication.instance() or QApplication([])
 
+    def test_local_glimmer_only_revises_selected_line_and_reports_fallback(self) -> None:
+        from unittest.mock import patch
+
+        from wow_voice_remaker.providers.mock_text import LoopbackMockLLMServer
+
+        assert MainWindow is not None
+        with (
+            temp_dir("wvr_qt_text_") as tmp,
+            LoopbackMockLLMServer() as server,
+            patch.dict(os.environ, {"WOW_VR_GLIMMER_BASE_URL": server.base_url}),
+            StudioService.init_project(tmp / "project") as svc,
+        ):
+            lines = fixture_path("vertical_slice", "voiceover_sample.csv").read_text("utf-8")
+            fixture = tmp / "test.csv"
+            fixture.write_text("\n".join(lines.splitlines()[:3]) + "\n", encoding="utf-8")
+            svc.apply_corpus(
+                "voiceover_csv", fixture, source_name="test", upstream_revision="v1",
+                license_notes="Fictional test fixture",
+            )
+            window = MainWindow(service=svc)
+            try:
+                view = window.script_review_view
+                view.refresh(svc)
+                self.assertFalse(view.glimmer_checkbox.isChecked())
+                view.utterances_list.setCurrentRow(1)
+                view.glimmer_checkbox.setChecked(True)
+                view.prepare_button.click()
+                self.assertIn("Glimmer applied 1", view.status_label.text())
+                self.assertEqual(len(server.recorded_requests), 1)
+                rows = svc.list_utterances()
+                self.assertIsNone(rows[0]["latest_revision_id"])
+                self.assertEqual(rows[1]["revision_approval_status"], "draft")
+                server.set_mode("model_unavailable")
+                view.prepare_button.click()
+                self.assertIn("fallback 1", view.status_label.text())
+                self.assertEqual(len(server.recorded_requests), 2)
+            finally:
+                window.close()
+
     def test_main_window_navigates_all_7_views_without_torch_or_cuda(self) -> None:
         assert MainWindow is not None
         with temp_dir("wvr_qt_offscreen_") as tmp:
