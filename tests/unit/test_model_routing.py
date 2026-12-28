@@ -160,6 +160,7 @@ class MingTTS:
     def __init__(self, path, *, device, text_normalization):
         assert (Path(path) / "test.safetensors").read_bytes() == b"fixture"
         assert os.environ["HF_HUB_OFFLINE"] == "1"
+        print("loading local model", flush=True)
     def synthesize(self, *, task, text, instruction, **kwargs):
         assert text.strip() and instruction.strip()
         assert task == "FREEFORM"

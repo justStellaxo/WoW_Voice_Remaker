@@ -221,3 +221,18 @@ worker environment and an unavailable GPU leave the attempt counter unchanged.
 An API-to-WAV test runs the packaged worker in a subprocess with an invented
 Ming module and a simulated GPU probe. It stores a verified 44.1 kHz draft
 master. This tests the integration path without loading any neural model.
+
+## Worker process lifecycle
+
+A worker that never read stdin blocked the caller before its timeout could
+start. Failed handshakes left a child running, unsendable frames left pending
+requests, and shutdown unloaded the model twice. A status message printed
+by a model library also broke the next render. A bounded writer queue keeps
+the deadline in effect while an OS pipe is full. Each process owns its
+responses, startup failure triggers cleanup, and model diagnostics use
+stderr. Only one inference can own a given worker at a time. Control requests
+and cancellation remain available during that inference.
+
+The IPC regressions include an unread 1 MB request, invalid JSON, duplicate
+job IDs, three failed startup paths and 144 concurrent control calls across
+restarts. The local model integration fixture now prints a startup message.

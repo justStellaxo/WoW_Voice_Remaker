@@ -341,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         sample_rate_hz=args.sample_rate,
         reusable_prompt_extraction=bool(args.reusable_prompt),
     )
-    return worker.run()
+    return worker.run_stdio()
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ to guarantee strict protocol parity across the subprocess boundary.
 
 from __future__ import annotations
 
+import math
 import os
 import signal
 import sys
@@ -14,10 +15,12 @@ import threading
 import time
 import traceback
 from abc import ABC, abstractmethod
+from contextlib import redirect_stdout
 from typing import Any, BinaryIO, TextIO
 
 from wow_voice_remaker.domain import CapabilitySet, WorkerError
 from wow_voice_remaker.workers.protocol import (
+    E_CANCELLED,
     E_INVALID_PARAMS,
     E_MALFORMED_FRAME,
     E_PROTOCOL_VERSION,
@@ -92,7 +95,12 @@ class BaseStdioWorker(ABC):
         """Encode and write a single JSON-Lines frame to stdout atomically."""
         encoded = encode_frame(frame)
         with self._write_lock:
-            self._stdout.write(encoded)
+            view = memoryview(encoded)
+            while view:
+                written = self._stdout.write(view)
+                if not written:
+                    raise BrokenPipeError("Worker stdout closed")
+                view = view[written:]
             self._stdout.flush()
 
     def write_raw_stdout(self, raw_bytes: bytes) -> None:
@@ -233,8 +241,23 @@ class BaseStdioWorker(ABC):
     ) -> None:
         cancel_event = threading.Event()
         with self._state_lock:
-            self._cancel_events[job_id] = cancel_event
-            self._active_jobs += 1
+            duplicate = job_id in self._cancel_events
+            busy = bool(self._active_jobs)
+            if not busy:
+                self._cancel_events[job_id] = cancel_event
+                self._active_jobs += 1
+        if busy:
+            # One model per worker. The reader must stay available for cancel
+            # and health requests while inference owns the model.
+            self.send_frame(
+                make_error(
+                    req_id,
+                    E_INVALID_PARAMS if duplicate else E_SYNTHESIS_FAILED,
+                    "Duplicate active job ID" if duplicate else "Worker is busy",
+                    retryable=not duplicate,
+                )
+            )
+            return
 
         def _runner() -> None:
             try:
@@ -246,40 +269,30 @@ class BaseStdioWorker(ABC):
                     result = self.handle_extract_prompt(params, cancel_event)
                 else:  # pragma: no cover
                     raise WorkerError(E_INVALID_PARAMS, f"Unsupported job method: {handler_name}")
-                self.send_frame(make_success(req_id, result))
+                if cancel_event.is_set():
+                    raise WorkerError(E_CANCELLED, "Worker job cancelled")
+                response = make_success(req_id, result)
             except _SuppressResponse:
-                # Fault injection intentionally emitted raw bytes directly
-                pass
+                return
             except WorkerError as err:
-                try:
-                    self.send_frame(
-                        make_error(
-                            req_id,
-                            err.code,
-                            err.message,
-                            retryable=err.retryable,
-                            details=err.details,
-                        )
-                    )
-                except OSError:
-                    pass
+                response = make_error(
+                    req_id, err.code, err.message, retryable=err.retryable, details=err.details
+                )
             except Exception as exc:
                 self.log(f"Unhandled error in {handler_name} ({job_id}): {traceback.format_exc()}")
-                try:
-                    self.send_frame(
-                        make_error(
-                            req_id,
-                            E_SYNTHESIS_FAILED,
-                            f"Unhandled worker error: {exc}",
-                            retryable=False,
-                        )
-                    )
-                except OSError:
-                    pass
+                response = make_error(req_id, E_SYNTHESIS_FAILED, f"Unhandled worker error: {exc}")
             finally:
+                # A client may submit the next job as soon as it sees the response.
                 with self._state_lock:
                     self._cancel_events.pop(job_id, None)
-                    self._active_jobs = max(0, self._active_jobs - 1)
+                    self._active_jobs -= 1
+            try:
+                try:
+                    self.send_frame(response)
+                except WorkerError as err:
+                    self.send_frame(make_error(req_id, err.code, err.message))
+            except OSError:
+                pass
 
         thread = threading.Thread(
             target=_runner,
@@ -304,6 +317,15 @@ class BaseStdioWorker(ABC):
 
             signal.signal(signal.SIGTERM, _handle_sigterm)
 
+    def run_stdio(self) -> int:
+        """Reserve stdout for RPC in the standalone subprocess.
+
+        Model libraries sometimes print diagnostics during lazy imports. The
+        protocol stream has already been saved in the worker constructor.
+        """
+        with redirect_stdout(self._stderr):
+            return self.run()
+
     def run(self) -> int:
         """Execute the main stdio JSON-Lines RPC loop until `shutdown` or stdin EOF."""
         self._install_signal_handlers()
@@ -316,7 +338,7 @@ class BaseStdioWorker(ABC):
                 if not raw_line:
                     # Parent closed stdin -> graceful exit
                     break
-                if not raw_line.strip():
+                if len(raw_line) <= MAX_FRAME_BYTES and not raw_line.strip():
                     continue
 
                 try:
@@ -384,7 +406,12 @@ class BaseStdioWorker(ABC):
                             )
                         )
                 elif method == "shutdown":
-                    timeout_s = float(params.get("timeout_s", 5.0))
+                    timeout_s = params.get("timeout_s", 5.0)
+                    if type(timeout_s) not in (int, float) or not 0 <= timeout_s < math.inf:
+                        self.send_frame(
+                            make_error(req_id, E_INVALID_PARAMS, "Invalid shutdown timeout")
+                        )
+                        continue
                     self._shutdown_requested.set()
                     self._cancel_all_jobs()
                     deadline = time.monotonic() + min(max(timeout_s, 0.1), 3.0)
@@ -394,7 +421,6 @@ class BaseStdioWorker(ABC):
                         rem = max(0.0, deadline - time.monotonic())
                         if rem > 0.0:
                             th.join(timeout=rem)
-                    self.on_shutdown()
                     self.send_frame(make_success(req_id, {"status": "shutting_down"}))
                     return 0
                 elif method == "synthesize":
@@ -425,7 +451,8 @@ class BaseStdioWorker(ABC):
                 threads = list(self._active_threads)
             for th in threads:
                 th.join(timeout=0.5)
-            self.on_shutdown()
+            if not any(th.is_alive() for th in threads):
+                self.on_shutdown()
             self.log("Worker exiting")
 
         return 0

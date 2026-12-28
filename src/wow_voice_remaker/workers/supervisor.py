@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import os
+import queue
 import secrets
 import subprocess
 import sys
@@ -94,7 +95,9 @@ class WorkerSupervisor:
         self._auto_recycle_on_oom = bool(auto_recycle_on_oom)
 
         self._lock = threading.RLock()
-        self._write_lock = threading.Lock()
+        self._lifecycle_lock = threading.RLock()
+        self._outgoing: queue.Queue[bytes | None] | None = None
+        self._stdin_thread: threading.Thread | None = None
         self._stderr_lock = threading.Lock()
 
         self._proc: subprocess.Popen[bytes] | None = None
@@ -186,14 +189,19 @@ class WorkerSupervisor:
 
     def start(self) -> None:
         """Spawn the worker subprocess and start background stdout/stderr readers."""
-        with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
+        with self._lifecycle_lock:
+            if self.is_running:
                 return
-            self._cleanup_dead_process_locked()
-            self._stderr_ring.clear()
+            self._cleanup_dead_process()
+            self._start_process()
+
+    def _start_process(self) -> None:
+        with self._lock:
+            with self._stderr_lock:
+                self._stderr_ring.clear()
+            self._progress_events.clear()
             self._handshake_info = None
             self._capabilities_cache = None
-            self._pending.clear()
 
             proc = subprocess.Popen(
                 self._command,
@@ -202,13 +210,20 @@ class WorkerSupervisor:
                 stderr=subprocess.PIPE,
                 cwd=str(self._cwd) if self._cwd is not None else None,
                 env=self._build_env(),
-                bufsize=0,
                 shell=False,
             )
             self._proc = proc
             self._last_pid = proc.pid
             self._last_returncode = None
 
+            outgoing: queue.Queue[bytes | None] = queue.Queue(maxsize=16)
+            self._outgoing = outgoing
+            self._stdin_thread = threading.Thread(
+                target=self._stdin_writer_loop,
+                args=(proc, outgoing),
+                name=f"worker-stdin-{proc.pid}",
+                daemon=True,
+            )
             stderr_thread = threading.Thread(
                 target=self._stderr_reader_loop,
                 args=(proc,),
@@ -223,16 +238,30 @@ class WorkerSupervisor:
             )
             self._stderr_thread = stderr_thread
             self._stdout_thread = stdout_thread
+            self._stdin_thread.start()
             stderr_thread.start()
             stdout_thread.start()
 
     def respawn(self, *, session_token: str | None = None) -> dict[str, Any]:
         """Cleanly terminate any current process, spawn a fresh worker, and complete handshake."""
-        self.shutdown(timeout_s=2.0)
-        self.start()
-        info = self.handshake(session_token=session_token)
-        self._respawn_count += 1
-        return info
+        with self._lifecycle_lock:
+            self.shutdown(timeout_s=2.0)
+            info = self.start_and_handshake(session_token=session_token)
+            self._respawn_count += 1
+            return info
+
+    def start_and_handshake(self, *, session_token: str | None = None) -> dict[str, Any]:
+        """Own cleanup even if entering the supervisor or provider context fails."""
+        with self._lifecycle_lock:
+            self.start()
+            info = self.handshake_info
+            if info is not None and session_token is None:
+                return info
+            try:
+                return self.handshake(session_token=session_token)
+            except BaseException:
+                self.shutdown(timeout_s=0.5)
+                raise
 
     def recycle(self, *, session_token: str | None = None) -> dict[str, Any]:
         """Alias for `respawn()` used after OOM or capability resets."""
@@ -244,9 +273,14 @@ class WorkerSupervisor:
             return
         try:
             while True:
-                raw = stream.readline()
+                raw = stream.readline(16 * 1024)
                 if not raw:
                     break
+                if not raw.endswith(b"\n") and len(raw) >= 16 * 1024:
+                    # Do not keep fragments of an oversized line or split a secret.
+                    while raw and not raw.endswith(b"\n"):
+                        raw = stream.readline(16 * 1024)
+                    raw = b"[oversized stderr line omitted]"
                 line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
                 line = self._redactor.redact_text(line)
                 with self._stderr_lock:
@@ -254,8 +288,10 @@ class WorkerSupervisor:
         except (OSError, ValueError):
             pass
 
-    def _fail_all_pending(self, error: WorkerError) -> None:
+    def _fail_all_pending(self, proc: subprocess.Popen[bytes], error: WorkerError) -> None:
         with self._lock:
+            if self._proc is not proc:
+                return
             pending_list = list(self._pending.values())
             self._pending.clear()
         for pending in pending_list:
@@ -310,7 +346,7 @@ class WorkerSupervisor:
                     try:
                         proc.wait(timeout=1.0)
                     except subprocess.TimeoutExpired:
-                        pass
+                        self._terminate_and_reap(proc, escalation=[])
                     self._last_returncode = proc.returncode
                     stderr_thread.join(timeout=0.35)
                     err = WorkerError(
@@ -323,10 +359,10 @@ class WorkerSupervisor:
                             "stderr_tail": self.stderr_tail(20),
                         },
                     )
-                    self._fail_all_pending(err)
+                    self._fail_all_pending(proc, err)
                     return
 
-                if not raw.strip():
+                if len(raw) <= MAX_FRAME_BYTES and not raw.strip():
                     continue
 
                 try:
@@ -339,16 +375,16 @@ class WorkerSupervisor:
                     self._last_termination_steps = tuple(escalation)
                     enriched = WorkerError(
                         err.code,
-                        err.message,
+                        self._redactor.redact_text(err.message),
                         retryable=False,
                         details={
-                            **err.details,
+                            **self._redactor.redact_fields(err.details),
                             "pid": proc.pid,
                             "returncode": proc.returncode,
                             "stderr_tail": self.stderr_tail(20),
                         },
                     )
-                    self._fail_all_pending(enriched)
+                    self._fail_all_pending(proc, enriched)
                     return
 
                 if is_progress_event(frame):
@@ -378,6 +414,7 @@ class WorkerSupervisor:
                 stderr_thread.join(timeout=0.5)
                 self._last_termination_steps = tuple(escalation)
                 self._fail_all_pending(
+                    proc,
                     WorkerError(
                         E_MALFORMED_FRAME,
                         "Received unexpected non-response frame from worker stdout",
@@ -386,7 +423,7 @@ class WorkerSupervisor:
                             "frame_keys": sorted(frame.keys()),
                             "stderr_tail": self.stderr_tail(20),
                         },
-                    )
+                    ),
                 )
                 return
         except (OSError, ValueError):
@@ -396,60 +433,88 @@ class WorkerSupervisor:
                 pass
             self._last_returncode = proc.returncode
             self._fail_all_pending(
+                proc,
                 WorkerError(
                     E_WORKER_CRASHED,
                     "Worker stdout stream failed unexpectedly",
                     retryable=True,
                     details={"returncode": proc.returncode, "stderr_tail": self.stderr_tail(20)},
-                )
+                ),
             )
 
-    def _cleanup_dead_process_locked(self) -> None:
-        proc = self._proc
-        stdout_th = self._stdout_thread
-        stderr_th = self._stderr_thread
-
-        if proc is None:
-            return
-        if proc.poll() is None:
-            return
-
-        try:
-            proc.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            pass
-        self._last_returncode = proc.returncode
-
-        current = threading.current_thread()
-        if stdout_th is not None and stdout_th is not current and stdout_th.is_alive():
-            stdout_th.join(timeout=1.0)
-        if stderr_th is not None and stderr_th is not current and stderr_th.is_alive():
-            stderr_th.join(timeout=1.0)
-
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            if pipe is not None:
+    def _cleanup_dead_process(self) -> None:
+        # Never wait for a reader while holding _lock. It needs that lock to
+        # deliver the final response or wake callers whose worker exited.
+        with self._lifecycle_lock:
+            proc = self._proc
+            if proc is None or proc.poll() is None:
+                return
+            self._last_returncode = proc.returncode
+            if self._outgoing is not None:
                 try:
-                    pipe.close()
-                except OSError:
-                    pass
+                    self._outgoing.put_nowait(None)
+                except queue.Full:
+                    pass  # The writer checks for process exit before every write.
+            for thread in (self._stdin_thread, self._stdout_thread, self._stderr_thread):
+                if thread is not None and thread is not threading.current_thread():
+                    thread.join(timeout=1.0)
 
-        self._proc = None
-        self._stdout_thread = None
-        self._stderr_thread = None
+            self._fail_all_pending(
+                proc, WorkerError(E_WORKER_CRASHED, "Worker process exited", retryable=True)
+            )
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+            with self._lock:
+                self._proc = None
+                self._stdin_thread = self._stdout_thread = self._stderr_thread = None
+                self._outgoing = None
+                self._handshake_info = None
+                self._capabilities_cache = None
 
     def _next_req_id(self) -> str:
         with self._lock:
             self._req_seq += 1
             return f"req-{self._req_seq:06d}"
 
-    def _write_frame_to_proc(self, proc: subprocess.Popen[bytes], payload: dict[str, Any]) -> None:
-        encoded = encode_frame(payload)
-        stdin = proc.stdin
-        if stdin is None:
+    def _stdin_writer_loop(
+        self, proc: subprocess.Popen[bytes], outgoing: queue.Queue[bytes | None]
+    ) -> None:
+        # A child can stop reading before a request (or a cancellation) fits
+        # into its OS pipe. Keep the deadline and escalation on the caller.
+        assert proc.stdin is not None
+        try:
+            while proc.poll() is None:
+                try:
+                    encoded = outgoing.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if encoded is None or proc.poll() is not None:
+                    return
+                proc.stdin.write(encoded)
+                proc.stdin.flush()
+        except (OSError, ValueError):
+            self._terminate_and_reap(proc, escalation=[])
+            self._fail_all_pending(
+                proc,
+                WorkerError(
+                    E_WORKER_CRASHED,
+                    "Worker stdin pipe failed",
+                    retryable=True,
+                    details={"returncode": proc.returncode, "stderr_tail": self.stderr_tail(20)},
+                ),
+            )
+
+    def _enqueue_locked(self, proc: subprocess.Popen[bytes], payload: dict[str, Any]) -> None:
+        if self._proc is not proc or self._outgoing is None:
             raise WorkerError(E_WORKER_CRASHED, "Worker stdin pipe is closed", retryable=True)
-        with self._write_lock:
-            stdin.write(encoded)
-            stdin.flush()
+        try:
+            self._outgoing.put_nowait(encode_frame(payload))
+        except queue.Full as exc:
+            raise WorkerError(E_TIMEOUT, "Worker input queue is full", retryable=True) from exc
 
     def _call(
         self,
@@ -462,7 +527,6 @@ class WorkerSupervisor:
         with self._lock:
             proc = self._proc
             if proc is None or proc.poll() is not None:
-                self._cleanup_dead_process_locked()
                 raise WorkerError(
                     E_WORKER_CRASHED,
                     f"Cannot invoke {method!r}: worker subprocess is not running",
@@ -471,26 +535,10 @@ class WorkerSupervisor:
                 )
             req_id = self._next_req_id()
             pending = _PendingCall(request_id=req_id, method=method)
+            effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
+            self._enqueue_locked(proc, make_request(req_id, method, params))
             self._pending[req_id] = pending
 
-        request_frame = make_request(req_id, method, params)
-        try:
-            self._write_frame_to_proc(proc, request_frame)
-        except (OSError, ValueError) as exc:
-            with self._lock:
-                self._pending.pop(req_id, None)
-            escalation: list[str] = []
-            self._terminate_and_reap(proc, escalation=escalation)
-            with self._lock:
-                self._cleanup_dead_process_locked()
-            raise WorkerError(
-                E_WORKER_CRASHED,
-                f"Failed writing {method!r} request to worker stdin: {exc}",
-                retryable=True,
-                details={"returncode": proc.returncode, "stderr_tail": self.stderr_tail(20)},
-            ) from exc
-
-        effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
         signaled = pending.event.wait(effective_timeout)
 
         if not signaled:
@@ -501,8 +549,9 @@ class WorkerSupervisor:
                 cancel_id = self._next_req_id()
                 try:
                     cancel_frame = make_request(cancel_id, "cancel", {"job_id": job_id})
-                    self._write_frame_to_proc(proc, cancel_frame)
-                except (OSError, ValueError):
+                    with self._lock:
+                        self._enqueue_locked(proc, cancel_frame)
+                except WorkerError:
                     pass
                 pending.event.wait(self._cancel_grace_s)
 
@@ -513,8 +562,7 @@ class WorkerSupervisor:
             # Step 2 & 3: SIGTERM -> SIGKILL -> reap
             self._terminate_and_reap(proc, escalation=escalation)
             self._last_termination_steps = tuple(escalation)
-            with self._lock:
-                self._cleanup_dead_process_locked()
+            self._cleanup_dead_process()
 
             raise WorkerError(
                 E_TIMEOUT,
@@ -530,8 +578,7 @@ class WorkerSupervisor:
             )
 
         if pending.error is not None:
-            with self._lock:
-                self._cleanup_dead_process_locked()
+            self._cleanup_dead_process()
             raise pending.error
 
         resp = pending.response
@@ -592,6 +639,16 @@ class WorkerSupervisor:
             },
             timeout_s=timeout_s if timeout_s is not None else min(self._default_timeout_s, 10.0),
         )
+        if (
+            result.get("protocol_version") != PROTOCOL_VERSION
+            or any(
+                not isinstance(result.get(key), str) or not result[key].strip()
+                for key in ("worker_id", "engine_id", "model_revision", "device", "dtype")
+            )
+            or type(result.get("pid")) is not int
+            or result["pid"] <= 0
+        ):
+            raise WorkerError(E_MALFORMED_FRAME, "Invalid worker handshake")
         with self._lock:
             self._handshake_info = dict(result)
         return result
@@ -703,10 +760,13 @@ class WorkerSupervisor:
 
     def shutdown(self, *, timeout_s: float = 5.0) -> int | None:
         """Gracefully shut down the worker subprocess, escalating if needed, and reap cleanly."""
-        with self._lock:
-            proc = self._proc
-            if proc is None:
-                return self._last_returncode
+        with self._lifecycle_lock:
+            return self._shutdown(timeout_s)
+
+    def _shutdown(self, timeout_s: float) -> int | None:
+        proc = self._proc
+        if proc is None:
+            return self._last_returncode
 
         if proc.poll() is None:
             try:
@@ -727,13 +787,11 @@ class WorkerSupervisor:
                 pass
 
         self._last_returncode = proc.returncode
-        with self._lock:
-            self._cleanup_dead_process_locked()
+        self._cleanup_dead_process()
         return self._last_returncode
 
     def __enter__(self) -> WorkerSupervisor:
-        self.start()
-        self.handshake()
+        self.start_and_handshake()
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
@@ -796,18 +854,15 @@ class SubprocessTTSProvider:
         return self._supervisor
 
     def _ensure_ready(self) -> None:
-        if not self._supervisor.is_running:
-            if not self._auto_start:
-                raise WorkerError(
-                    E_WORKER_CRASHED,
-                    "WorkerSupervisor is not running and auto_start is False",
-                    retryable=True,
-                )
-            self._supervisor.start()
-            self._supervisor.handshake()
-            self._cached_capabilities = None
-        elif self._supervisor.handshake_info is None:
-            self._supervisor.handshake()
+        running = self._supervisor.is_running
+        if not running and not self._auto_start:
+            raise WorkerError(
+                E_WORKER_CRASHED,
+                "WorkerSupervisor is not running and auto_start is False",
+                retryable=True,
+            )
+        if not running or self._supervisor.handshake_info is None:
+            self._supervisor.start_and_handshake()
             self._cached_capabilities = None
 
     @property

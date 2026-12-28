@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         device=args.device,
         dtype=args.dtype,
     )
-    return worker.run()
+    return worker.run_stdio()
 
 
 if __name__ == "__main__":

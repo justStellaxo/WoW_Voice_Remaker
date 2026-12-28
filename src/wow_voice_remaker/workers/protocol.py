@@ -123,14 +123,14 @@ def encode_frame(
             retryable=False,
         )
     try:
-        serialized = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-    except (TypeError, ValueError) as exc:
+        serialized = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        encoded = (serialized + "\n").encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
         raise WorkerError(
             E_MALFORMED_FRAME,
-            f"Failed to serialize protocol frame: {exc}",
+            "Protocol frame cannot be encoded as UTF-8 JSON",
             retryable=False,
         ) from exc
-    encoded = (serialized + "\n").encode("utf-8")
     if len(encoded) > max_bytes:
         raise WorkerError(
             E_MALFORMED_FRAME,
@@ -139,6 +139,10 @@ def encode_frame(
             details={"frame_bytes": len(encoded), "max_bytes": max_bytes},
         )
     return encoded
+
+
+def _reject_constant(_value: str) -> None:
+    raise ValueError("Non-standard JSON number")
 
 
 def decode_frame(
@@ -165,7 +169,10 @@ def decode_frame(
                 retryable=False,
             ) from exc
     else:
-        raw_len = len(raw.encode("utf-8"))
+        try:
+            raw_len = len(raw.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise WorkerError(E_MALFORMED_FRAME, "Invalid UTF-8 text") from exc
         if raw_len > max_bytes:
             raise WorkerError(
                 E_MALFORMED_FRAME,
@@ -180,14 +187,12 @@ def decode_frame(
         raise WorkerError(E_MALFORMED_FRAME, "Received empty protocol frame", retryable=False)
 
     try:
-        obj = json.loads(stripped)
-    except json.JSONDecodeError as exc:
-        preview = stripped[:160]
+        obj = json.loads(stripped, parse_constant=_reject_constant)
+    except (ValueError, RecursionError) as exc:
         raise WorkerError(
             E_MALFORMED_FRAME,
-            f"Malformed JSON frame ({exc.msg}): {preview!r}",
+            "Malformed JSON frame",
             retryable=False,
-            details={"raw_preview": preview},
         ) from exc
 
     if not isinstance(obj, dict):
@@ -219,7 +224,7 @@ def is_progress_event(frame: dict[str, Any]) -> bool:
 
 
 def is_response(frame: dict[str, Any]) -> bool:
-    return "ok" in frame and isinstance(frame.get("id"), str)
+    return isinstance(frame.get("ok"), bool) and isinstance(frame.get("id"), str)
 
 
 def is_request(frame: dict[str, Any]) -> bool:
@@ -237,7 +242,9 @@ def error_from_response(frame: dict[str, Any]) -> WorkerError:
         )
     code = str(err.get("code") or E_SYNTHESIS_FAILED)
     message = str(err.get("message") or "Unknown worker error")
-    retryable = bool(err.get("retryable", False))
+    retryable = err.get("retryable", False)
+    if not isinstance(retryable, bool):
+        return WorkerError(E_MALFORMED_FRAME, "Error field 'retryable' must be boolean")
     details = err.get("details")
     return WorkerError(
         code,
