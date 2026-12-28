@@ -330,8 +330,10 @@ class VramScheduler:
         try:
             yield lease
         finally:
-            if self._current_lease is not None and self._current_lease.lease_id == lease.lease_id:
-                self.release_gpu(lease.lease_id, unload=unload_on_exit)
+            # A handoff can replace the lease while the context is finishing.
+            with self._gpu_lock:
+                if self._current_lease is lease:
+                    self.release_gpu(lease.lease_id, unload=unload_on_exit)
 
     def acquire_cpu_slot(self, task_name: str) -> CpuSlotLease:
         """Acquire a CPU-only worker slot without blocking on the GPU lease."""

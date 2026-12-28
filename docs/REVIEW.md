@@ -518,3 +518,17 @@ fields are forwarded. Tests cover a per-line tempo override, matching and
 unrelated styles, damaged local reference bytes, a different transcript,
 and Qwen's optional design model. A local fixture verifies the portable
 request omits the private recording's line and unrelated anchor metadata.
+
+## GPU selection and handoff
+
+The original monitor used the first readable card, even when a worker
+selected a different device. The monitor now looks up the requested
+index or unique UUID prefix using the worker's
+[`CUDA_VISIBLE_DEVICES` mask](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html)
+and [NVIDIA SMI](https://docs.nvidia.com/deploy/nvidia-smi/index.html).
+Without a mask it uses the SMI index. Use a UUID mask on hosts where the
+CUDA and SMI orders differ. Missing or ambiguous entries, MIG selectors
+and unusable readings report unavailable. The scheduler checks lease
+ownership under its lock during context exit. Tests simulate two cards
+with different capacities and a lease replacement. Live hardware checks
+remain open.

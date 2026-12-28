@@ -514,7 +514,9 @@ class Qwen3TTSWorker(BaseStdioWorker):
                 dtype=dtype,
             )
         )
-        self._gpu_probe: GpuProbe = gpu_probe if gpu_probe is not None else NvidiaSmiGpuProbe()
+        self._gpu_probe: GpuProbe = (
+            gpu_probe if gpu_probe is not None else NvidiaSmiGpuProbe(device=device)
+        )
         self._unloaded: bool = False
 
     def get_capabilities(self) -> CapabilitySet:

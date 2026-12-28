@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import csv
+import math
+import os
+import re
 import shutil
 import subprocess
 import threading
@@ -44,9 +48,34 @@ class NvidiaSmiGpuProbe:
         *,
         nvidia_smi_path: str | None = None,
         timeout_s: float = 5.0,
+        device: str = "cuda:0",
     ) -> None:
         self._nvidia_smi_path = nvidia_smi_path
         self._timeout_s = float(timeout_s)
+        if not math.isfinite(self._timeout_s) or self._timeout_s <= 0:
+            raise ValueError("timeout_s must be finite and positive")
+        self._device = device
+
+    def _visible_devices(self) -> list[str]:
+        """Return the mask through the worker's ordinal. An invalid entry ends visibility."""
+        match = re.fullmatch(r"cuda(?::([0-9]{1,6}))?", self._device)
+        if match is None:
+            return []
+        ordinal = int(match.group(1) or "0")
+        mask = os.environ.get("CUDA_VISIBLE_DEVICES")
+        if mask is None:
+            return [str(ordinal)]
+        selectors = []
+        for index, value in enumerate(mask.split(",")):
+            selector = value.strip()
+            if not re.fullmatch(r"(?:[0-9]{1,6}|GPU-[0-9a-fA-F-]+)", selector):
+                # Empty/negative masks hide devices. A MIG slice cannot use
+                # the memory reported for the whole physical card.
+                return []
+            selectors.append(str(int(selector)) if selector.isdigit() else selector.lower())
+            if index == ordinal:
+                return selectors
+        return []
 
     @staticmethod
     def _unavailable() -> GpuTelemetry:
@@ -59,12 +88,15 @@ class NvidiaSmiGpuProbe:
         )
 
     def sample(self) -> GpuTelemetry:
+        selectors = self._visible_devices()
+        if not selectors:
+            return self._unavailable()
         binary = self._nvidia_smi_path or shutil.which("nvidia-smi")
         if not binary:
             return self._unavailable()
         cmd = [
             binary,
-            "--query-gpu=name,memory.total,memory.used,memory.free",
+            "--query-gpu=index,uuid,name,memory.total,memory.used,memory.free",
             "--format=csv,noheader,nounits",
         ]
         try:
@@ -76,31 +108,38 @@ class NvidiaSmiGpuProbe:
                 check=False,
                 shell=False,
             )
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, UnicodeError, subprocess.SubprocessError):
             return self._unavailable()
 
         if completed.returncode != 0:
             return self._unavailable()
 
-        for line in completed.stdout.splitlines():
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) < 4:
-                continue
-            try:
-                gpu_name = parts[0] or "Unknown NVIDIA GPU"
-                total_mb = int(float(parts[1]))
-                used_mb = int(float(parts[2]))
-                free_mb = int(float(parts[3]))
-            except ValueError:
-                continue
-            return GpuTelemetry(
-                available=True,
-                gpu_name=gpu_name,
-                vram_total_mb=max(0, total_mb),
-                vram_used_mb=max(0, used_mb),
-                vram_free_mb=max(0, free_mb),
-            )
-        return self._unavailable()
+        try:
+            rows = csv.reader(completed.stdout.splitlines(), skipinitialspace=True, strict=True)
+            devices = [[field.strip() for field in row] for row in rows if len(row) == 6]
+            seen = set()
+            for selector in selectors:
+                matches = [
+                    row for row in devices
+                    if row[0] == selector
+                    or (selector.startswith("gpu-") and row[1].lower().startswith(selector))
+                ]
+                if len(matches) != 1 or matches[0][0] in seen:
+                    return self._unavailable()
+                seen.add(matches[0][0])
+            _, _, gpu_name, total, used, free = matches[0]
+            total_mb, used_mb, free_mb = int(total), int(used), int(free)
+        except (ValueError, csv.Error):
+            return self._unavailable()
+        if total_mb <= 0 or used_mb < 0 or free_mb < 0 or used_mb + free_mb > total_mb:
+            return self._unavailable()
+        return GpuTelemetry(
+            available=True,
+            gpu_name=gpu_name or "Unknown NVIDIA GPU",
+            vram_total_mb=total_mb,
+            vram_used_mb=used_mb,
+            vram_free_mb=free_mb,
+        )
 
 
 class MockGpuProbe:

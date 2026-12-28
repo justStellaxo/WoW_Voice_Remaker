@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import threading
 import unittest
+from unittest.mock import patch
 
 from wow_voice_remaker.domain import InsufficientVramError, WorkerError
 from wow_voice_remaker.workers.gpu_probe import (
@@ -47,6 +50,83 @@ class TestGpuProbeAndVramScheduler(unittest.TestCase):
         self.assertIsNone(telemetry.gpu_name)
         self.assertEqual(telemetry.vram_total_mb, 0)
         self.assertEqual(telemetry.vram_free_mb, 0)
+
+    def test_worker_visibility_and_explicit_device_select_the_same_gpu(self) -> None:
+        rows = (
+            "0, GPU-aaaa1234, Large, 24000, 300, 23700\n"
+            "1, GPU-aaaa5678, Small, 6000, 1000, 5000\n"
+        )
+        for mask, device, expected in (
+            ("1,0", "cuda:0", "Small"),
+            ("1,0", "cuda:1", "Large"),
+            ("0,1", "cuda:1", "Small"),
+            ("GPU-aaaa5", "cuda", "Small"),
+            ("GPU-aaaa", "cuda", None),
+            ("1,-1,0", "cuda:2", None),
+            ("9,1", "cuda:1", None),
+            ("GPU-aaaa,1", "cuda:1", None),
+            ("0,0", "cuda:1", None),
+            ("", "cuda:0", None),
+            ("-1", "cuda", None),
+            ("0", "cuda:1", None),
+            ("1", "cpu", None),
+        ):
+            with (
+                self.subTest(mask=mask, device=device),
+                patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": mask}),
+                patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=rows,
+                )),
+            ):
+                sample = NvidiaSmiGpuProbe(nvidia_smi_path="fake", device=device).sample()
+                self.assertEqual(sample.gpu_name, expected)
+                self.assertEqual(sample.available, expected is not None)
+                if expected == "Small":
+                    self.assertEqual(sample.vram_free_mb, 5000)
+
+    def test_bad_reading_never_borrows_vram_from_a_different_device(self) -> None:
+        for value in ("N/A", "inf", "NaN", "-1", "8000", "6000"):
+            result = subprocess.CompletedProcess(
+                [], 0, stdout=f"0, GPU-abcd, Selected, 6000, 1000, {value}\n"
+                "1, GPU-1234, Other, 24000, 300, 23700\n",
+            )
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "0"}),
+                patch("subprocess.run", return_value=result),
+            ):
+                probe = NvidiaSmiGpuProbe(nvidia_smi_path="fake")
+                self.assertFalse(probe.sample().available)
+
+    def test_scheduler_uses_visible_vram_and_requires_exactly_one_device(self) -> None:
+        rows = (
+            "0, GPU-aaaa1234, Large, 24000, 300, 23700\n"
+            '1, GPU-aaaa5678, "Small, selected", 6000, 1000, 5000\n'
+        )
+        with (
+            patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "1"}),
+            patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=rows)),
+        ):
+            probe = NvidiaSmiGpuProbe(nvidia_smi_path="fake")
+            self.assertEqual(probe.sample().gpu_name, "Small, selected")
+            scheduler = VramScheduler(probe)
+            with self.assertRaises(InsufficientVramError):
+                scheduler.acquire_gpu("tts", workload_id="model", required_vram_mb=6000)
+            self.assertIsNone(scheduler.current_lease)
+
+    def test_context_exit_cannot_unload_a_replacement_lease(self) -> None:
+        scheduler = VramScheduler(MockGpuProbe())
+        unloads = []
+        with scheduler.gpu_lease("tts", workload_id="first", required_vram_mb=100,
+                                 unload_callback=lambda: unloads.append("first")):
+            replacement = scheduler.acquire_gpu(
+                "asr", workload_id="second", required_vram_mb=100,
+                unload_callback=lambda: unloads.append("second"),
+            )
+        self.assertIs(scheduler.current_lease, replacement)
+        self.assertEqual(unloads, ["first"])
+        scheduler.release_gpu(replacement.lease_id)
+        self.assertEqual(unloads, ["first", "second"])
 
     def test_exclusive_gpu_handoff_text_to_tts_enforces_drain_unload_probe_acquire(self) -> None:
         probe = MockGpuProbe(

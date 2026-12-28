@@ -327,7 +327,9 @@ class VoxCPM2Worker(BaseStdioWorker):
             if backend is not None
             else VoxCPM2Backend(checkpoint=checkpoint, device=device, dtype=dtype)
         )
-        self._gpu_probe: GpuProbe = gpu_probe if gpu_probe is not None else NvidiaSmiGpuProbe()
+        self._gpu_probe: GpuProbe = (
+            gpu_probe if gpu_probe is not None else NvidiaSmiGpuProbe(device=device)
+        )
         self._unloaded: bool = False
 
     def get_capabilities(self) -> CapabilitySet:
