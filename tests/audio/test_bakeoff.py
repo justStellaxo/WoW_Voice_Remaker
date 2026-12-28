@@ -11,7 +11,7 @@ from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from tests.helpers import run_cli_capture, temp_dir
-from wow_voice_remaker.domain import RemakerError, sha256_file
+from wow_voice_remaker.domain import AudioMasteringError, RemakerError, sha256_file
 from wow_voice_remaker.eval.bakeoff import BakeoffRunner
 from wow_voice_remaker.providers.mock_asr import MockASRProvider
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
@@ -37,6 +37,35 @@ class BakeoffTests(unittest.TestCase):
             eval_corpus_path=self.file, output_dir=self.tmp / "run",
             engines={"private-engine": engine or self.engine}, seeds=seeds, **kwargs,
         )
+
+    def test_acoustic_evidence_is_in_the_report_but_not_in_the_blind_packet(self) -> None:
+        report = self._run(seeds=(1, 2, 3))
+        summary = report.to_dict()["engine_summaries"][0]["acoustics"]
+        self.assertEqual(summary["measured_samples"], 3)
+        self.assertEqual((summary["advisory"], summary["calibrated"]), (True, False))
+        self.assertLess(summary["median_take_pitch_range_semitones"], 0.5)
+        takes = summary["takes_by_item"]["test"]
+        self.assertEqual((takes["status"], takes["clips"]), ("not_enough_data", 3))
+        expected = self.engine.estimate_speaker_f0_hz("bakeoff-test")
+        for sample in report.samples:
+            self.assertAlmostEqual(
+                sample.acoustics.pitch_median_hz, expected, delta=0.05 * expected
+            )
+        key = json.loads(report.unblinding_key_path.read_text(encoding="utf-8"))
+        self.assertIn("snr_estimate_db", key["samples"]["S0001"]["acoustics"])
+        for path in (report.blind_json_path, report.blind_html_path):
+            self.assertNotIn("acoustic", path.read_text(encoding="utf-8").lower())
+
+    def test_failed_acoustic_estimates_keep_the_sample(self) -> None:
+        with patch(
+            "wow_voice_remaker.eval.bakeoff.analyze_acoustics",
+            side_effect=AudioMasteringError("unsupported"),
+        ):
+            report = self._run()
+        self.assertTrue(report.samples[0].succeeded)
+        self.assertTrue(report.samples[0].signal_qc_passed)
+        self.assertIsNone(report.samples[0].to_dict()["acoustics"])
+        self.assertIsNone(report.engine_summaries[0].to_dict()["acoustics"])
 
     def test_duplicate_seeds_do_not_satisfy_the_minimum(self) -> None:
         self.runner = BakeoffRunner()

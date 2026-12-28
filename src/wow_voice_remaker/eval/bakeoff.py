@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools
@@ -18,6 +19,7 @@ from wow_voice_remaker.audio.presets import CLASSIC_VOICEOVER_MP3_64K, Mastering
 from wow_voice_remaker.audio.worker_wav import verify_synthesis_result
 from wow_voice_remaker.config import cpu_worker_count
 from wow_voice_remaker.domain import (
+    AudioMasteringError,
     DeliveryPlan,
     RemakerError,
     sha256_text,
@@ -27,6 +29,8 @@ from wow_voice_remaker.domain import (
 from wow_voice_remaker.providers.contracts import ASRProvider, SynthesisRequest, TTSProvider
 from wow_voice_remaker.providers.mock_asr import MockASRProvider
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
+from wow_voice_remaker.qc.acoustics import AcousticReport, analyze_acoustics
+from wow_voice_remaker.qc.consistency import ProfileClip, compare_profile_clips
 from wow_voice_remaker.qc.signal_qc import SignalQCAnalyzer
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, check_entity_watchlist, recognition_mode
 from wow_voice_remaker.security.secrets import LogRedactor
@@ -107,6 +111,7 @@ class BakeoffSampleMetrics:
     watchlist_referenced: int
     watchlist_hits: int
     missing_entities: tuple[str, ...]
+    acoustics: AcousticReport | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -131,6 +136,7 @@ class BakeoffSampleMetrics:
             "watchlist_referenced": self.watchlist_referenced,
             "watchlist_hits": self.watchlist_hits,
             "missing_entities": list(self.missing_entities),
+            "acoustics": self.acoustics.to_dict() if self.acoustics is not None else None,
         }
 
 
@@ -152,6 +158,7 @@ class BakeoffEngineSummary:
     mean_wer: float | None
     mean_cer: float | None
     watchlist_hit_rate: float | None
+    acoustics: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -169,6 +176,7 @@ class BakeoffEngineSummary:
             "mean_wer": self.mean_wer,
             "mean_cer": self.mean_cer,
             "watchlist_hit_rate": self.watchlist_hit_rate,
+            "acoustics": self.acoustics,
         }
 
 
@@ -211,6 +219,56 @@ def _mean_or_none(values: Sequence[float]) -> float | None:
     if not finite:
         return None
     return round(sum(finite) / len(finite), 4)
+
+
+def _analyze_raw_take(path: Path, text: str) -> AcousticReport | None:
+    """Advisory estimates must not turn a rendered sample into a failure."""
+    try:
+        return analyze_acoustics(path, text)
+    except AudioMasteringError:
+        return None
+
+
+def _summarize_acoustics(
+    samples: Sequence[BakeoffSampleMetrics], texts: Mapping[str, str]
+) -> dict[str, Any] | None:
+    """Describe noise and decay per engine and compare the takes of each item.
+
+    Every item has its own voice, so different items are never compared.
+    """
+    takes: dict[str, list[ProfileClip]] = {}
+    for sample in samples:
+        if sample.acoustics is not None:
+            takes.setdefault(sample.item_id, []).append(
+                ProfileClip(sample.sample_id, sample.acoustics, texts[sample.item_id])
+            )
+    if not takes:
+        return None
+    reports = [clip.report for clips in takes.values() for clip in clips]
+
+    def typical(values: Sequence[float | None]) -> float | None:
+        known = [value for value in values if value is not None]
+        return round(median(known), 2) if known else None
+
+    ranges = []
+    for clips in takes.values():
+        pitches = [c.report.pitch_median_hz for c in clips if c.report.pitch_median_hz]
+        if len(pitches) > 1:
+            ranges.append(12.0 * math.log2(max(pitches) / min(pitches)))
+    return {
+        "advisory": True,
+        "calibrated": False,
+        "measured_samples": len(reports),
+        "median_snr_estimate_db": typical([r.snr_estimate_db for r in reports]),
+        "median_harmonicity_estimate_db": typical([r.harmonicity_estimate_db for r in reports]),
+        "median_decay_rt60_estimate_ms": typical([r.decay_rt60_estimate_ms for r in reports]),
+        "median_take_pitch_range_semitones": typical(ranges),
+        "finding_count": sum(len(r.findings) for r in reports),
+        "takes_by_item": {
+            item_id: compare_profile_clips(clips).to_dict()
+            for item_id, clips in sorted(takes.items())
+        },
+    }
 
 
 def _render_blind_html(packet: Mapping[str, Any]) -> str:
@@ -435,6 +493,7 @@ class BakeoffRunner:
                     synth_res = provider.synthesize(synth_req)
                     wall_s = max(0.0, time.monotonic() - started)
                     verify_synthesis_result(raw_wav, synth_res)
+                    acoustics = _analyze_raw_take(raw_wav, text)
 
                     master_res = mastering.master_audio(
                         synth_res.output_wav_path,
@@ -499,6 +558,7 @@ class BakeoffRunner:
                         watchlist_referenced=watchlist_referenced,
                         watchlist_hits=watchlist_hits,
                         missing_entities=missing_entities,
+                        acoustics=acoustics,
                     )
                 except Exception as exc:
                     delivery_abs.unlink(missing_ok=True)
@@ -550,6 +610,7 @@ class BakeoffRunner:
 
         # Compute per-engine aggregate summaries
         summaries: list[BakeoffEngineSummary] = []
+        texts = {str(item["id"]): str(item["text"]) for item in raw_items}
         for engine_label in sorted(engines.keys()):
             eng_samples = [s for s in sample_metrics if s.engine_id == engine_label]
             total = len(eng_samples)
@@ -592,6 +653,7 @@ class BakeoffRunner:
                     mean_wer=mean_wer,
                     mean_cer=mean_cer,
                     watchlist_hit_rate=wl_rate,
+                    acoustics=_summarize_acoustics(ok, texts),
                 )
             )
 
