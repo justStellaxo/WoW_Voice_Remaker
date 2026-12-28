@@ -8,10 +8,16 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.helpers import fixture_path, make_fake_wow_install
 from wow_voice_remaker.domain import ExportValidationError, SecurityError
-from wow_voice_remaker.export import install_addon_module
+from wow_voice_remaker.export import (
+    StagingValidator,
+    get_export_adapter,
+    install_addon_module,
+    package_export_zip,
+)
 from wow_voice_remaker.providers.mock_asr import MockASRProvider
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.services import StudioService
@@ -200,6 +206,136 @@ class TestBackupSafeAtomicInstaller(unittest.TestCase):
                     tmp / "backups",
                     addons_dir / "_receipts",
                     keep_staging=True,
+                )
+
+    def test_manifest_binds_file_bytes_and_directory_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stage = shutil.copytree(self._staging_dir, root / self._staging_dir.name)
+            extra = stage / "untracked.txt"
+            extra.write_text("untracked", encoding="utf-8")
+            with self.assertRaises(ExportValidationError):
+                package_export_zip(stage, root / "extra.zip")
+            self.assertFalse((root / "extra.zip").exists())
+            extra.unlink()
+            toc = stage / f"{stage.name}.toc"
+            original = toc.read_bytes()
+            toc.write_bytes(original.replace(b"Author:", b"Editor:"))
+            self.assertNotEqual(toc.read_bytes(), original)
+            report = StagingValidator().validate(stage)
+            self.assertIn("VAL_MANIFEST_MISMATCH", report.error_codes)
+            with self.assertRaises(ExportValidationError):
+                install_addon_module(stage, root / "AddOns", root / "backups", root / "receipts")
+            self.assertFalse((root / "AddOns").exists())
+
+    def test_recorded_build_rejects_replaced_manifest_before_packaging_or_install(self) -> None:
+        with tempfile.TemporaryDirectory() as td, StudioService.open(self._proj_root) as svc:
+            root = Path(td)
+            manifest = self._staging_dir / "generated/manifest.json"
+            original = manifest.read_bytes()
+            try:
+                manifest.write_bytes(original + b" ")
+                with self.assertRaises(ExportValidationError):
+                    svc.package_export(self._build_id, root / "changed.zip")
+                with self.assertRaises(ExportValidationError):
+                    svc.install_export(self._build_id, root / "AddOns")
+                self.assertFalse((root / "AddOns").exists())
+                self.assertFalse((root / "changed.zip").exists())
+            finally:
+                manifest.write_bytes(original)
+
+    def test_invalid_module_identity_and_null_manifest_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stage = shutil.copytree(self._staging_dir, root / self._staging_dir.name)
+            manifest = stage / "generated/manifest.json"
+            meta = json.loads(manifest.read_text(encoding="utf-8"))
+            meta["module_name"] = "UnrelatedAddon"
+            for value in (meta, None):
+                manifest.write_text(json.dumps(value), encoding="utf-8")
+                with self.subTest(value=type(value)), self.assertRaises(ExportValidationError):
+                    install_addon_module(
+                        stage, root / "AddOns", root / "backups", root / "receipts",
+                        keep_staging=True,
+                    )
+                self.assertFalse((root / "AddOns").exists())
+
+    def test_zip_cannot_replace_files_inside_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            stage = shutil.copytree(self._staging_dir, Path(td) / self._staging_dir.name)
+            with self.assertRaises(SecurityError):
+                package_export_zip(stage, stage / "pack.zip")
+            self.assertFalse((stage / "pack.zip").exists())
+
+    def test_receipt_failure_restores_old_install_and_preserves_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stage = shutil.copytree(self._staging_dir, root / self._staging_dir.name)
+            addons = root / "AddOns"
+            live = addons / stage.name
+            live.mkdir(parents=True)
+            (live / "old.txt").write_text("original", encoding="utf-8")
+            replace = os.replace
+
+            def fail_receipt(src: Path, dst: Path) -> None:
+                if Path(dst).parent == root / "receipts":
+                    raise OSError("receipt failure")
+                replace(src, dst)
+
+            with patch("os.replace", side_effect=fail_receipt):
+                with self.assertRaisesRegex(OSError, "receipt failure"):
+                    install_addon_module(stage, addons, root / "backups", root / "receipts")
+            self.assertTrue(stage.is_dir())
+            self.assertEqual((live / "old.txt").read_text(encoding="utf-8"), "original")
+            self.assertEqual(list(addons.iterdir()), [live])
+            self.assertFalse(list((root / "receipts").iterdir()))
+
+    def test_failed_upgrade_keeps_previous_development_link(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            addons = root / "AddOns"
+            addons.mkdir()
+            live = addons / self._staging_dir.name
+            previous = root / "previous"
+            previous.mkdir()
+            try:
+                live.symlink_to(previous, target_is_directory=True)
+            except OSError as exc:
+                if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("Symlink privilege not available on Windows")
+                raise
+            with patch("os.symlink", side_effect=OSError("cannot link")):
+                with self.assertRaisesRegex(OSError, "cannot link"):
+                    install_addon_module(
+                        self._staging_dir, addons, root / "backups", root / "receipts",
+                        use_symlink=True,
+                    )
+            self.assertTrue(live.is_symlink())
+            self.assertEqual(live.resolve(), previous.resolve())
+
+    def test_export_never_deletes_an_existing_or_external_build(self) -> None:
+        with StudioService.open(self._proj_root) as svc:
+            adapter = get_export_adapter("classic_era_voiceover")
+            for build_id, error in (
+                (self._build_id, ExportValidationError),
+                ("../other", SecurityError),
+            ):
+                with self.subTest(build_id=build_id), self.assertRaises(error):
+                    adapter.stage_build(
+                        svc.db, svc.artifact_store, svc.project_id, svc.paths.staging_dir,
+                        build_id=build_id,
+                    )
+            self.assertTrue((self._staging_dir / "generated/manifest.json").is_file())
+
+    def test_partial_build_still_needs_audio_in_the_correct_client_preset(self) -> None:
+        with StudioService.open(self._proj_root) as svc:
+            try:
+                svc.db.execute("UPDATE render_job SET mastering_preset_id='legacy_243_mp3_cbr'")
+                with self.assertRaises(ExportValidationError):
+                    svc.build_export(allow_partial=True)
+            finally:
+                svc.db.execute(
+                    "UPDATE render_job SET mastering_preset_id='classic_voiceover_mp3_64k'"
                 )
 
     def test_dev_symlink_mode(self) -> None:

@@ -14,6 +14,7 @@ package. The CLI ignores unrelated recipes in the current directory.
 `python -I tests/packaging/check_wheel.py` exercises the installed commands with
 a deliberately invalid working-directory catalog. An isolated install from the
 rebuilt sdist also completed a one-item, three-seed synthetic evaluation.
+The smoke test also isolates pip from checkout metadata on Python 3.11.
 
 A manual release previously built the selected branch even when given a
 different tag. Manual builds now default to verification only. Supplying an
@@ -30,3 +31,19 @@ The queue tests include a barrier across three workers, pausing, a job cap, a
 retryable failure and cancellation. The golden export covers 50 lines and the
 resume test checks that already rendered audio is reused. Real neural inference
 and listening tests remain separate hardware work.
+
+## Export, packaging and installation
+
+The original validator accepted a modified file inventory and trusted manifest
+fields that could select another addon for installation. The studio now binds
+each recorded build to its manifest digest, staging directory and adapter.
+Validation checks the required TOC entries, declared files, actual sizes,
+hashes and the package limit. An existing build directory stays untouched.
+Partial builds require explicit consent and at least one approved delivery
+with the target preset. The desktop displays the installed path from the receipt.
+
+Six additional installer cases reproduced seven failures on the original tree.
+They pass with the new checks, including rollback on a receipt write failure
+and separation of ZIP, staging and live destinations. The vertical slice and
+crash-resume tests passed for the four adapter targets using temporary game
+folders, synthetic audio and FFmpeg. In-game playback still needs a client.

@@ -12,14 +12,18 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from wow_voice_remaker.audio.mastering import FFmpegTools, probe_audio, verify_decode_back
+from wow_voice_remaker.config import cpu_worker_count
 from wow_voice_remaker.corpus.lua_parser import LuaParseError, parse_lua_assignments
-from wow_voice_remaker.domain import AudioMasteringError, utc_now_iso
+from wow_voice_remaker.domain import AudioMasteringError, sha256_file, utc_now_iso
 from wow_voice_remaker.export.base import ValidationIssue, ValidationReport
 from wow_voice_remaker.export.lua_writer import (
     check_lua_syntax_sanity,
     find_duplicate_lua_table_keys,
 )
-from wow_voice_remaker.export.manifest import validate_manifest_disclosures
+from wow_voice_remaker.export.manifest import (
+    MANIFEST_SCHEMA_VERSION,
+    validate_manifest_disclosures,
+)
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 
 # Standardized staging validation error codes
@@ -33,6 +37,7 @@ VAL_PATH_ESCAPE = "VAL_PATH_ESCAPE"
 VAL_SIZE_LIMIT_EXCEEDED = "VAL_SIZE_LIMIT_EXCEEDED"
 VAL_MISSING_DISCLOSURE = "VAL_MISSING_DISCLOSURE"
 VAL_LUA_SYNTAX_ERROR = "VAL_LUA_SYNTAX_ERROR"
+VAL_MANIFEST_MISMATCH = "VAL_MANIFEST_MISMATCH"
 
 _AUDIO_EXTENSIONS: frozenset[str] = frozenset({".mp3", ".ogg", ".wav", ".flac"})
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -103,6 +108,69 @@ def _extract_sound_lengths(parsed_lua: Mapping[str, Any]) -> dict[str, Any]:
     return lengths
 
 
+def _validate_inventory(
+    manifest: Mapping[str, Any],
+    root: Path,
+    staged_files: list[tuple[str, Path]],
+    lookup_count: int,
+) -> list[ValidationIssue]:
+    """Bind the adapter, module, coverage and exact staged bytes to the manifest."""
+    from wow_voice_remaker.export import list_export_adapters
+
+    issues: list[ValidationIssue] = []
+
+    def mismatch(message: str, path: str = "generated/manifest.json") -> None:
+        issues.append(ValidationIssue(
+            code=VAL_MANIFEST_MISMATCH, severity="error", message=message, path=path
+        ))
+
+    spec = next(
+        (s for s in list_export_adapters() if s.adapter_id == manifest.get("adapter_id")), None
+    )
+    if (
+        spec is None
+        or manifest.get("module_name") != spec.module_name
+        or root.name != spec.module_name
+        or manifest.get("game_flavor") != spec.game_flavor.value
+        or manifest.get("interface_version") != spec.interface_version
+        or manifest.get("mastering_preset_id") != spec.required_preset_id
+        or manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION
+        or not isinstance(manifest.get("build_id"), str)
+        or not manifest["build_id"].strip()
+    ):
+        mismatch("Manifest identity does not match the staged addon and adapter")
+
+    coverage = manifest.get("coverage")
+    if (
+        not isinstance(coverage, Mapping)
+        or not lookup_count
+        or coverage.get("exported_count") != lookup_count
+    ):
+        mismatch("Manifest coverage does not match the lookup table")
+
+    declared = manifest.get("files")
+    if not isinstance(declared, Mapping):
+        mismatch("Missing or invalid file inventory")
+        return issues
+    actual = {rel: path for rel, path in staged_files if rel != "generated/manifest.json"}
+    for rel in sorted(set(actual) ^ set(declared)):
+        mismatch("Staged file inventory differs from manifest", rel)
+    for rel in sorted(set(actual) & set(declared)):
+        meta = declared[rel]
+        try:
+            valid = (
+                isinstance(meta, Mapping)
+                and type(meta.get("byte_size")) is int
+                and meta["byte_size"] == actual[rel].stat().st_size
+                and meta.get("sha256") == sha256_file(actual[rel])
+            )
+        except OSError:
+            valid = False
+        if not valid:
+            mismatch("File size or SHA-256 differs from manifest", rel)
+    return issues
+
+
 class StagingValidator:
     """Strict pre-packaging & pre-installation validator for staged VoiceOver addon builds."""
 
@@ -117,7 +185,9 @@ class StagingValidator:
     ) -> None:
         if max_package_bytes is not None and max_package_bytes < 0:
             raise ValueError(f"max_package_bytes must be >= 0, got {max_package_bytes}")
-        self.max_package_bytes = max_package_bytes
+        self.max_package_bytes = (
+            DEFAULT_MAX_PACKAGE_BYTES if max_package_bytes is None else max_package_bytes
+        )
         self.min_duration_s = float(min_duration_s)
         self.max_duration_s = float(max_duration_s)
         self.recipe_registry = recipe_registry
@@ -196,7 +266,7 @@ class StagingValidator:
                     try:
                         resolved_target = entry.resolve(strict=False)
                         escapes = not resolved_target.is_relative_to(staging_root)
-                    except OSError:
+                    except (OSError, RuntimeError):
                         escapes = True
                     issues.append(
                         ValidationIssue(
@@ -235,7 +305,7 @@ class StagingValidator:
                     try:
                         resolved_target = entry.resolve(strict=False)
                         escapes = not resolved_target.is_relative_to(staging_root)
-                    except OSError:
+                    except (OSError, RuntimeError):
                         escapes = True
                     issues.append(
                         ValidationIssue(
@@ -251,10 +321,13 @@ class StagingValidator:
                     )
                     continue
 
-                try:
-                    total_bytes += entry.stat().st_size
-                except OSError:
-                    pass
+                if not entry.is_file():
+                    issues.append(ValidationIssue(
+                        code=VAL_PATH_ESCAPE, severity="error",
+                        message="Staged entries must be regular files", path=rel,
+                    ))
+                    continue
+                total_bytes += entry.stat().st_size
                 staged_files.append((rel, entry))
 
         if effective_max_bytes is not None and total_bytes > effective_max_bytes:
@@ -272,19 +345,20 @@ class StagingValidator:
             )
 
         # ------------------------------------------------------------------
+        # Do not follow rejected directory links or decode an oversized package.
+        if any(issue.code in {VAL_PATH_ESCAPE, VAL_SIZE_LIMIT_EXCEEDED} for issue in issues):
+            return ValidationReport(
+                staging_dir=str(staging_root), passed=False, issues=tuple(issues),
+                checked_files=len(staged_files), checked_audio_files=0, total_bytes=total_bytes,
+                validated_at=validated_at,
+            )
+
         # Check 1: Required files (.toc, lookup-data.lua, sound-length-data.lua, manifest.json)
         # ------------------------------------------------------------------
         expected_toc = staging_root / f"{staging_root.name}.toc"
-        top_level_tocs = [
-            p
-            for p in staging_root.iterdir()
-            if p.is_file() and not p.is_symlink() and p.suffix == ".toc"
-        ]
         toc_path: Path | None = None
         if expected_toc.is_file() and not expected_toc.is_symlink():
             toc_path = expected_toc
-        elif top_level_tocs:
-            toc_path = sorted(top_level_tocs)[0]
 
         if toc_path is None:
             issues.append(
@@ -299,7 +373,7 @@ class StagingValidator:
             # Verify every non-comment file listed in the .toc exists & doesn't escape
             try:
                 toc_lines = toc_path.read_text(encoding="utf-8").splitlines()
-            except OSError as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 issues.append(
                     ValidationIssue(
                         code=VAL_MISSING_REQUIRED_FILE,
@@ -309,6 +383,7 @@ class StagingValidator:
                     )
                 )
                 toc_lines = []
+            listed_files: set[str] = set()
             for raw_line in toc_lines:
                 line = raw_line.strip()
                 if not line or line.startswith("#"):
@@ -325,6 +400,7 @@ class StagingValidator:
                     )
                     continue
                 norm = _normalize_rel_posix(line)
+                listed_files.add(norm)
                 target = staging_root / norm
                 if not target.is_file() or target.is_symlink():
                     issues.append(
@@ -335,6 +411,13 @@ class StagingValidator:
                             path=norm,
                         )
                     )
+
+            for required in ("generated/lookup-data.lua", "generated/sound-length-data.lua"):
+                if required not in listed_files:
+                    issues.append(ValidationIssue(
+                        code=VAL_MISSING_REQUIRED_FILE, severity="error",
+                        message=f"Missing TOC entry for {required}", path=toc_path.name,
+                    ))
 
         lookup_rel = "generated/lookup-data.lua"
         lengths_rel = "generated/sound-length-data.lua"
@@ -603,7 +686,7 @@ class StagingValidator:
                     pr_err = str(exc)
                 return rel_p, dec_ok, pr_ok, pr_err
 
-            workers = min(6, max(1, os.cpu_count() or 1), len(items))
+            workers = min(cpu_worker_count(), len(items))
             if workers == 1:
                 results = [_check_audio(pair) for pair in items]
             else:
@@ -628,7 +711,7 @@ class StagingValidator:
         if manifest_path.is_file() and not manifest_path.is_symlink():
             try:
                 manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 issues.append(
                     ValidationIssue(
                         code=VAL_MISSING_DISCLOSURE,
@@ -646,6 +729,9 @@ class StagingValidator:
                         recipe_registry=self.recipe_registry,
                     )
                 )
+                issues.extend(_validate_inventory(
+                    manifest_data, staging_root, staged_files, len(lookup_entries)
+                ))
                 manifest_files = manifest_data.get("files")
                 if isinstance(manifest_files, Mapping):
                     for m_rel in manifest_files:
@@ -658,7 +744,7 @@ class StagingValidator:
                                     path=str(m_rel),
                                 )
                             )
-            elif manifest_data is not None:
+            else:
                 issues.append(
                     ValidationIssue(
                         code=VAL_MISSING_DISCLOSURE,
@@ -690,6 +776,7 @@ __all__ = [
     "VAL_DUPLICATE_LOOKUP_KEY",
     "VAL_IMPLAUSIBLE_DURATION",
     "VAL_LUA_SYNTAX_ERROR",
+    "VAL_MANIFEST_MISMATCH",
     "VAL_MISSING_AUDIO_FILE",
     "VAL_MISSING_DISCLOSURE",
     "VAL_MISSING_REQUIRED_FILE",

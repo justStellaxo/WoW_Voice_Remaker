@@ -23,7 +23,12 @@ from wow_voice_remaker.domain import (
     sha256_file,
     sha256_text,
 )
-from wow_voice_remaker.export.base import ExportAdapterSpec, ExportRecord, StagingResult
+from wow_voice_remaker.export.base import (
+    ExportAdapterSpec,
+    ExportRecord,
+    StagingResult,
+    create_staging_module,
+)
 from wow_voice_remaker.export.lua_writer import (
     render_lookup_table_lua,
     render_sound_length_table_lua,
@@ -226,9 +231,9 @@ def query_approved_export_records(
               AND a.kind = 'delivery'
               AND a.approval_status = ?
               AND a.format = ?
+              AND rj.mastering_preset_id = ?
             ORDER BY
                 CASE WHEN rj.state = ? THEN 0 ELSE 1 END,
-                CASE WHEN rj.mastering_preset_id = ? THEN 0 ELSE 1 END,
                 rj.updated_at DESC,
                 rj.id DESC
             LIMIT 1
@@ -241,8 +246,8 @@ def query_approved_export_records(
                 JobState.SUCCEEDED.value,
                 ApprovalStatus.APPROVED.value,
                 spec.audio_format,
-                JobState.APPROVED.value,
                 spec.required_preset_id,
+                JobState.APPROVED.value,
             ),
         )
         if delivery_row is None:
@@ -395,18 +400,16 @@ class _ModernVoiceOverAdapterBase:
                 "delivery audio (pass allow_partial=True for an explicitly partial build)",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
-        if not records and not allow_partial:
+        if not records:
             raise ExportValidationError(
                 f"Export build {resolved_build_id!r} found zero approved exportable utterances "
                 f"for {self._spec.game_flavor.value}/{target_locale}",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
 
-        module_dir = Path(staging_root).resolve() / resolved_build_id / self._spec.module_name
-        if module_dir.exists():
-            shutil.rmtree(module_dir)
-        (module_dir / "generated" / "sounds" / "quests").mkdir(parents=True, exist_ok=True)
-        (module_dir / "generated" / "sounds" / "gossip").mkdir(parents=True, exist_ok=True)
+        module_dir = create_staging_module(
+            staging_root, resolved_build_id, self._spec.module_name
+        )
 
         # Copy approved delivery audio files into staged tree
         for rec in records:

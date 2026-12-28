@@ -10,7 +10,7 @@ from typing import Any
 from unittest.mock import patch
 
 from tests.helpers import temp_workspace
-from wow_voice_remaker.config import ProjectPaths
+from wow_voice_remaker.config import ProjectPaths, cpu_worker_count
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
@@ -33,7 +33,7 @@ from wow_voice_remaker.queue import (
     QueueStatusSummary,
     RenderQueueManager,
 )
-from wow_voice_remaker.services.studio_service import StudioService, cpu_worker_count
+from wow_voice_remaker.services.studio_service import StudioService
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolver
 from wow_voice_remaker.voices.registry import VoiceRegistry

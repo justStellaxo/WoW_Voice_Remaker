@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -18,6 +17,7 @@ from wow_voice_remaker.audio.presets import MasteringPreset, get_preset
 from wow_voice_remaker.config import (
     ProjectPaths,
     build_project_config,
+    cpu_worker_count,
     find_repo_root,
     load_project_config,
     run_doctor,
@@ -56,6 +56,7 @@ from wow_voice_remaker.domain import (
     QCStatus,
     RemakerError,
     canonical_json,
+    sha256_file,
     sha256_text,
     utc_now_iso,
 )
@@ -99,21 +100,6 @@ from wow_voice_remaker.voices.assignment import AssignmentResolution, Assignment
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
-
-
-def cpu_worker_count(max_workers: int | None = None) -> int:
-    """Budget CPU workers within process affinity and leave headroom in automatic mode."""
-    if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
-        raise ValueError("max_workers must be a positive integer")
-    if hasattr(os, "process_cpu_count"):
-        available = os.process_cpu_count() or 1
-    elif hasattr(os, "sched_getaffinity"):
-        available = len(os.sched_getaffinity(0)) or 1
-    else:
-        available = os.cpu_count() or 1
-    if max_workers is None:
-        return min(8, max(1, available - 1))
-    return min(max_workers, available)
 
 
 class StudioService:
@@ -1795,7 +1781,23 @@ class StudioService:
         )
         if row is None:
             raise KeyError(f"Export build not found: {build_id!r}")
-        return dict(row)
+        build = dict(row)
+        if build["validation_status"] != "passed" or not build["output_path"]:
+            raise ExportValidationError("Export build has not passed staging validation")
+        module = get_export_adapter(str(build["adapter_id"])).spec.module_name
+        expected = self._paths.staging_dir / build_id / module
+        manifest = expected / "generated" / "manifest.json"
+        if (
+            Path(str(build["output_path"])).resolve() != expected
+            or not manifest.is_file()
+            or manifest.resolve() != manifest
+            or sha256_file(manifest) != build["manifest_sha256"]
+        ):
+            raise ExportValidationError(
+                "Staged export differs from the recorded build. Create a fresh export.",
+                error_codes=("VAL_MANIFEST_MISMATCH",),
+            )
+        return build
 
     def package_export(
         self,

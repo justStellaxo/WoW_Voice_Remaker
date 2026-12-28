@@ -342,6 +342,33 @@ class TestVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(len(exports_list), 1)
                 self.assertEqual(exports_list[0]["zip_path"], str(packaged))
 
+    def test_each_client_exports_its_own_mastering_preset_and_toc(self) -> None:
+        for spec in list_export_adapters():
+            with self.subTest(adapter=spec.adapter_id), temp_dir("wvr_client_") as tmp:
+                sample = _write_csv_slice(tmp / "one.csv", 1)
+                with StudioService.init_project(
+                    tmp / "project", name="Client export", game_flavor=spec.game_flavor,
+                ) as svc:
+                    svc.apply_corpus(
+                        "voiceover_csv", sample, source_name="one",
+                        upstream_revision="v1", license_notes="Original test fixture",
+                    )
+                    svc.prepare_text(auto_approve_deterministic=True, reviewed_by="tester")
+                    svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+                    svc.assign_voices()
+                    self.assertEqual(svc.build_render_queue().created, 1)
+                    self.assertEqual(svc.run_render_queue().succeeded, 1)
+                    self.assertEqual(svc.master_succeeded_jobs()["mastered_count"], 1)
+                    self.assertEqual(svc.run_qc()["failed"], 0)
+                    svc.approve_passing_artifacts("tester")
+                    build = svc.build_export()
+                    stage = Path(build["staging_dir"])
+                    self.assertTrue((stage / spec.toc_filename).is_file())
+                    meta = json.loads((stage / "generated/manifest.json").read_text("utf-8"))
+                    self.assertEqual(meta["mastering_preset_id"], spec.required_preset_id)
+                    self.assertEqual(meta["module_name"], spec.module_name)
+                    self.assertEqual(meta["coverage"]["exported_count"], 1)
+
     def test_legacy_adapters_are_isolated(self) -> None:
         specs = {s.adapter_id: s for s in list_export_adapters()}
         self.assertEqual(

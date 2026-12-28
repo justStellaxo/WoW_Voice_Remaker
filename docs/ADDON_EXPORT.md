@@ -18,7 +18,7 @@ An export consumes only:
 - a mastering/encoding preset
 - a corpus snapshot selection
 
-It never triggers TTS implicitly. Missing audio makes validation fail or produces an explicitly partial build.
+It never triggers TTS implicitly. Missing audio makes validation fail or produces an explicitly partial build. Partial builds require at least one eligible line. A delivery mastered for a different preset counts as missing.
 
 ## Staging layout
 
@@ -61,6 +61,8 @@ The exporter fails validation when:
 - a path differs only by case
 - a path escapes the staging directory
 - a required TOC/Lua/XML file is missing
+- an entry, byte count or digest differs from the manifest
+- the manifest disagrees with the chosen adapter or the recorded build
 - the module exceeds a configured packaging limit
 
 Golden tests compare a small generated module to known-working structures from each supported player version.
@@ -70,9 +72,9 @@ Golden tests compare a small generated module to known-working structures from e
 The GUI detects candidate WoW installations but requires the user to confirm the target. Installation is performed by:
 
 1. Building and validating a staging directory.
-2. Creating a timestamped backup of an existing generated data module.
-3. Renaming the validated staging directory into place.
-4. Writing an installation receipt outside the addon directory.
+2. Preparing a copy on the target volume and a temporary receipt outside AddOns.
+3. Backing up the previous module outside AddOns and keeping it locally for rollback.
+4. Swapping the new module into place and committing the receipt. A failure during the swap or receipt commit restores the previous module.
 
 Development mode may use symlinks only when the user selects it explicitly.
 

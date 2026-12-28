@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 import shutil
+import tempfile
 import uuid
 import zipfile
 from datetime import UTC, datetime
@@ -47,30 +47,6 @@ def _assert_outside_addons_dir(candidate: Path, addons_root: Path, *, label: str
         )
 
 
-def _atomic_move_directory(src: Path, dst: Path) -> None:
-    """Move a directory into `dst` atomically when same-FS, with cross-FS fallback."""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.replace(src, dst)
-        _fsync_dir(dst.parent)
-        return
-    except OSError as exc:
-        if exc.errno not in (errno.EXDEV, errno.EACCES, errno.EPERM):
-            raise
-
-    # Cross-filesystem fallback: copy into sibling temp dir in dst.parent, then os.replace
-    tmp_sibling = dst.parent / f".wvr-move-{uuid.uuid4().hex[:12]}"
-    try:
-        shutil.copytree(src, tmp_sibling, symlinks=False)
-        os.replace(tmp_sibling, dst)
-        _fsync_dir(dst.parent)
-    except BaseException:
-        if tmp_sibling.exists():
-            shutil.rmtree(tmp_sibling, ignore_errors=True)
-        raise
-    shutil.rmtree(src, ignore_errors=True)
-
-
 def _read_staging_manifest(staging_root: Path) -> dict[str, Any]:
     manifest_path = staging_root / "generated" / "manifest.json"
     if not manifest_path.is_file():
@@ -98,6 +74,8 @@ def package_export_zip(
     """Validate a staged module and write an atomic, deterministic release ZIP archive."""
     staging_root = Path(staging_dir).resolve()
     out_zip = Path(out_zip_path).resolve()
+    if out_zip.is_relative_to(staging_root) or Path(out_zip_path).is_symlink():
+        raise SecurityError("ZIP output must be a regular path outside the staging directory")
 
     if validate:
         active_validator = validator or StagingValidator(max_package_bytes=max_package_bytes)
@@ -166,6 +144,12 @@ def install_addon_module(
     # 1. Enforce backup & receipt directories live outside Interface/AddOns
     _assert_outside_addons_dir(backup_dir_root, addons_root, label="backup_root")
     _assert_outside_addons_dir(receipt_dir_root, addons_root, label="receipt_dir")
+    _assert_outside_addons_dir(staging_root, addons_root, label="staging_dir")
+    destinations = (addons_root, backup_dir_root, receipt_dir_root)
+    if any(p.is_relative_to(staging_root) for p in destinations):
+        raise SecurityError("Installation destinations must not be inside the staging directory")
+    if Path(staging_dir).is_symlink():
+        raise SecurityError("Refusing to move a linked staging directory")
 
     # 2. Strictly validate staging directory BEFORE touching live AddOns or creating backups
     active_validator = validator or StagingValidator(max_package_bytes=max_package_bytes)
@@ -188,6 +172,12 @@ def install_addon_module(
     if not module_name or "/" in module_name or "\\" in module_name or module_name in (".", ".."):
         raise SecurityError(f"Unsafe addon module name: {module_name!r}")
 
+    if build_id is not None and build_id != manifest_data.get("build_id"):
+        raise ExportValidationError(
+            "Staging manifest belongs to a different build",
+            error_codes=("VAL_MANIFEST_MISMATCH",),
+        )
+
     addons_root.mkdir(parents=True, exist_ok=True)
     backup_dir_root.mkdir(parents=True, exist_ok=True)
     receipt_dir_root.mkdir(parents=True, exist_ok=True)
@@ -196,51 +186,14 @@ def install_addon_module(
     backup_path: Path | None = None
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
-    # 3. Backup existing addon module (if present) into timestamped folder outside AddOns
-    if target_dir.is_symlink():
-        backup_path = backup_dir_root / f"{module_name}-{stamp}-{uuid.uuid4().hex[:6]}-symlink.json"
-        backup_path.write_text(
-            json.dumps(
-                {
-                    "previous_symlink_target": os.readlink(target_dir),
-                    "backed_up_at": utc_now_iso(),
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        target_dir.unlink()
-    elif target_dir.exists():
-        backup_path = backup_dir_root / f"{module_name}-{stamp}-{uuid.uuid4().hex[:6]}"
-        _atomic_move_directory(target_dir, backup_path)
+    # Keep the original in place until the replacement and receipt are ready.
+    has_link = target_dir.is_symlink()
+    if has_link or target_dir.exists():
+        if not has_link and not target_dir.is_dir():
+            raise SecurityError("An existing addon target must be a directory or link")
+        suffix = "-symlink.json" if has_link else ""
+        backup_path = backup_dir_root / f"{module_name}-{stamp}-{uuid.uuid4().hex[:8]}{suffix}"
 
-    # 4. Atomically place validated build into target_dir (rollback backup on any error)
-    try:
-        if use_symlink:
-            os.symlink(staging_root, target_dir, target_is_directory=True)
-        elif keep_staging:
-            tmp_sibling = addons_root / f".wvr-install-{uuid.uuid4().hex[:12]}"
-            try:
-                shutil.copytree(staging_root, tmp_sibling, symlinks=False)
-                os.replace(tmp_sibling, target_dir)
-                _fsync_dir(addons_root)
-            except BaseException:
-                if tmp_sibling.exists():
-                    shutil.rmtree(tmp_sibling, ignore_errors=True)
-                raise
-        else:
-            _atomic_move_directory(staging_root, target_dir)
-    except BaseException:
-        # Attempt clean rollback of previous addon if we backed up a directory
-        if backup_path is not None and backup_path.is_dir() and not target_dir.exists():
-            try:
-                _atomic_move_directory(backup_path, target_dir)
-            except OSError:
-                pass
-        raise
-
-    # 5. Write installation receipt outside Interface/AddOns/
     receipt_id = f"rcpt-{uuid.uuid4().hex[:12]}"
     installed_at = utc_now_iso()
     receipt_path = receipt_dir_root / f"install-{module_name}-{receipt_id}.json"
@@ -267,12 +220,48 @@ def install_addon_module(
             json.dumps(receipt.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
-        os.replace(tmp_receipt, receipt_path)
-        _fsync_dir(receipt_dir_root)
-    except BaseException:
-        tmp_receipt.unlink(missing_ok=True)
-        raise
+        with tempfile.TemporaryDirectory(prefix=".wvr-install-", dir=addons_root) as work:
+            prepared = Path(work) / module_name
+            previous = Path(work) / "previous"
+            if use_symlink:
+                os.symlink(staging_root, prepared, target_is_directory=True)
+            else:
+                shutil.copytree(staging_root, prepared, symlinks=True)
 
+            if backup_path is not None:
+                if has_link:
+                    backup_path.write_text(
+                        json.dumps(
+                            {
+                                "previous_symlink_target": os.readlink(target_dir),
+                                "backed_up_at": utc_now_iso(),
+                            },
+                            indent=2,
+                        ) + "\n",
+                        encoding="utf-8",
+                    )
+                else:
+                    # Backups may live on a different volume. Preserve any nested links.
+                    shutil.copytree(target_dir, backup_path, symlinks=True)
+                os.replace(target_dir, previous)
+            try:
+                os.replace(prepared, target_dir)
+                try:
+                    os.replace(tmp_receipt, receipt_path)
+                except BaseException:
+                    os.replace(target_dir, prepared)
+                    raise
+            except BaseException:
+                if backup_path is not None:
+                    os.replace(previous, target_dir)
+                raise
+            _fsync_dir(addons_root)
+            _fsync_dir(receipt_dir_root)
+    finally:
+        tmp_receipt.unlink(missing_ok=True)
+
+    if not use_symlink and not keep_staging:
+        shutil.rmtree(staging_root)
     return receipt
 
 

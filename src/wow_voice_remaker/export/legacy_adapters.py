@@ -16,7 +16,7 @@ from pathlib import Path
 from wow_voice_remaker import __version__
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import ExportValidationError, GameFlavor, sha256_file
-from wow_voice_remaker.export.base import ExportAdapterSpec, StagingResult
+from wow_voice_remaker.export.base import ExportAdapterSpec, StagingResult, create_staging_module
 from wow_voice_remaker.export.lua_writer import (
     render_lookup_table_lua,
     render_sound_length_table_lua,
@@ -98,18 +98,16 @@ class _LegacyVoiceOverAdapterBase:
                 "or approved delivery audio",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
-        if not records and not allow_partial:
+        if not records:
             raise ExportValidationError(
                 f"Legacy export {resolved_build_id!r} found zero approved exportable utterances "
                 f"for {self._spec.game_flavor.value}/{target_locale}",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
 
-        module_dir = Path(staging_root).resolve() / resolved_build_id / self._spec.module_name
-        if module_dir.exists():
-            shutil.rmtree(module_dir)
-        (module_dir / "generated" / "sounds" / "quests").mkdir(parents=True, exist_ok=True)
-        (module_dir / "generated" / "sounds" / "gossip").mkdir(parents=True, exist_ok=True)
+        module_dir = create_staging_module(
+            staging_root, resolved_build_id, self._spec.module_name
+        )
 
         for rec in records:
             dest_audio = module_dir / rec.staged_rel_path

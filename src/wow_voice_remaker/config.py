@@ -134,6 +134,21 @@ def flavor_defaults(game_flavor: GameFlavor | str) -> tuple[str, str]:
     return _FLAVOR_DEFAULTS[flavor]
 
 
+def cpu_worker_count(max_workers: int | None = None) -> int:
+    """Budget CPU workers within process affinity and leave headroom in automatic mode."""
+    if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
+        raise ValueError("max_workers must be a positive integer")
+    if hasattr(os, "process_cpu_count"):
+        available = os.process_cpu_count() or 1
+    elif hasattr(os, "sched_getaffinity"):
+        available = len(os.sched_getaffinity(0)) or 1
+    else:
+        available = os.cpu_count() or 1
+    if max_workers is None:
+        return min(8, max(1, available - 1))
+    return min(max_workers, available)
+
+
 def build_project_config(
     *,
     name: str,

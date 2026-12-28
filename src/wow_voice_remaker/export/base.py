@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from wow_voice_remaker.database import ProjectDatabase
-from wow_voice_remaker.domain import GameFlavor
+from wow_voice_remaker.domain import ExportValidationError, GameFlavor, SecurityError
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
+
+
+def create_staging_module(root: Path, build_id: str, module_name: str) -> Path:
+    """Reserve a new build directory without deleting or following existing content."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}", build_id):
+        raise SecurityError("Invalid export build ID")
+    build = Path(root).resolve() / build_id
+    try:
+        build.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as exc:
+        raise ExportValidationError(
+            "Staging build directory already exists", error_codes=("VAL_BUILD_EXISTS",)
+        ) from exc
+    module = build / module_name
+    for category in ("quests", "gossip"):
+        (module / "generated" / "sounds" / category).mkdir(parents=True)
+    return module
 
 
 @dataclass(frozen=True, slots=True)

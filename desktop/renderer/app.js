@@ -880,9 +880,15 @@
     // Export & Install
     $("btn-build-export").addEventListener("click", async () => {
       try {
-        const res = await apiPost("/api/export/build", { allow_partial: true });
-        $("export-build-id").value = res.build.build_id;
-        showToast(`Built validated export ${res.build.build_id}`, "success");
+        $("export-build-id").value = "";
+        const allowPartial = $("allow-partial-export").checked;
+        $("allow-partial-export").checked = false;
+        const { build } = await apiPost("/api/export/build", { allow_partial: allowPartial });
+        $("export-build-id").value = build.build_id;
+        showToast(
+          `Exported ${build.exported_count} lines. ${build.missing_count} missing.`,
+          build.missing_count ? "warning" : "success"
+        );
         refreshExports();
       } catch (err) {
         showToast(`Export build failed: ${err.message}`, "error");
@@ -920,7 +926,7 @@
           build_id: buildId,
           addons_dir: addonsDir,
         });
-        showToast(`Installed addon module to ${res.receipt.installed_dir}`, "success");
+        showToast(`Installed addon module to ${res.receipt.installed_path}`, "success");
       } catch (err) {
         showToast(`Install failed: ${err.message}`, "error");
       }
