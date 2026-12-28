@@ -473,6 +473,27 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         ):
             main(["--output-zip", str(self.paths.root / "no-gpu.zip")])
 
+    def test_notebook_isolation_relays_heartbeats_and_returns_the_actual_archive(self) -> None:
+        request, _ = self._render_fixture(2, real_engine=True)
+        script = self.paths.root / "isolated.py"
+        archive = self.paths.root / "isolated output.zip"
+        generated = build_single_file_batch_script(request, script, isolate_python=True)
+        self.assertEqual(generated.byte_size, script.stat().st_size)
+        proc = self._run_standalone_script(script, archive, "--max-items", "1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('"event":"heartbeat"', proc.stdout)
+        summary = parse_result_json_marker(proc.stdout)
+        self.assertEqual(summary["completed_count"], 1)
+        self.assertTrue(summary["dry_run"])
+        self.assertEqual(summary["zip_bytes"], archive.stat().st_size)
+        with zipfile.ZipFile(archive) as result:
+            payload = json.loads(result.read("result.json"))
+        self.assertEqual(payload["request_id"], request.request_id)
+        self.assertEqual(payload["results"][0]["job_id"], request.items[0].job_id)
+        failure = self._run_standalone_script(script, archive, "--time-budget", "0")
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertNotIn("RESULT_JSON", failure.stdout)
+
     def test_portable_whisper_accepts_pyav_19_without_metadata_errors(self) -> None:
         try:
             import av

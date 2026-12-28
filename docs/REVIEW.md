@@ -55,6 +55,15 @@ The [Qwen runtime](https://pypi.org/project/qwen-tts/0.1.1/) used FP32 on
 the T4. VoiceDesign made the reference from text, then the 1.7B Base model
 used that reference for all three lines. No recorded voice was uploaded.
 
+To keep notebook imports out of a new batch, call
+`build_single_file_batch_script(request, output_path, isolate_python=True)`.
+The generated file starts one child interpreter and forwards its progress
+to the kernel. The time budget includes dependency setup. This option
+isolates Python imports only. Use a disposable environment for installation.
+Running the generated file with `--dry-run-synthetic --output-zip preview.zip`
+checks the transport format without loading weights. Generating the file
+does not submit a job.
+
 | Line | Duration | Render time / audio time |
 | --- | ---: | ---: |
 | Departure | 3.76 s | 2.35 |

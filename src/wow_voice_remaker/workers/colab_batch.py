@@ -1631,13 +1631,49 @@ if __name__ == "__main__":
 '''
 
 
+_NOTEBOOK_LAUNCHER = r'''#!/usr/bin/env python3
+"""Run the embedded batch with a fresh module cache and relay its progress."""
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+if __name__ == "__main__":
+    env = dict(os.environ, USE_TF="0", USE_FLAX="0", HF_HUB_DISABLE_PROGRESS_BARS="1",
+               HF_HUB_DISABLE_IMPLICIT_TOKEN="1", TOKENIZERS_PARALLELISM="false")
+    env.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "90")
+    env.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
+    with tempfile.TemporaryDirectory(prefix="speech-") as work:
+        # A notebook can execute the submitted source without creating __file__.
+        runner = Path(work) / "batch.py"
+        runner.write_text(__BATCH_SOURCE__, encoding="utf-8")
+        with subprocess.Popen(
+            [sys.executable, "-u", str(runner), *sys.argv[1:]], env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        ) as child:
+            try:
+                for line in child.stdout:
+                    print(line, end="", flush=True)
+                status = child.wait()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+            if status:
+                raise RuntimeError(f"Speech batch exited with code {status}")
+'''
+
+
 def build_single_file_batch_script(
     batch_request: BatchRequest,
     output_script_path: Path,
     *,
     max_script_bytes: int = DEFAULT_MAX_SCRIPT_BYTES,
+    isolate_python: bool = False,
 ) -> GeneratedBatchScript:
-    """Generate one portable self-contained GPU batch runner script (<= 950 KB)."""
+    """Generate a self-contained runner, optionally isolated from notebook imports."""
     if max_script_bytes < 10_000:
         raise ValueError(f"max_script_bytes must be >= 10000, got {max_script_bytes}")
 
@@ -1655,6 +1691,9 @@ def build_single_file_batch_script(
     )
     try:
         ast.parse(script_source)
+        if isolate_python:
+            script_source = _NOTEBOOK_LAUNCHER.replace("__BATCH_SOURCE__", repr(script_source))
+            ast.parse(script_source)
     except SyntaxError as exc:  # pragma: no cover - guarded by unit tests
         raise RuntimeError(f"Generated batch script has invalid Python syntax: {exc}") from exc
 
