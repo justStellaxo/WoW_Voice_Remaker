@@ -899,7 +899,7 @@ class RenderQueueManager:
         mismatched: set[str] = set()
         identity: tuple[str, str] | None = None
         paused = False
-        staging_dir = self.artifact_store.data_dir / "cache"
+        staging_dir = self.artifact_store.resolve_path("cache")
         staging_dir.mkdir(parents=True, exist_ok=True)
         pending: dict[Future[SynthesisResult], tuple[TTSProvider, dict[str, Any], Path]] = {}
 

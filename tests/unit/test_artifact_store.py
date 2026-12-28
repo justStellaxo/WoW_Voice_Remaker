@@ -126,6 +126,35 @@ class TestArtifactStore(unittest.TestCase):
         with self.assertRaises(SecurityError):
             self.store.resolve_path("raw/escape.txt")
 
+    def test_writes_and_cleanup_refuse_linked_directories(self) -> None:
+        outside = self.root / "other-project"
+        outside.mkdir()
+        source = outside / "original.wav"
+        source.write_bytes(b"untouched")
+        self.data_dir.mkdir(exist_ok=True)
+        try:
+            (self.data_dir / "masters").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("Directory symlinks unavailable")
+        with self.assertRaises(SecurityError):
+            self.store.store_bytes("masters", b"sample", "wav")
+        with self.assertRaises(SecurityError):
+            self.store.store_file("masters", source)
+        with self.assertRaises(SecurityError):
+            self.store.cleanup_orphans("masters", set())
+        self.assertEqual(list(outside.iterdir()), [source])
+        self.assertEqual(source.read_bytes(), b"untouched")
+
+    def test_cleanup_only_removes_files_owned_by_store(self) -> None:
+        orphan = self.store.store_bytes("references", b"unused", "wav")
+        note = orphan.abs_path.parent / "review.txt"
+        source = self.data_dir / "references" / "original.wav"
+        note.write_bytes(b"notes")
+        source.write_bytes(b"reference")
+        self.assertEqual(self.store.cleanup_orphans("references", set()), [orphan.rel_path])
+        self.assertEqual(note.read_bytes(), b"notes")
+        self.assertEqual(source.read_bytes(), b"reference")
+
     def test_cleanup_orphans_removes_unreferenced_and_tmp_files(self) -> None:
         keep = self.store.store_bytes("masters", b"keep-this-master", "wav")
         orphan = self.store.store_bytes("masters", b"orphan-master", "wav")

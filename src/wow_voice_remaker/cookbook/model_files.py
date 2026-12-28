@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from wow_voice_remaker.domain import ModelRecipe, SecurityError, sha256_file
+from wow_voice_remaker.security.paths import is_link, portable_name
 
 WEIGHT_EXTENSIONS = frozenset({".safetensors", ".bin", ".gguf", ".onnx"})
 RECEIPT_NAME = "provision_receipt.json"
@@ -20,14 +21,10 @@ def model_file_path(root: Path, relative: str) -> Path:
         raise SecurityError("A model file path is required")
     current = root
     for part in relative.split("/"):
-        if (
-            not part or part.endswith((".", " "))
-            or any(c in part for c in '\\:\x00*?"<>|')
-            or re.fullmatch(r"(?i)(?:aux|con|nul|prn|com[1-9]|lpt[1-9])(?:\..*)?", part)
-        ):
+        if not portable_name(part):
             raise SecurityError(f"Invalid model path component: {part!r}")
         current /= part
-        if current.is_symlink() or (hasattr(current, "is_junction") and current.is_junction()):
+        if is_link(current):
             raise SecurityError(f"Refusing to use a linked model path: {relative!r}")
     if not current.resolve().is_relative_to(root.resolve()):
         raise SecurityError("Model file path is outside the install directory")

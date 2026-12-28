@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path, PureWindowsPath
 
 from wow_voice_remaker.domain import ArchiveSecurityError
+from wow_voice_remaker.security.paths import is_link, portable_name
 
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _STREAM_CHUNK_SIZE = 64 * 1024
@@ -44,10 +45,8 @@ def _validate_member_path(
             raise ArchiveSecurityError(f"Path traversal '..' rejected in archive: {raw_name!r}")
         if part in ("", "."):
             continue
-        if _WIN_DRIVE_RE.match(part):
-            raise ArchiveSecurityError(
-                f"Windows drive segment rejected in archive: {raw_name!r}"
-            )
+        if not portable_name(part):
+            raise ArchiveSecurityError(f"Nonportable archive member name: {raw_name!r}")
         clean_parts.append(part)
 
     if not clean_parts:
@@ -71,10 +70,32 @@ def _assert_no_symlink_ancestors(target: Path, dest_root: Path) -> None:
     cursor = dest_root
     for part in rel.parts:
         cursor = cursor / part
-        if cursor.is_symlink():
+        if is_link(cursor):
             raise ArchiveSecurityError(
                 f"Refusing to traverse symlink inside destination directory: {cursor}"
             )
+
+
+def _reserve_member(
+    target: Path,
+    root: Path,
+    is_dir: bool,
+    planned: dict[str, tuple[Path, bool]],
+) -> None:
+    """Reject collisions for the entire archive before opening any output files."""
+    _assert_no_symlink_ancestors(target, root)
+    relative = target.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current /= part
+        directory = current != target or is_dir
+        key = current.relative_to(root).as_posix().casefold()
+        existing = planned.get(key)
+        if existing is not None and (not directory or existing != (current, True)):
+            raise ArchiveSecurityError(f"Conflicting archive member: {relative}")
+        if current.exists() and not (directory and current.is_dir()):
+            raise ArchiveSecurityError(f"Refusing to overwrite an existing path: {relative}")
+        planned[key] = (current, directory)
 
 
 def _check_zip_member_type(info: zipfile.ZipInfo) -> None:
@@ -129,6 +150,7 @@ def extract_zip_safely(
         dir_count = 0
         declared_bytes = 0
         max_dirs = max_files * 4 + 100
+        planned: dict[str, tuple[Path, bool]] = {}
 
         for info in infos:
             _check_zip_member_type(info)
@@ -157,6 +179,7 @@ def extract_zip_safely(
                         f"Archive exceeds maximum uncompressed size ({max_uncompressed_bytes} B)"
                     )
 
+            _reserve_member(target, dest_root, is_dir, planned)
             validated_plan.append((info, target, is_dir))
 
         extracted_files: list[Path] = []
@@ -173,7 +196,7 @@ def extract_zip_safely(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _assert_no_symlink_ancestors(target, dest_root)
 
-                with zf.open(info, mode="r") as src, target.open("wb") as dst:
+                with zf.open(info, mode="r") as src, target.open("xb") as dst:
                     extracted_files.append(target)
                     while chunk := src.read(_STREAM_CHUNK_SIZE):
                         actual_bytes += len(chunk)
@@ -183,6 +206,9 @@ def extract_zip_safely(
                                 f"({max_uncompressed_bytes} B)"
                             )
                         dst.write(chunk)
+        except (tarfile.TarError, zipfile.BadZipFile, EOFError) as exc:
+            _cleanup_created_files(extracted_files)
+            raise ArchiveSecurityError("Archive content is truncated or corrupt") from exc
         except BaseException:
             _cleanup_created_files(extracted_files)
             raise
@@ -210,14 +236,14 @@ def extract_tar_safely(
         raise ArchiveSecurityError(f"Invalid or corrupted TAR archive: {archive}") from exc
 
     with tf:
-        members = tf.getmembers()
         validated_plan: list[tuple[tarfile.TarInfo, Path, bool]] = []
         file_count = 0
         dir_count = 0
         declared_bytes = 0
         max_dirs = max_files * 4 + 100
+        planned: dict[str, tuple[Path, bool]] = {}
 
-        for member in members:
+        for member in tf:
             if member.issym():
                 raise ArchiveSecurityError(
                     f"Symlink entry rejected in TAR archive: {member.name!r}"
@@ -260,6 +286,7 @@ def extract_tar_safely(
                         f"Archive exceeds maximum uncompressed size ({max_uncompressed_bytes} B)"
                     )
 
+            _reserve_member(target, dest_root, is_dir, planned)
             validated_plan.append((member, target, is_dir))
 
         extracted_files: list[Path] = []
@@ -281,7 +308,7 @@ def extract_tar_safely(
                     raise ArchiveSecurityError(
                         f"Unable to read regular TAR member stream: {member.name!r}"
                     )
-                with src, target.open("wb") as dst:
+                with src, target.open("xb") as dst:
                     extracted_files.append(target)
                     while chunk := src.read(_STREAM_CHUNK_SIZE):
                         actual_bytes += len(chunk)
@@ -291,6 +318,9 @@ def extract_tar_safely(
                                 f"({max_uncompressed_bytes} B)"
                             )
                         dst.write(chunk)
+        except (tarfile.TarError, zipfile.BadZipFile, EOFError) as exc:
+            _cleanup_created_files(extracted_files)
+            raise ArchiveSecurityError("Archive content is truncated or corrupt") from exc
         except BaseException:
             _cleanup_created_files(extracted_files)
             raise

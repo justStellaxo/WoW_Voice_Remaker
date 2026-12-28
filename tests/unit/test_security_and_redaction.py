@@ -85,6 +85,43 @@ class TestArchiveSecurity(unittest.TestCase):
         self.assertEqual(len(tar_files), 1)
         self.assertEqual((out_tar / "corpus/data.csv").read_bytes(), b"ok")
 
+    def test_extraction_never_overwrites_existing_files(self) -> None:
+        entries = [("new.txt", b"new"), ("existing.txt", b"replacement")]
+        archives = [
+            (extract_zip_safely, self._make_zip("files.zip", entries)),
+            (extract_tar_safely, self._make_tar(
+                "files.tar.gz", [(tarfile.TarInfo(key), value) for key, value in entries]
+            )),
+        ]
+        for extract, archive in archives:
+            with self.subTest(archive=archive):
+                dest = self.root / f"{archive.name}_dest"
+                dest.mkdir()
+                previous = dest / "existing.txt"
+                previous.write_bytes(b"original")
+                with self.assertRaises(ArchiveSecurityError):
+                    extract(archive, dest)
+                self.assertEqual(previous.read_bytes(), b"original")
+                self.assertEqual(list(dest.iterdir()), [previous])
+
+    def test_extraction_rejects_nonportable_and_conflicting_names(self) -> None:
+        for index, paths in enumerate((
+            ("VOICE.wav", "voice.wav"), ("file", "file/child"),
+            ("folder/file", "folder/./file"), ("notes:extra",),
+            ("NUL.txt",), ("data./name.txt",),
+        )):
+            entries = [(key, b"example") for key in paths]
+            zpath = self._make_zip(f"alias{index}.zip", entries)
+            tpath = self._make_tar(
+                f"alias{index}.tar.gz", [(tarfile.TarInfo(k), v) for k, v in entries]
+            )
+            for extract, archive in ((extract_zip_safely, zpath), (extract_tar_safely, tpath)):
+                with self.subTest(archive=archive):
+                    dest = self.root / f"{archive.name}_dest"
+                    with self.assertRaises(ArchiveSecurityError):
+                        extract(archive, dest)
+                    self.assertFalse(list(dest.rglob("*")))
+
     def test_zip_rejects_traversal_absolute_windows_and_unc_paths(self) -> None:
         bad_names = [
             "../evil.txt",

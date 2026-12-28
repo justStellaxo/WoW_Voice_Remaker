@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 from wow_voice_remaker.domain import SecurityError, sha256_bytes, sha256_file
+from wow_voice_remaker.security.paths import is_link, portable_name
 
 VALID_ARTIFACT_KINDS: frozenset[str] = frozenset(
     {"masters", "delivery", "references", "cache", "raw"}
@@ -78,10 +79,10 @@ class ArtifactStore:
         digest = sha256_bytes(data)
         byte_size = len(data)
 
-        shard_dir = self.data_dir / valid_kind / digest[:2]
+        shard_dir = self.resolve_path(f"{valid_kind}/{digest[:2]}")
         shard_dir.mkdir(parents=True, exist_ok=True)
         rel_path = f"{valid_kind}/{digest[:2]}/{digest}.{norm_ext}"
-        final_path = shard_dir / f"{digest}.{norm_ext}"
+        final_path = self.resolve_path(rel_path)
 
         if (
             final_path.is_file()
@@ -100,7 +101,7 @@ class ArtifactStore:
 
         tmp_path = shard_dir / f".tmp-{uuid.uuid4().hex}"
         try:
-            with tmp_path.open("wb") as handle:
+            with tmp_path.open("xb") as handle:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -135,14 +136,14 @@ class ArtifactStore:
         raw_ext = ext if ext is not None else source.suffix
         norm_ext = self._normalize_ext(raw_ext)
 
-        kind_dir = self.data_dir / valid_kind
+        kind_dir = self.resolve_path(valid_kind)
         kind_dir.mkdir(parents=True, exist_ok=True)
         tmp_path = kind_dir / f".tmp-{uuid.uuid4().hex}"
 
         hasher = hashlib.sha256()
         byte_size = 0
         try:
-            with source.open("rb") as src_handle, tmp_path.open("wb") as dst_handle:
+            with source.open("rb") as src_handle, tmp_path.open("xb") as dst_handle:
                 while chunk := src_handle.read(_CHUNK_SIZE):
                     hasher.update(chunk)
                     dst_handle.write(chunk)
@@ -151,10 +152,10 @@ class ArtifactStore:
                 os.fsync(dst_handle.fileno())
 
             digest = hasher.hexdigest()
-            shard_dir = kind_dir / digest[:2]
+            shard_dir = self.resolve_path(f"{valid_kind}/{digest[:2]}")
             shard_dir.mkdir(parents=True, exist_ok=True)
             rel_path = f"{valid_kind}/{digest[:2]}/{digest}.{norm_ext}"
-            final_path = shard_dir / f"{digest}.{norm_ext}"
+            final_path = self.resolve_path(rel_path)
 
             if (
                 final_path.is_file()
@@ -206,9 +207,11 @@ class ArtifactStore:
                 raise SecurityError(f"Path traversal rejected: {rel_path!r}")
             if part in ("", "."):
                 continue
-            if _WIN_DRIVE_RE.match(part):
-                raise SecurityError(f"Drive-prefixed path segment rejected: {rel_path!r}")
+            if not portable_name(part):
+                raise SecurityError(f"Nonportable artifact path rejected: {rel_path!r}")
             clean_parts.append(part)
+            if is_link(self.data_dir.joinpath(*clean_parts)):
+                raise SecurityError(f"Linked artifact path rejected: {rel_path!r}")
 
         if not clean_parts:
             raise SecurityError(f"Artifact path resolves to store root: {rel_path!r}")
@@ -231,7 +234,7 @@ class ArtifactStore:
     def cleanup_orphans(self, kind: str, referenced_rel_paths: set[str]) -> list[str]:
         """Remove unreferenced files and leftover .tmp-* files within one artifact kind."""
         valid_kind = self._validate_kind(kind)
-        kind_dir = self.data_dir / valid_kind
+        kind_dir = self.resolve_path(valid_kind)
         if not kind_dir.exists():
             return []
 
@@ -245,19 +248,29 @@ class ArtifactStore:
             normalized_refs.add(norm)
         removed: list[str] = []
 
-        for current_root, _dirs, files in os.walk(kind_dir, topdown=False, followlinks=False):
-            root_path = Path(current_root)
-            for filename in files:
-                file_path = root_path / filename
-                rel = file_path.relative_to(self.data_dir).as_posix()
-                if filename.startswith(".tmp-") or rel not in normalized_refs:
-                    file_path.unlink(missing_ok=True)
+        # The store owns only its sharded digests and temporary files.
+        # Imported references and notes can live alongside them.
+        folders = [kind_dir]
+        folders.extend(
+            path for path in kind_dir.iterdir()
+            if re.fullmatch(r"[a-f0-9]{2}", path.name) and not is_link(path) and path.is_dir()
+        )
+        for folder in folders:
+            for path in folder.iterdir():
+                if is_link(path) or not path.is_file():
+                    continue
+                rel = path.relative_to(self.data_dir).as_posix()
+                digest, _, ext = path.name.partition(".")
+                owned = (
+                    folder != kind_dir and digest.startswith(folder.name)
+                    and re.fullmatch(r"[a-f0-9]{64}", digest) and _EXT_RE.fullmatch(ext)
+                )
+                if path.name.startswith(".tmp-") or (owned and rel not in normalized_refs):
+                    path.unlink(missing_ok=True)
                     removed.append(rel)
-
-            if root_path != kind_dir:
+            if folder != kind_dir:
                 try:
-                    if not any(root_path.iterdir()):
-                        root_path.rmdir()
+                    folder.rmdir()
                 except OSError:
                     pass
 

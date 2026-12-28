@@ -114,3 +114,12 @@ replacing a model. Partial presets and external runtime instructions do
 not activate a stack. Eleven isolated tests use synthetic bytes, including
 a resumed transfer and a changed file of the same size. This review did
 not download model weights or contact a model hosting service.
+
+## Local files and archives
+
+The original ZIP and TAR extractors overwrote existing files. Artifact cleanup
+also removed untracked reference files and notes. Extraction now checks the
+complete destination list for conflicting names and existing files, and opens
+each new file exclusively. Store writes and cleanup reject linked directories.
+Cleanup is scoped to the store's digest layout and temporary files.
+The archive, storage, model file, queue and batch tests pass together (53 tests).
