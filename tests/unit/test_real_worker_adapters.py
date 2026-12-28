@@ -23,6 +23,7 @@ from wow_voice_remaker.providers.contracts import (
     ExtractPromptRequest,
     SynthesisRequest,
 )
+from wow_voice_remaker.qc.text_qc import TextQCAnalyzer
 from wow_voice_remaker.workers.gpu_probe import MockGpuProbe
 from wow_voice_remaker.workers.protocol import (
     E_CUDA_OOM,
@@ -915,11 +916,30 @@ class TestWorkerSupervisorRealSubprocessProtocol(unittest.TestCase):
 
 
 class TestFasterWhisperASRProvider(unittest.TestCase):
+    def test_qc_uses_only_installed_audio_model_and_withholds_expected_answer(self) -> None:
+        model = _MockWhisperModel()
+
+        def create(name: str, *, device: str, compute_type: str, local_files_only: bool):
+            self.assertEqual(name, "dropbox-dash/faster-whisper-large-v3-turbo")
+            self.assertTrue(local_files_only)
+            return model
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(sys.modules, {"faster_whisper": types.SimpleNamespace(WhisperModel=create)}),
+            FasterWhisperASRProvider() as asr,
+        ):
+            wav = Path(tmp) / "test.wav"
+            _write_test_wav(wav, 16000, 0.3)
+            report = TextQCAnalyzer(asr).analyze(wav, "Totally different words.")
+            self.assertIsNone(model.calls[0]["initial_prompt"])
+            self.assertGreater(report.wer, 0)
+
     def test_lazy_load_transcribe_segments_confidence_and_unload(self) -> None:
         created_models: list[_MockWhisperModel] = []
 
         def _factory(model_id: str, *, device: str, compute_type: str) -> _MockWhisperModel:
-            self.assertEqual(model_id, "Systran/faster-whisper-large-v3-turbo")
+            self.assertEqual(model_id, "dropbox-dash/faster-whisper-large-v3-turbo")
             self.assertEqual(device, "cuda")
             self.assertEqual(compute_type, "float16")
             m = _MockWhisperModel()
@@ -944,7 +964,7 @@ class TestFasterWhisperASRProvider(unittest.TestCase):
             self.assertEqual(len(created_models), 1)
             self.assertEqual(transcript.text, "Greetings, traveler. Watch the eastern ridge.")
             self.assertEqual(transcript.locale, "enUS")
-            self.assertEqual(transcript.model_id, "Systran/faster-whisper-large-v3-turbo")
+            self.assertEqual(transcript.model_id, "dropbox-dash/faster-whisper-large-v3-turbo")
             self.assertEqual(len(transcript.segments), 2)
             self.assertEqual(transcript.segments[0]["start_ms"], 0)
             self.assertEqual(transcript.segments[0]["end_ms"], 1250)
@@ -1047,6 +1067,8 @@ class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
         class _FakeQwenModel:
             @classmethod
             def from_pretrained(cls, ckpt: str, **_kw: Any) -> _FakeQwenModel:
+                if _kw.get("local_files_only") is not True:
+                    raise AssertionError("Qwen should use the existing weights")
                 loaded_checkpoints.append(ckpt)
                 return cls()
 
@@ -1063,7 +1085,11 @@ class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
             tts_model = types.SimpleNamespace(sample_rate=48000)
 
             @classmethod
-            def from_pretrained(cls, ckpt: str) -> _FakeVoxModel:
+            def from_pretrained(
+                cls, ckpt: str, *, device: str, load_denoiser: bool, local_files_only: bool
+            ) -> _FakeVoxModel:
+                if device != "cuda:0" or load_denoiser or not local_files_only:
+                    raise AssertionError("Unexpected device or auxiliary model download")
                 loaded_checkpoints.append(ckpt)
                 return cls()
 

@@ -197,7 +197,9 @@ class VoxCPM2Backend:
             ) from exc
 
         _ = torch
-        self._model = VoxCPM.from_pretrained(self.checkpoint)
+        self._model = VoxCPM.from_pretrained(
+            self.checkpoint, device=self.device, load_denoiser=False, local_files_only=True,
+        )
         return self._model
 
     def _sample_rate(self, model: Any) -> int:

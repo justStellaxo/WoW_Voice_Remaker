@@ -710,7 +710,7 @@
       "default_tier": "alternative",
       "upstream_project": "faster-whisper (SYSTRAN)",
       "upstream_repo": "https://github.com/SYSTRAN/faster-whisper",
-      "model_identifier": "Systran/faster-whisper-large-v3-turbo",
+      "model_identifier": "dropbox-dash/faster-whisper-large-v3-turbo",
       "license_id": "MIT",
       "license_url": "https://opensource.org/licenses/MIT",
       "commercial_allowed": true,

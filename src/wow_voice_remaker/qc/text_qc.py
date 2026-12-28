@@ -405,10 +405,11 @@ class TextQCAnalyzer:
                 skipped=True,
             )
 
+        # A real recognition pass must be independent of the script under test.
+        # Only deterministic simulators need the expected text as input.
+        simulate = getattr(self.asr_provider, "requires_reference_for_simulation", False) is True
         transcript = self.asr_provider.transcribe(
-            Path(audio_path),
-            locale,
-            reference_text_hint=reference_text,
+            Path(audio_path), locale, reference_text_hint=reference_text if simulate else None,
         )
         return self.analyze_transcript(
             reference_text,

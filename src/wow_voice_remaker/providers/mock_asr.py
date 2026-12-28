@@ -36,6 +36,8 @@ def _corrupt_token(token: str) -> str:
 class MockASRProvider:
     """Deterministic ASRProvider supporting configurable QC test scenarios."""
 
+    requires_reference_for_simulation = True
+
     def __init__(
         self,
         *,

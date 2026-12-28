@@ -481,7 +481,7 @@ class TestHuggingFaceProvisioner(unittest.TestCase):
             "inclusionAI/Ming-3.0-tts-0.5B": {
                 "config.json": b'{"tts":"ming"}', "model.safetensors": b"mock",
             },
-            "Systran/faster-whisper-large-v3-turbo": {
+            "dropbox-dash/faster-whisper-large-v3-turbo": {
                 "config.json": b'{"asr":"whisper"}', "model.bin": b"mock",
             },
         }
@@ -532,7 +532,7 @@ class TestStudioAPIServer(unittest.TestCase):
                 "config.json": b'{"model":"ming"}',
                 "model.safetensors": b"MOCK_MODEL_BYTES" * 128,
             },
-            "Systran/faster-whisper-large-v3-turbo": {
+            "dropbox-dash/faster-whisper-large-v3-turbo": {
                 "config.json": b'{"model":"whisper"}', "model.bin": b"mock",
             },
         }

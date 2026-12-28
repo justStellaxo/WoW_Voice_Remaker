@@ -252,6 +252,7 @@ class Qwen3TTSBackend:
         return Qwen3TTSModel.from_pretrained(
             checkpoint,
             device_map=self.device,
+            local_files_only=True,
             dtype=torch_dtype,
         )
 
@@ -479,7 +480,7 @@ class Qwen3TTSWorker(BaseStdioWorker):
         *,
         worker_id: str | None = None,
         engine_id: str = QWEN3_ENGINE_ID,
-        model_revision: str = QWEN3_BASE_CHECKPOINT,
+        model_revision: str | None = None,
         base_checkpoint: str = QWEN3_BASE_CHECKPOINT,
         voicedesign_checkpoint: str = QWEN3_VOICEDESIGN_CHECKPOINT,
         device: str = "cuda:0",
@@ -494,7 +495,7 @@ class Qwen3TTSWorker(BaseStdioWorker):
         super().__init__(
             worker_id=resolved_worker_id,
             engine_id=engine_id,
-            model_revision=model_revision,
+            model_revision=model_revision or base_checkpoint,
             device=device,
             dtype=dtype,
             stdin=stdin,
@@ -797,7 +798,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=str,
         default=QWEN3_VOICEDESIGN_CHECKPOINT,
     )
-    parser.add_argument("--model-revision", type=str, default=QWEN3_BASE_CHECKPOINT)
+    parser.add_argument("--model-revision", type=str, default=None)
     parser.add_argument("--device", type=str, default="cuda:0")
     parser.add_argument("--dtype", type=str, default="bfloat16")
     return parser

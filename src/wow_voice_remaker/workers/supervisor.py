@@ -175,6 +175,10 @@ class WorkerSupervisor:
         child_env = {
             k: v for k, v in os.environ.items() if not k.upper().startswith("WOW_VR_SECRET_")
         }
+        # Local workers consume installed weights. Downloads are a separate,
+        # explicit step in the studio, including auxiliary model components.
+        child_env["HF_HUB_OFFLINE"] = "1"
+        child_env["TRANSFORMERS_OFFLINE"] = "1"
         if self._env:
             child_env.update(self._env)
         child_env.setdefault("PYTHONUNBUFFERED", "1")

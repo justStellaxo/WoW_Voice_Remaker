@@ -50,7 +50,7 @@ DEFAULT_MAX_ZIP_BYTES: int = 62_914_560  # 60 MiB
 DEFAULT_TIME_BUDGET_S: int = 900
 DEFAULT_SAVE_MARGIN_S: int = 120
 DEFAULT_HEARTBEAT_INTERVAL_S: int = 60
-DEFAULT_ASR_MODEL: str = "Systran/faster-whisper-large-v3-turbo"
+DEFAULT_ASR_MODEL: str = "dropbox-dash/faster-whisper-large-v3-turbo"
 RESULT_JSON_MARKER: str = "RESULT_JSON"
 
 SUPPORTED_BATCH_TASKS: tuple[str, ...] = (
@@ -1019,7 +1019,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--max-items must be non-negative")
     save_margin_s = float(inp.get("save_margin_s", 120))
     run_asr = bool(inp.get("run_asr_check", False))
-    asr_model = str(inp.get("asr_model", "Systran/faster-whisper-large-v3-turbo"))
+    asr_model = str(inp["asr_model"])
     hb_interval = float(
         args.heartbeat_interval
         if args.heartbeat_interval is not None
@@ -1324,7 +1324,9 @@ def main(argv: list[str] | None = None) -> int:
             device_label = "cuda:0" if torch.cuda.is_available() else "cpu"
             model_revision = "openbmb/VoxCPM2"
             heartbeat.emit("model_load:voxcpm2")
-            model = VoxCPM.from_pretrained("openbmb/VoxCPM2")
+            model = VoxCPM.from_pretrained(
+                "openbmb/VoxCPM2", device=device_label, load_denoiser=False,
+            )
             sr_hz = int(getattr(getattr(model, "tts_model", None), "sample_rate", 48000))
             try:
                 _record_vram()

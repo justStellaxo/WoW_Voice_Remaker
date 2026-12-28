@@ -45,6 +45,8 @@ class TestPrivateSettings(unittest.TestCase):
             child = supervisor._build_env()
             self.assertNotIn(private, child)
             self.assertEqual(child["DEMO_OK"], "yes")
+            self.assertEqual(child["HF_HUB_OFFLINE"], "1")
+            self.assertEqual(child["TRANSFORMERS_OFFLINE"], "1")
 
     def test_redact_after_formatting_and_on_exception(self) -> None:
         redactor = LogRedactor(secrets=("synthetic-placeholder",))

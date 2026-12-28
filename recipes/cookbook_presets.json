@@ -50,6 +50,7 @@
       "worker_packages": [
         "torch>=2.5",
         "transformers>=4.49",
+        "voxcpm",
         "safetensors>=0.4",
         "soundfile>=0.12",
         "faster-whisper>=1.1"

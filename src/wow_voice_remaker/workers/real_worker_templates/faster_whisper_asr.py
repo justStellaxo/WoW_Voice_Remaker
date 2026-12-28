@@ -18,7 +18,7 @@ from wow_voice_remaker.providers.contracts import ASRTranscript
 from wow_voice_remaker.workers.protocol import E_CUDA_OOM
 
 FASTER_WHISPER_DEFAULT_PROVIDER_ID: str = "faster-whisper-large-v3-turbo"
-FASTER_WHISPER_DEFAULT_MODEL_ID: str = "Systran/faster-whisper-large-v3-turbo"
+FASTER_WHISPER_DEFAULT_MODEL_ID: str = "dropbox-dash/faster-whisper-large-v3-turbo"
 
 _LOCALE_TO_WHISPER_LANG: dict[str, str] = {
     "enus": "en",
@@ -188,6 +188,7 @@ class FasterWhisperBackend:
             self.model_id,
             device=self.device,
             compute_type=self.compute_type,
+            local_files_only=True,
         )
         return self._model
 

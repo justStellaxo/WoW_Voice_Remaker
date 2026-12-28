@@ -182,3 +182,15 @@ The local and portable adapters now share those interfaces. Model-free tests
 exercise both with strict stand-ins, including German reference cloning and
 two full script runs. See [the runtime requirements](MODELS.md#ming-reference-environments).
 Hardware compatibility, latency and pronunciation remain unmeasured.
+
+For speech recognition, the catalog and adapters now use the published
+[Whisper Large V3 Turbo conversion](https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo).
+Previously, QC supplied the full expected answer as the decoder prompt.
+Only the simulator now gets that input. A test records the actual decoder
+arguments and verifies the difference in a deliberately mismatched sentence.
+
+Managed local workers default to offline mode. VoxCPM2 receives the selected
+device and skips a separate denoiser download. The checks use stand-ins for
+[the VoxCPM loader](https://github.com/OpenBMB/VoxCPM/blob/main/src/voxcpm/core.py),
+Qwen and [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py).
+Download receipts for the old ASR model identifier need a fresh installation.
