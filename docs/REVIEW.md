@@ -156,3 +156,13 @@ request. The runner stops before loading models if no work or time remains,
 checks the deadline between items and preserves completed audio if optional
 ASR fails. This is a soft stop between calls. It cannot interrupt a model
 operation already in progress. Temporary output paths are unique to each run.
+
+## Model worker audio
+
+In all three original adapters, a PCM integer of 1 became 32,767 and a float
+of 1.01 became 1. The adapters and generated runner now apply one unit
+convention per buffer, clip normalized peaks and reject empty, non-finite
+and ambiguous multichannel input. The queue checks the last frame, SHA-256,
+duration, channel count and sample rate against the actual WAV before storage.
+The worker, batch and queue test group passed 41 cases, including new checks
+for truncated masters and incorrect provider metadata.

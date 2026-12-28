@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import inspect
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from wow_voice_remaker.audio.mastering import FFmpegTools, decode_to_wav, probe_audio
+from wow_voice_remaker.audio.worker_wav import to_pcm16
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
@@ -736,29 +738,7 @@ def ensure_packages(specs: list[tuple[str, str]]) -> None:
         )
 
 
-def to_pcm16(raw_samples: Any) -> array.array:
-    obj = raw_samples
-    if hasattr(obj, "detach") and callable(obj.detach):
-        obj = obj.detach()
-    if hasattr(obj, "cpu") and callable(obj.cpu):
-        obj = obj.cpu()
-    if hasattr(obj, "float") and callable(obj.float) and not isinstance(obj, float):
-        obj = obj.float()
-    if hasattr(obj, "tolist") and callable(obj.tolist):
-        obj = obj.tolist()
-    while isinstance(obj, list) and obj and isinstance(obj[0], list):
-        obj = obj[0]
-    if isinstance(obj, array.array) and obj.typecode == "h":
-        return obj
-    pcm = array.array("h")
-    for val in obj:
-        fv = float(val)
-        if not math.isfinite(fv):
-            fv = 0.0
-        scaled = int(round(fv * 32767.0)) if -1.0 <= fv <= 1.0 else int(round(fv))
-        pcm.append(max(-32768, min(32767, scaled)))
-    return pcm
-
+__PCM_CONVERSION__
 
 def write_wav_pcm16(path: Path, samples: Any, sample_rate_hz: int) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1656,6 +1636,7 @@ def build_single_file_batch_script(
     wrapped_b64 = "\n".join(textwrap.wrap(encoded_b64, width=88))
 
     script_source = _BATCH_RUNNER_TEMPLATE.replace("__PAYLOAD_ZLIB_B64__", wrapped_b64)
+    script_source = script_source.replace("__PCM_CONVERSION__", inspect.getsource(to_pcm16))
     try:
         ast.parse(script_source)
     except SyntaxError as exc:  # pragma: no cover - guarded by unit tests

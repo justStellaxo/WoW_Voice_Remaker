@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -222,6 +223,26 @@ class TestRenderQueue(unittest.TestCase):
         }
         params.update(overrides)
         return self.queue.build_queue(self.project_id, **params)
+
+    def test_worker_must_supply_an_intact_master_with_matching_metadata(self) -> None:
+        for i in range(3):
+            self._add_utterance(f"u{i}", f"Spoken line {i}.")
+        self._build_default()
+        synth = SyntheticTTSProvider()
+
+        def misreport(request: SynthesisRequest, number: int) -> SynthesisResult:
+            result = synth.synthesize(request)
+            if number == 1:
+                return replace(result, sha256="0" * 64)
+            if number == 2:
+                return replace(result, sample_rate_hz=result.sample_rate_hz + 1)
+            request.output_wav_path.write_bytes(request.output_wav_path.read_bytes()[:-4])
+            return result
+
+        report = self.queue.run_batch(self.project_id, _ScriptedTTSProvider(misreport))
+        self.assertEqual((report.succeeded, report.failed), (0, 3))
+        self.assertFalse(self.db.fetchall("SELECT * FROM artifact"))
+        self.assertFalse(list((self.paths.data_dir / "masters").rglob("*.wav")))
 
     def test_same_line_needs_distinct_jobs_but_only_one_master(self) -> None:
         rev_ids = {self._add_utterance(f"u{i}", "Welcome, friend.") for i in range(5)}

@@ -7,20 +7,17 @@ inside `Ming3TTSBackend` only when invoked inside an isolated GPU worker venv.
 from __future__ import annotations
 
 import argparse
-import array
 import gc
-import math
 import os
 import random
 import sys
 import threading
 import time
-import uuid
-import wave
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, TextIO, runtime_checkable
 
-from wow_voice_remaker.domain import CapabilitySet, DeliveryPlan, WorkerError, sha256_file
+from wow_voice_remaker.audio.worker_wav import inspect_wav_file, write_wav_atomic
+from wow_voice_remaker.domain import CapabilitySet, DeliveryPlan, WorkerError
 from wow_voice_remaker.workers.gpu_probe import GpuProbe, NvidiaSmiGpuProbe
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
@@ -169,60 +166,6 @@ def _set_seed(seed: int) -> None:
             pass
 
 
-def _to_pcm16_samples(raw_samples: Any) -> array.array:
-    obj = raw_samples
-    if hasattr(obj, "detach") and callable(obj.detach):
-        obj = obj.detach()
-    if hasattr(obj, "cpu") and callable(obj.cpu):
-        obj = obj.cpu()
-    if hasattr(obj, "float") and callable(obj.float) and not isinstance(obj, float):
-        obj = obj.float()
-    if hasattr(obj, "tolist") and callable(obj.tolist):
-        obj = obj.tolist()
-    while isinstance(obj, list) and obj and isinstance(obj[0], list):
-        obj = obj[0]
-    if isinstance(obj, array.array) and obj.typecode == "h":
-        return obj
-    pcm = array.array("h")
-    for val in obj:
-        fval = float(val)
-        if not math.isfinite(fval):
-            fval = 0.0
-        scaled = int(round(fval * 32767.0)) if -1.0 <= fval <= 1.0 else int(round(fval))
-        pcm.append(max(-32768, min(32767, scaled)))
-    return pcm
-
-
-def _write_wav_atomic(path: Path, samples: Any, sample_rate_hz: int) -> tuple[str, int, int, int]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pcm = _to_pcm16_samples(samples)
-    if sys.byteorder == "big":
-        pcm = array.array("h", pcm)
-        pcm.byteswap()
-    tmp_path = path.parent / f".tmp-{uuid.uuid4().hex}-{path.name}"
-    try:
-        with wave.open(str(tmp_path), "wb") as wav:
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(int(sample_rate_hz))
-            wav.writeframes(pcm.tobytes())
-        os.replace(tmp_path, path)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-    duration_ms = int(round((len(pcm) / float(sample_rate_hz)) * 1000.0))
-    return sha256_file(path), int(sample_rate_hz), 1, duration_ms
-
-
-def _inspect_wav_file(path: Path) -> tuple[str, int, int, int]:
-    with wave.open(str(path), "rb") as wav:
-        sr = int(wav.getframerate())
-        channels = int(wav.getnchannels())
-        nframes = int(wav.getnframes())
-    duration_ms = int(round((nframes / float(sr)) * 1000.0)) if sr > 0 else 0
-    return sha256_file(path), sr, channels, duration_ms
-
-
 @runtime_checkable
 class Ming3TTSBackendProtocol(Protocol):
     """Injectable inference backend contract for `Ming3TTSWorker`."""
@@ -334,7 +277,7 @@ class Ming3TTSBackend:
                 "voice_description": description,
             },
         )
-        digest, out_sr, _ch, dur_ms = _write_wav_atomic(output_wav_path, wav, sr)
+        digest, out_sr, _ch, dur_ms = write_wav_atomic(output_wav_path, wav, sr)
         return {
             "output_wav_path": str(output_wav_path),
             "sha256": digest,
@@ -373,7 +316,7 @@ class Ming3TTSBackend:
                 kwargs["reference_text"] = reference_transcript.strip()
 
         wav, sr = self._invoke_model(model, processor, kwargs)
-        digest, out_sr, channels, dur_ms = _write_wav_atomic(output_wav_path, wav, sr)
+        digest, out_sr, channels, dur_ms = write_wav_atomic(output_wav_path, wav, sr)
         return {
             "output_wav_path": str(output_wav_path),
             "sha256": digest,
@@ -553,13 +496,13 @@ class Ming3TTSWorker(BaseStdioWorker):
                 E_SYNTHESIS_FAILED,
                 f"Ming-3.0-tts design_voice did not create output WAV: {out_path}",
             )
-        sha_hex, sr_hz, _ch, dur_ms = _inspect_wav_file(out_path)
+        sha_hex, sr_hz, _ch, dur_ms = inspect_wav_file(out_path)
         self.emit_progress(request_id, 100, "complete")
         return {
             "output_wav_path": str(out_path),
-            "sha256": str(raw.get("sha256") or sha_hex),
-            "sample_rate_hz": int(raw.get("sample_rate_hz") or sr_hz),
-            "duration_ms": int(raw.get("duration_ms") or dur_ms),
+            "sha256": sha_hex,
+            "sample_rate_hz": sr_hz,
+            "duration_ms": dur_ms,
             "reusable_prompt_path": None,
         }
 
@@ -623,14 +566,13 @@ class Ming3TTSWorker(BaseStdioWorker):
                 f"Ming-3.0-tts synthesize did not create output WAV: {out_path}",
             )
 
-        sha_hex, sr_hz, channels, duration_ms = _inspect_wav_file(out_path)
+        sha_hex, sr_hz, channels, duration_ms = inspect_wav_file(out_path)
         vram_after, _ = self.get_vram_usage_mb()
         elapsed = max(0.0, time.monotonic() - started)
-        final_dur_ms = int(raw.get("duration_ms") or duration_ms)
         rtf = float(
             raw.get("rtf")
             if raw.get("rtf") is not None
-            else round(elapsed / max(final_dur_ms / 1000.0, 0.001), 4)
+            else round(elapsed / max(duration_ms / 1000.0, 0.001), 4)
         )
         peak_vram_mb = max(
             vram_before,
@@ -640,10 +582,10 @@ class Ming3TTSWorker(BaseStdioWorker):
         self.emit_progress(job_id, 100, "complete")
         return {
             "output_wav_path": str(out_path),
-            "sha256": str(raw.get("sha256") or sha_hex),
-            "sample_rate_hz": int(raw.get("sample_rate_hz") or sr_hz),
-            "channels": int(raw.get("channels") or channels),
-            "duration_ms": final_dur_ms,
+            "sha256": sha_hex,
+            "sample_rate_hz": sr_hz,
+            "channels": channels,
+            "duration_ms": duration_ms,
             "rtf": rtf,
             "peak_vram_mb": peak_vram_mb,
             "warnings": [str(w) for w in raw.get("warnings", ())],
