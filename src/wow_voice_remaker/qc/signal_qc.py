@@ -17,7 +17,7 @@ from wow_voice_remaker.audio.mastering import (
     probe_audio,
     verify_decode_back,
 )
-from wow_voice_remaker.audio.pcm import PCMStats, analyze_wav_pcm
+from wow_voice_remaker.audio.pcm import IncompletePCMError, PCMStats, analyze_wav_pcm
 from wow_voice_remaker.domain import AudioMasteringError, QCStatus, sha256_file
 
 # Standardized signal QC failure codes
@@ -173,7 +173,11 @@ class SignalQCAnalyzer:
                     audio_path,
                     silence_threshold_dbfs=self.thresholds.silence_threshold_dbfs,
                 )
+            except IncompletePCMError:
+                # FFmpeg can decode the intact prefix into a shorter, apparently valid file.
+                raise
             except AudioMasteringError:
+                # Some PCM variants (e.g. float WAV) require FFmpeg.
                 pass
 
         with tempfile.TemporaryDirectory(prefix="wvr_qc_pcm_") as raw_tmp:

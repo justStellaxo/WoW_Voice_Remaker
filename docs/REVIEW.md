@@ -532,3 +532,14 @@ and unusable readings report unavailable. The scheduler checks lease
 ownership under its lock during context exit. Tests simulate two cards
 with different capacities and a lease replacement. Live hardware checks
 remain open.
+
+## PCM integrity and stereo signals
+
+A WAV cut short by an entire frame could pass the full raw-signal QC
+check. The previous analyzer trusted a successful read of the surviving
+prefix. It also measured constant, opposite stereo offsets as activity.
+QC now checks every declared frame, rejects trailing half-frames and
+preserves the error when FFmpeg could decode a shorter clip. It reads
+one 20 ms window at a time, subtracts each channel's mean for activity
+and reports the strongest signed channel bias. Tests cover 8-, 16-, 24-
+and 32-bit integer samples, partial windows, stereo DC and missing bytes.

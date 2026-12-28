@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import math
 import shutil
+import struct
 import subprocess
 import sys
 import unittest
+import wave
+from unittest.mock import patch
 
 from tests.helpers import temp_dir
 from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools
@@ -32,6 +35,77 @@ HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is n
 
 
 class TestPurePythonPCMStats(unittest.TestCase):
+    def test_truncated_wav_fails_even_when_cut_at_a_frame_boundary(self) -> None:
+        with temp_dir("wvr_pcm_") as tmp:
+            path = tmp / "short.wav"
+            with wave.open(str(path), "wb") as stream:
+                stream.setparams((2, 2, 8000, 0, "NONE", ""))
+                stream.writeframes(struct.pack("<hh", 123, 456) * 8000)
+            raw = path.read_bytes()
+            for cut in (1, 2, 4, 640, 32000):
+                with self.subTest(cut=cut):
+                    path.write_bytes(raw[:-cut])
+                    with self.assertRaises(AudioMasteringError):
+                        analyze_wav_pcm(path)
+            # A consistent byte count can still describe half a stereo frame.
+            unaligned = bytearray(raw[:-2])
+            struct.pack_into("<I", unaligned, 4, len(unaligned) - 8)
+            struct.pack_into("<I", unaligned, 40, len(unaligned) - 44)
+            path.write_bytes(unaligned)
+            with self.assertRaises(AudioMasteringError):
+                analyze_wav_pcm(path)
+
+    def test_opposite_stereo_dc_offsets_are_silent_and_do_not_cancel(self) -> None:
+        with temp_dir("wvr_pcm_") as tmp:
+            path = tmp / "dc.wav"
+            with wave.open(str(path), "wb") as stream:
+                stream.setparams((2, 2, 8000, 0, "NONE", ""))
+                stream.writeframes(struct.pack("<hh", -8192, 4096) * 8100)
+            stats = analyze_wav_pcm(path)
+            self.assertEqual(stats.active_ratio, 0)
+            self.assertEqual(stats.dc_offset, -0.25)
+            self.assertEqual(stats.num_frames, 8100)
+
+    def test_integer_formats_preserve_peaks_and_partial_window(self) -> None:
+        with temp_dir("wvr_pcm_") as tmp:
+            path = tmp / "formats.wav"
+            for width in range(1, 5):
+                with self.subTest(width=width):
+                    peak = 1 << (width * 8 - 1)
+                    offset = peak if width == 1 else 0
+                    values = [0] * 160 + [-peak, peak - 1]
+                    with wave.open(str(path), "wb") as stream:
+                        stream.setparams((1, width, 8000, 0, "NONE", ""))
+                        stream.writeframes(b"".join(
+                            (v + offset).to_bytes(width, "little", signed=width != 1)
+                            for v in values
+                        ))
+                    stats = analyze_wav_pcm(path)
+                    self.assertEqual(stats.num_frames, 162)
+                    self.assertEqual(stats.active_ratio, 0.5)
+                    self.assertEqual(stats.peak_abs, 1)
+                    self.assertEqual(stats.clipped_samples, 2)
+                    self.assertAlmostEqual(stats.dc_offset, -1 / (peak * 162))
+
+    def test_pcm_analysis_reads_bounded_blocks(self) -> None:
+        with temp_dir("wvr_pcm_") as tmp:
+            path = tmp / "blocks.wav"
+            with wave.open(str(path), "wb") as stream:
+                stream.setparams((1, 2, 16000, 0, "NONE", ""))
+                stream.writeframes(struct.pack("<hh", 8192, -8192) * 160000)
+            read = wave.Wave_read.readframes
+            sizes = []
+
+            def limited_read(stream: wave.Wave_read, frames: int) -> bytes:
+                sizes.append(frames)
+                return read(stream, frames)
+
+            with patch.object(wave.Wave_read, "readframes", limited_read):
+                stats = analyze_wav_pcm(path)
+            self.assertLess(max(sizes), stats.num_frames)
+            self.assertAlmostEqual(stats.rms_dbfs, 20 * math.log10(0.25))
+            self.assertEqual(stats.duration_ms, 20000)
+
     def test_pcm_stats_without_audioop(self) -> None:
         provider = SyntheticTTSProvider(sample_rate_hz=44100)
         text = "Well met, traveler! Bring news from the western ridge."
@@ -120,6 +194,17 @@ class TestPurePythonPCMStats(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FFMPEG, "System ffmpeg/ffprobe binaries are required for Layer 4 tests")
 class TestSignalQCAnalyzer(unittest.TestCase):
+    def test_short_pcm_is_not_repaired_by_decoding_the_remaining_frames(self) -> None:
+        with temp_dir("wvr_sqc_") as tmp:
+            path = tmp / "truncated.wav"
+            SyntheticTTSProvider().synthesize(SynthesisRequest(
+                job_id="short", text="Greetings, traveler!", output_wav_path=path,
+                locale="enUS", voice_profile_id="tester",
+            ))
+            path.write_bytes(path.read_bytes()[:-32])
+            report = SignalQCAnalyzer().analyze(path, is_mastered=False)
+            self.assertIn(QC_DECODE_FAILED, report.failed_codes)
+
     def test_clean_mastered_and_raw_clips_pass_signal_qc(self) -> None:
         provider = SyntheticTTSProvider(sample_rate_hz=44100)
         pipeline = AudioMasteringPipeline()
