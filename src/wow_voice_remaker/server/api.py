@@ -671,7 +671,7 @@ class StudioAPIServer:
             profiles = self._with_service(
                 lambda svc: svc.seed_archetypes(
                     provider_id=body.get("provider_id"),
-                    model_revision=str(body.get("model_revision", "synthetic-v1")),
+                    model_revision=body.get("model_revision"),
                     auto_approve=_boolean(body, "auto_approve", True),
                     reviewed_by=str(body.get("reviewed_by", "studio-user")),
                 )
@@ -718,7 +718,7 @@ class StudioAPIServer:
             report = self._with_service(
                 lambda svc: svc.build_render_queue(
                     provider_id=body.get("provider_id"),
-                    model_revision=str(body.get("model_revision", "synthetic-v1")),
+                    model_revision=body.get("model_revision"),
                     mastering_preset_id=body.get("mastering_preset_id"),
                     generation_params=body.get("generation_params"),
                     max_attempts=int(body.get("max_attempts", 3)),

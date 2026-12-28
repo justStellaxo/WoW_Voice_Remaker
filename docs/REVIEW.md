@@ -204,3 +204,11 @@ entrypoints, verify model identity and check clean shutdown without inference.
 A failed text request releases its lease. Failed unload requests and timeouts
 are reported. The default conformance suite still skips the two actual GPU
 tests unless explicitly enabled.
+
+## Project provider selection
+
+Three new tests reproduced the synthetic revision being assigned to real
+models. The service, CLI, Qt and desktop API now resolve the recipe's model ID
+unless an explicit revision is supplied. Voice design instructions reach
+the model worker. If a referenced WAV or reusable prompt has disappeared,
+the queue refuses to substitute a newly designed voice.

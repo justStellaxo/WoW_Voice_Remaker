@@ -104,6 +104,7 @@ from wow_voice_remaker.text.pronunciation import PronunciationDictionary, Pronun
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
+from wow_voice_remaker.workers.local_models import worker_spec
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
 
 
@@ -880,16 +881,41 @@ class StudioService:
     # Voices & assignments
     # ------------------------------------------------------------------
 
+    def _tts_identity(
+        self, provider_id: str | None, revision: str | None,
+    ) -> tuple[str, str]:
+        """Resolve the same engine and model identity as the worker handshake."""
+        name = self.config.default_tts_provider if provider_id is None else provider_id
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError("A TTS provider ID is required")
+        if revision is not None and (not isinstance(revision, str) or not revision.strip()):
+            raise ConfigError("Expected a non-empty model revision")
+        name = name.strip()
+        spec = worker_spec(name)
+        if spec is not None:
+            name = spec.recipe_id
+        if name == "synthetic-tts-local":
+            return name, revision or "synthetic-v1"
+        if name not in self.recipe_registry:
+            if revision is None:
+                raise ConfigError("A custom TTS provider requires an explicit model revision")
+            return name, revision.strip()
+        recipe = self.get_recipe(name)
+        if recipe.task != ModelTask.TTS:
+            raise ConfigError(f"{name} is not a TTS recipe")
+        return name, revision.strip() if revision else recipe.model_identifier
+
     def seed_archetypes(
         self,
         *,
         catalog_path: Path | str | None = None,
         provider_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         auto_approve: bool = False,
         reviewed_by: str = "system",
     ) -> list[dict[str, Any]]:
         """Seed original fantasy voice archetypes and fallback assignments into SQLite."""
+        provider_id, model_revision = self._tts_identity(provider_id, model_revision)
         resolved_catalog = catalog_path
         if resolved_catalog is None and self._recipes_dir is not None:
             resolved_catalog = self._recipes_dir / "archetypes.json"
@@ -897,7 +923,7 @@ class StudioService:
         return registry.seed_archetype_profiles(
             self.project_id,
             catalog_path=resolved_catalog,
-            provider_id=provider_id or self.config.default_tts_provider,
+            provider_id=provider_id,
             model_revision=model_revision,
             auto_approve=auto_approve,
             reviewed_by=reviewed_by,
@@ -926,7 +952,7 @@ class StudioService:
         rights_status: str = "unverified",
         consent_notes: str = "",
         provider_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         archetype_id: str | None = None,
         reference_audio_sha256: str | None = None,
         reference_transcript: str | None = None,
@@ -937,6 +963,7 @@ class StudioService:
         reviewed_by: str | None = None,
     ) -> dict[str, Any]:
         """Create a versioned voice profile with full provenance tracking."""
+        provider_id, model_revision = self._tts_identity(provider_id, model_revision)
         return VoiceRegistry(self.db).create_profile(
             self.project_id,
             slug=slug,
@@ -945,7 +972,7 @@ class StudioService:
             creation_method=creation_method,
             rights_status=rights_status,
             consent_notes=consent_notes,
-            provider_id=provider_id or self.config.default_tts_provider,
+            provider_id=provider_id,
             model_revision=model_revision,
             archetype_id=archetype_id,
             reference_audio_sha256=reference_audio_sha256,
@@ -1064,18 +1091,19 @@ class StudioService:
         self,
         *,
         provider_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         mastering_preset_id: str | None = None,
         generation_params: Mapping[str, Any] | None = None,
         max_attempts: int = 3,
         only_approved_revisions: bool = False,
     ) -> QueueBuildReport:
         """Enqueue pending render jobs with canonical content-addressed cache deduplication."""
+        provider_id, model_revision = self._tts_identity(provider_id, model_revision)
         preset = get_preset(mastering_preset_id or self.config.default_mastering_preset)
         mgr = RenderQueueManager(self.db, self._artifact_store)
         return mgr.build_queue(
             self.project_id,
-            provider_id=provider_id or self.config.default_tts_provider,
+            provider_id=provider_id,
             model_revision=model_revision,
             mastering_preset_id=preset.preset_id,
             mastering_preset_hash=preset.preset_hash,

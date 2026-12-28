@@ -7,7 +7,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -640,6 +640,7 @@ class RenderQueueManager:
                     ur.delivery_plan_json AS delivery_plan_json,
                     u.locale AS locale,
                     vp.archetype_id AS archetype_id,
+                    vp.design_instruction AS design_instruction,
                     vp.reference_audio_sha256 AS reference_audio_sha256,
                     vp.reference_transcript AS reference_transcript,
                     vp.reusable_prompt_sha256 AS reusable_prompt_sha256
@@ -687,6 +688,16 @@ class RenderQueueManager:
         prompt_path = self._resolve_verified_artifact_path(
             project_id, "cache", job_ctx.get("reusable_prompt_sha256")
         )
+
+        if job_ctx.get("reference_audio_sha256") and ref_audio_path is None:
+            raise SecurityError("Voice reference is missing or has changed")
+        if job_ctx.get("reusable_prompt_sha256") and prompt_path is None:
+            raise SecurityError("Reusable voice prompt is missing or has changed")
+        if ref_audio_path is None and prompt_path is None:
+            design = str(job_ctx.get("design_instruction") or "").strip()
+            if design and job_ctx["provider_id"] != "synthetic-tts-local":
+                instruction = " ".join((design, delivery.instruction.strip())).strip()
+                delivery = replace(delivery, instruction=instruction)
 
         return SynthesisRequest(
             job_id=str(job_ctx["job_id"]),

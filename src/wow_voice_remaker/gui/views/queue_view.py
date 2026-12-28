@@ -84,7 +84,7 @@ class QueuePresenter:
         self,
         *,
         provider_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         mastering_preset_id: str | None = None,
         generation_params: Mapping[str, Any] | None = None,
         max_attempts: int = 3,

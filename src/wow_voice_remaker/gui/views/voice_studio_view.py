@@ -113,7 +113,7 @@ class VoiceStudioPresenter:
         *,
         catalog_path: Path | str | None = None,
         provider_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         auto_approve: bool = False,
         reviewed_by: str = "system",
     ) -> list[dict[str, Any]]:
@@ -151,7 +151,7 @@ class VoiceStudioPresenter:
         rights_status: str = "unverified",
         consent_notes: str = "",
         provider_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         archetype_id: str | None = None,
         reference_audio_sha256: str | None = None,
         reference_transcript: str | None = None,
