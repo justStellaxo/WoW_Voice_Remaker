@@ -88,6 +88,9 @@ def _build_in_memory_pyside6_modules() -> dict[str, types.ModuleType]:
             self._title = ""
             self._signals_blocked = False
 
+        def deleteLater(self) -> None:
+            self._parent = None
+
         def setObjectName(self, name: str) -> None:
             self._object_name = name
 
@@ -374,6 +377,10 @@ def _build_in_memory_pyside6_modules() -> dict[str, types.ModuleType]:
                 self._index = 0
             return len(self._widgets) - 1
 
+        def removeWidget(self, widget: QWidget) -> None:
+            self._widgets.remove(widget)
+            self._index = min(self._index, len(self._widgets) - 1)
+
         def count(self) -> int:
             return len(self._widgets)
 
@@ -482,6 +489,52 @@ def _build_in_memory_pyside6_modules() -> dict[str, types.ModuleType]:
 
 class TestStudioShellPurePython(unittest.TestCase):
     """Pure-Python 7-view StudioShellController & presenters E2E tests (ALWAYS RUN)."""
+
+    def test_switch_workspace_resets_presenters_but_keeps_navigation(self) -> None:
+        with (
+            temp_dir("wvr_gui_switch_") as tmp,
+            StudioService.init_project(tmp / "one") as first,
+            StudioService.init_project(tmp / "two") as second,
+        ):
+            shell = StudioShellController(first)
+            shell.navigate_to("Export")
+            shell.first_run.confirmed_licenses["one"] = object()
+            shell.corpus.last_inspect = object()
+            shell.voice_studio.generation_params["seed"] = 13
+            shell.script_review.selected_detail = {"id": "stale"}
+            shell.queue.pause()
+            shell.queue.log_lines.append("stale")
+            shell.quality_review.last_qc_report = {"project": "one"}
+            shell.export.last_build = {"id": "stale"}
+            shell.export.confirm_install_target(tmp / "game1")
+            shell.set_service(second)
+            self.assertEqual(shell.current_section, "Export")
+            self.assertTrue(all(p.service is second for p in shell.presenters))
+            self.assertFalse(shell.first_run.confirmed_licenses)
+            self.assertIsNone(shell.corpus.last_inspect)
+            self.assertFalse(shell.voice_studio.generation_params)
+            self.assertIsNone(shell.script_review.selected_detail)
+            self.assertFalse(shell.queue.paused)
+            self.assertEqual(shell.queue.log_lines, [])
+            self.assertIsNone(shell.quality_review.last_qc_report)
+            self.assertIsNone(shell.export.last_build)
+            self.assertIsNone(shell.export.confirmed_install_target)
+            self.assertEqual(first.list_exports(), [])
+
+    def test_rebinding_same_workspace_keeps_ownership_and_selection(self) -> None:
+        from unittest.mock import patch
+
+        with temp_dir("wvr_gui_same_") as tmp:
+            shell = StudioShellController()
+            project = shell.open_workspace(tmp / "one", initialize_if_missing=True)
+            self.addCleanup(project.close)
+            shell.export.select_adapter("legacy_1_12_1")
+            shell.set_service(project)
+            shell.export.refresh(project)
+            self.assertEqual(shell.export.selected_adapter_id, "legacy_1_12_1")
+            with patch.object(project, "close", wraps=project.close) as close:
+                shell.close()
+                close.assert_called_once()
 
     def test_full_7_view_workflow_through_studio_service(self) -> None:
         with temp_dir("wvr_gui_shell_") as tmp:
@@ -906,6 +959,66 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
 
         cls._app = QApplication.instance() or QApplication([])
+
+    def test_corrupt_database_does_not_replace_active_workspace(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
+        from wow_voice_remaker.gui.app import main
+
+        assert MainWindow is not None
+        with temp_dir("wvr_gui_invalid_") as tmp, StudioService.init_project(tmp / "ok") as svc:
+            invalid = tmp / "invalid"
+            invalid.mkdir()
+            (invalid / "project.sqlite3").write_bytes(b"invalid sqlite file" * 100)
+            window = MainWindow(service=svc)
+            try:
+                window.workspace_path_input.setText(str(invalid))
+                window._on_open_workspace_clicked()
+                self.assertIs(window.controller.service, svc)
+                self.assertIn("Open workspace failed", window.statusBar().currentMessage())
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(main(["--project", str(invalid), "--offscreen"]), 1)
+                self.assertIn("Failed to open project", err.getvalue())
+            finally:
+                window.close()
+
+    def test_workspace_change_clears_inputs_and_previous_confirmations(self) -> None:
+        assert MainWindow is not None
+        with (
+            temp_dir("wvr_qt_switch_") as tmp,
+            StudioService.init_project(tmp / "first") as first,
+            StudioService.init_project(tmp / "second", game_flavor="legacy_1_12_1") as second,
+        ):
+            window = MainWindow(service=first)
+            try:
+                window.navigate_to("Export")
+                window.corpus_view.source_path_input.setText("stale.csv")
+                window.script_review_view.glimmer_checkbox.setChecked(True)
+                window.quality_review_view.allow_warnings.setChecked(True)
+                window.export_view.allow_partial_checkbox.setChecked(True)
+                window.export_view.addons_dir_input.setText(str(tmp / "game1"))
+                window.export_view.confirm_install_checkbox.setChecked(True)
+                self.assertTrue(window.export_view.install_button.isEnabled())
+                window.workspace_path_input.setText(str(second.paths.root))
+                window.open_workspace_button.click()
+                self.assertEqual(window.controller.service.project_id, second.project_id)
+                self.assertEqual(window.stack.count(), 7)
+                self.assertIs(window.stack.currentWidget(), window.export_view)
+                self.assertEqual(window.export_view.adapter_combo.currentText(), "legacy_1_12_1")
+                self.assertFalse(window.export_view.install_button.isEnabled())
+                self.assertEqual(window.export_view.addons_dir_input.text(), "")
+                self.assertFalse(window.export_view.confirm_install_checkbox.isChecked())
+                self.assertFalse(window.export_view.allow_partial_checkbox.isChecked())
+                self.assertFalse(window.script_review_view.glimmer_checkbox.isChecked())
+                self.assertFalse(window.quality_review_view.allow_warnings.isChecked())
+                self.assertEqual(window.corpus_view.source_path_input.text(), "")
+                window.set_service(first)
+                self.assertEqual(window.stack.count(), 7)
+                self.assertIs(window.stack.currentWidget(), window.export_view)
+            finally:
+                window.close()
 
     def test_bulk_qc_warning_opt_in_is_single_use(self) -> None:
         from unittest.mock import patch

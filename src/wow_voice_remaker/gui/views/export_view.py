@@ -86,7 +86,7 @@ class ExportPresenter:
 
     def refresh(self, service: StudioService | None = None) -> list[dict[str, Any]]:
         """Reload export build history and synchronize default target adapter."""
-        if service is not None:
+        if service is not None and service is not self._service:
             self.set_service(service)
         self.last_error = None
         if self._service is None:
@@ -358,9 +358,11 @@ if pyside6_available():
 
         def _on_build_clicked(self, _checked: bool = False) -> None:
             try:
+                allow_partial = self.allow_partial_checkbox.isChecked()
+                self.allow_partial_checkbox.setChecked(False)
                 res = self.presenter.build_export(
                     adapter_id=self.adapter_combo.currentText(),
-                    allow_partial=self.allow_partial_checkbox.isChecked(),
+                    allow_partial=allow_partial,
                 )
             except Exception as exc:
                 self.presenter.last_error = str(exc)

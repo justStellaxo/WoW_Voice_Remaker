@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -174,8 +175,10 @@ class StudioService:
                 service._db.ensure_project(resolved_config, paths.root)
                 save_project_config(paths, resolved_config, create_only=True)
             return service
-        except BaseException:
+        except BaseException as exc:
             service.close()
+            if isinstance(exc, sqlite3.Error):
+                raise ConfigError(f"Cannot open the project database. {exc}") from exc
             raise
 
     @classmethod
@@ -193,8 +196,10 @@ class StudioService:
         try:
             service._load_workspace()
             return service
-        except BaseException:
+        except BaseException as exc:
             service.close()
+            if isinstance(exc, sqlite3.Error):
+                raise ConfigError(f"Cannot open the project database. {exc}") from exc
             raise
 
     def _load_workspace(self) -> None:

@@ -47,6 +47,9 @@ class StudioShellController:
         self.current_index: int = 0
         self.last_error: str | None = None
 
+        self._create_presenters(service)
+
+    def _create_presenters(self, service: StudioService | None) -> None:
         self.first_run = FirstRunPresenter(service)
         self.corpus = CorpusPresenter(service)
         self.voice_studio = VoiceStudioPresenter(service)
@@ -83,12 +86,17 @@ class StudioShellController:
 
     def set_service(self, service: StudioService | None, *, owns_service: bool = False) -> None:
         """Bind a StudioService instance across all 7 workflow presenters."""
-        if self._owns_service and self._service is not None and self._service is not service:
+        if self._service is service:
+            self._owns_service = self._owns_service or owns_service
+            return
+        if self._owns_service and self._service is not None:
             self._service.close()
+        for presenter in self.presenters:
+            presenter.set_service(None)
         self._service = service
         self._owns_service = owns_service
-        for presenter in self.presenters:
-            presenter.set_service(service)
+        self.last_error = None
+        self._create_presenters(service)
 
     def open_workspace(
         self,
@@ -123,12 +131,8 @@ class StudioShellController:
 
     def close(self) -> None:
         """Close any StudioService owned by this controller."""
-        if self._owns_service and self._service is not None:
-            self._service.close()
-            self._service = None
-            self._owns_service = False
-            for presenter in self.presenters:
-                presenter.set_service(None)
+        if self._owns_service:
+            self.set_service(None)
 
     def navigate_to(self, index_or_section: int | str) -> int:
         """Switch active workflow section by 0-based index or exact section title."""
@@ -246,6 +250,27 @@ if pyside6_available():
             self.stack = QStackedWidget(central)
             self.stack.setObjectName("workflow_stack")
 
+            self.views: tuple[QWidget, ...] = ()
+            self._view_presenters: tuple[Any, ...] = ()
+
+            body.addWidget(self.stack, 1)
+            root_layout.addLayout(body, 1)
+
+            self.nav_list.currentRowChanged.connect(self._on_nav_row_changed)
+            self._sync_workspace_header()
+            self.nav_list.blockSignals(True)
+            self.nav_list.setCurrentRow(self.controller.current_index)
+            self.nav_list.blockSignals(False)
+            self.refresh_all()
+
+        def _bind_workspace_views(self) -> None:
+            """Recreate all project-bound controls only when the workspace changes."""
+            if self._view_presenters is self.controller.presenters:
+                return
+            for old_view in self.views:
+                self.stack.removeWidget(old_view)
+                old_view.deleteLater()
+
             assert FirstRunView is not None
             assert CorpusView is not None
             assert VoiceStudioView is not None
@@ -271,7 +296,7 @@ if pyside6_available():
             )
             self.export_view = ExportView(self.controller.export, parent=self.stack)
 
-            self.views: tuple[QWidget, ...] = (
+            self.views = (
                 self.first_run_view,
                 self.corpus_view,
                 self.voice_studio_view,
@@ -282,17 +307,8 @@ if pyside6_available():
             )
             for view in self.views:
                 self.stack.addWidget(view)
-
-            body.addWidget(self.stack, 1)
-            root_layout.addLayout(body, 1)
-
-            self.nav_list.currentRowChanged.connect(self._on_nav_row_changed)
-            self._sync_workspace_header()
-            self.nav_list.blockSignals(True)
-            self.nav_list.setCurrentRow(0)
-            self.nav_list.blockSignals(False)
-            self.stack.setCurrentIndex(0)
-            self.refresh_all()
+            self._view_presenters = self.controller.presenters
+            self.stack.setCurrentIndex(self.controller.current_index)
 
         def set_service(self, service: StudioService | None) -> None:
             """Bind an active StudioService and refresh all views and status bar."""
@@ -313,6 +329,7 @@ if pyside6_available():
 
         def refresh_current(self) -> None:
             """Refresh the currently visible workflow widget."""
+            self._bind_workspace_views()
             view = self.views[self.controller.current_index]
             refresh_fn = getattr(view, "refresh", None)
             if callable(refresh_fn):
@@ -321,6 +338,7 @@ if pyside6_available():
 
         def refresh_all(self) -> None:
             """Refresh all 7 workflow widgets and update the status bar."""
+            self._bind_workspace_views()
             for view in self.views:
                 refresh_fn = getattr(view, "refresh", None)
                 if callable(refresh_fn):
@@ -356,7 +374,7 @@ if pyside6_available():
                 return
             try:
                 self.controller.open_workspace(raw_path, initialize_if_missing=False)
-            except (RemakerError, OSError) as exc:
+            except (RemakerError, OSError, ValueError) as exc:
                 self.controller.last_error = str(exc)
                 self.statusBar().showMessage(f"Open workspace failed: {exc}")
                 return
@@ -372,7 +390,7 @@ if pyside6_available():
                 return
             try:
                 self.controller.open_workspace(raw_path, initialize_if_missing=True)
-            except (RemakerError, OSError) as exc:
+            except (RemakerError, OSError, ValueError) as exc:
                 self.controller.last_error = str(exc)
                 self.statusBar().showMessage(f"Init workspace failed: {exc}")
                 return

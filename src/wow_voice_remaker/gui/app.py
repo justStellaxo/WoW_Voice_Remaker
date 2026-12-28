@@ -115,7 +115,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             flavor=str(args.flavor),
             locale=str(args.locale),
         )
-    except (RemakerError, OSError) as exc:
+    except (RemakerError, OSError, ValueError) as exc:
         print(f"Failed to open project workspace: {exc}", file=sys.stderr)
         return 1
 

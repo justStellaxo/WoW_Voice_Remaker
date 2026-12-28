@@ -334,3 +334,11 @@ The desktop test suite includes a full two-line workflow from import through
 synthetic rendering, mastering, QC, ZIP and installation in a temporary AddOns
 folder. It uses the actual HTML, scripts, IPC handlers, Python service and FFmpeg.
 jsdom and the simulated Electron shell are isolated in the test directory.
+
+Qt retained project-bound controls after changing from Classic Era to a
+Legacy workspace. An offscreen test reproduced a still-enabled installation
+to the old AddOns path. The shell now creates a fresh set of seven views and
+presenters on a workspace change and preserves navigation. Refreshing the
+same service retains the chosen adapter and connection ownership. The
+service translates SQLite startup failures into workspace errors for the
+CLI, API and GUI. Opening a damaged project leaves the active project intact.
