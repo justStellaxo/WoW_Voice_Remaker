@@ -404,8 +404,8 @@ class TestHuggingFaceProvisioner(unittest.TestCase):
 
     def test_sha256_mismatch_raises_security_error(self) -> None:
         model_id = "inclusionAI/Ming-3.0-tts-0.5B"
-        repos = {model_id: {"config.json": b'{"ok":true}'}}
-        corrupt = {(model_id, "config.json"): b'{"tampered":true}'}
+        repos = {model_id: {"config.json": b'{"ok":true}', "model.safetensors": b"test"}}
+        corrupt = {(model_id, "config.json"): b'{"xx":true}'}
 
         with (
             temp_dir("wvr_prov_sha_") as tmp,
@@ -423,7 +423,7 @@ class TestHuggingFaceProvisioner(unittest.TestCase):
 
     def test_path_traversal_entry_rejected(self) -> None:
         model_id = "inclusionAI/Ming-3.0-tts-0.5B"
-        repos = {model_id: {"config.json": b"{}"}}
+        repos = {model_id: {"config.json": b"{}", "model.safetensors": b"test"}}
         malicious = {
             model_id: [
                 {
@@ -478,8 +478,12 @@ class TestHuggingFaceProvisioner(unittest.TestCase):
 
     def test_provision_cookbook_preset_and_state_file(self) -> None:
         repos = {
-            "inclusionAI/Ming-3.0-tts-0.5B": {"config.json": b'{"tts":"ming"}'},
-            "Systran/faster-whisper-large-v3-turbo": {"config.json": b'{"asr":"whisper"}'},
+            "inclusionAI/Ming-3.0-tts-0.5B": {
+                "config.json": b'{"tts":"ming"}', "model.safetensors": b"mock",
+            },
+            "Systran/faster-whisper-large-v3-turbo": {
+                "config.json": b'{"asr":"whisper"}', "model.bin": b"mock",
+            },
         }
         with (
             temp_dir("wvr_prov_preset_") as tmp,
@@ -529,7 +533,7 @@ class TestStudioAPIServer(unittest.TestCase):
                 "model.safetensors": b"MOCK_MODEL_BYTES" * 128,
             },
             "Systran/faster-whisper-large-v3-turbo": {
-                "config.json": b'{"model":"whisper"}',
+                "config.json": b'{"model":"whisper"}', "model.bin": b"mock",
             },
         }
         fake_doctor = _make_doctor_report(

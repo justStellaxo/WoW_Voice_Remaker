@@ -381,7 +381,10 @@
             if (result.project && result.project.project_id === state.activeProject?.project_id) {
               updateWorkspaceBanner(result.project, null);
             }
-            if (result.activation_skipped) {
+            const setup = (result.results || []).find((item) => item.external_runtime_note);
+            if (setup) {
+              showToast(setup.external_runtime_note, "info");
+            } else if (result.activation_skipped) {
               showToast(`Installed ${title}. ${result.activation_skipped}.`, "info");
             } else {
               showToast(`Provisioned ${title} successfully!`, "success");

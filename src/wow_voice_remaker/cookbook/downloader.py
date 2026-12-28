@@ -30,6 +30,12 @@ from wow_voice_remaker.cookbook.matcher import (
     CookbookPreset,
     load_cookbook_presets,
 )
+from wow_voice_remaker.cookbook.model_files import (
+    RECEIPT_NAME,
+    WEIGHT_EXTENSIONS,
+    model_directory,
+    model_file_path,
+)
 from wow_voice_remaker.domain import (
     ModelRecipe,
     ModelTier,
@@ -82,7 +88,7 @@ _SAFE_EXACT_FILENAMES: frozenset[str] = frozenset(
     }
 )
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-_DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:")
+
 
 
 class DownloadCancelledError(RemakerError):
@@ -223,8 +229,18 @@ def _atomic_write_json(target: Path, payload: Mapping[str, Any]) -> Path:
 def save_cookbook_state(project_root: Path | str, state: Mapping[str, Any]) -> Path:
     """Atomically save `<project_root>/cookbook_state.json` (never stores secrets)."""
     root = Path(project_root).expanduser().resolve()
-    sanitized = {k: v for k, v in state.items() if "token" not in k.lower()}
-    return _atomic_write_json(root / "cookbook_state.json", sanitized)
+    return _atomic_write_json(root / "cookbook_state.json", _sanitize_state(state))
+
+
+def _sanitize_state(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _sanitize_state(child) for key, child in value.items()
+            if not any(k in key.casefold() for k in ("token", "password", "secret", "api_key"))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_state(child) for child in value]
+    return value
 
 
 def load_cookbook_state(project_root: Path | str | None) -> dict[str, Any] | None:
@@ -238,37 +254,7 @@ def load_cookbook_state(project_root: Path | str | None) -> dict[str, Any] | Non
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    return data if isinstance(data, dict) else None
-
-
-def _validate_safe_rel_path(raw_path: str, target_root: Path) -> tuple[str, Path]:
-    """Validate a Hugging Face repository file path against traversal escapes."""
-    if not isinstance(raw_path, str) or not raw_path.strip():
-        raise SecurityError(f"Invalid empty repository file path: {raw_path!r}")
-    if "\x00" in raw_path or "\\" in raw_path:
-        raise SecurityError(f"Unsafe repository file path rejected: {raw_path!r}")
-    if raw_path.startswith("/") or _DRIVE_LETTER_RE.match(raw_path):
-        raise SecurityError(f"Absolute repository file path rejected: {raw_path!r}")
-
-    raw_parts = raw_path.split("/")
-    for part in raw_parts:
-        if part in ("", ".", ".."):
-            raise SecurityError(f"Path traversal segment rejected in {raw_path!r}")
-
-    normalized = posixpath.normpath(raw_path)
-    if normalized.startswith("/") or normalized.startswith("..") or "/../" in f"/{normalized}/":
-        raise SecurityError(f"Normalized path traversal rejected: {raw_path!r}")
-
-    resolved_root = target_root.resolve()
-    resolved_target = (resolved_root / normalized).resolve()
-    try:
-        resolved_target.relative_to(resolved_root)
-    except ValueError as exc:
-        raise SecurityError(
-            f"Repository path {raw_path!r} escapes target directory {resolved_root}"
-        ) from exc
-
-    return normalized, resolved_target
+    return _sanitize_state(data) if isinstance(data, dict) else None
 
 
 def _is_allowed_model_file(rel_path: str, *, allow_python_code: bool) -> bool:
@@ -323,6 +309,13 @@ class HuggingFaceProvisioner:
             else default_models_root()
         )
         self.hf_hub_base_url = hf_hub_base_url.rstrip("/")
+        parsed = urllib.parse.urlsplit(self.hf_hub_base_url)
+        local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
+        if (
+            not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment
+            or (parsed.scheme != "https" and not (local and parsed.scheme == "http"))
+        ):
+            raise SecurityError("Model downloads require HTTPS or a local test endpoint")
         self.secret_store = secret_store or get_default_secret_store()
         self.registry = registry or RecipeRegistry.load_default()
         self.timeout_s = float(timeout_s)
@@ -342,16 +335,20 @@ class HuggingFaceProvisioner:
                 return cleaned
         return None
 
-    def _build_headers(self, token: str | None, *, range_start: int = 0) -> dict[str, str]:
+    def _request(
+        self, url: str, token: str | None, *, range_start: int = 0
+    ) -> urllib.request.Request:
         headers = {
             "User-Agent": "wow-voice-remaker/0.1",
             "Accept": "application/json, application/octet-stream;q=0.9",
         }
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
         if range_start > 0:
             headers["Range"] = f"bytes={range_start}-"
-        return headers
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        if token:
+            # Downloads can be redirected to a separate file host.
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
+        return request
 
     def validate_license_gate(
         self,
@@ -390,36 +387,39 @@ class HuggingFaceProvisioner:
         quoted_rev = urllib.parse.quote(revision, safe="")
         url = f"{self.hf_hub_base_url}/api/models/{quoted_model}/tree/{quoted_rev}?recursive=true"
 
-        req = urllib.request.Request(
-            url,
-            headers=self._build_headers(token),
-            method="GET",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                raw_body = resp.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
+        target_dir = model_directory(self.models_root, recipe, revision)
+        origin = urllib.parse.urlsplit(url)
+        entries: list[Any] = []
+        pages: set[str] = set()
+        while url:
+            if url in pages:
+                raise RemakerError("Repeated model tree page")
+            pages.add(url)
             try:
-                detail = self.redactor.redact_text(
-                    f"HTTP {exc.code} listing {url}: {exc.reason}"
-                )
-            finally:
+                with urllib.request.urlopen(self._request(url, token), timeout=self.timeout_s) as r:
+                    page = json.loads(r.read().decode("utf-8"))
+                    links = r.headers.get("Link", "")
+            except urllib.error.HTTPError as exc:
                 exc.close()
-            raise RemakerError(detail) from exc
-        except (urllib.error.URLError, OSError) as exc:
-            detail = self.redactor.redact_text(f"Network error listing {url}: {exc}")
-            raise RemakerError(detail) from exc
+                raise RemakerError(f"HTTP {exc.code} listing files for {recipe.id}") from exc
+            except (urllib.error.URLError, OSError, ValueError) as exc:
+                detail = self.redactor.redact_text(f"Error listing files for {recipe.id}: {exc}")
+                raise RemakerError(detail) from exc
+            if not isinstance(page, list):
+                raise RemakerError("Hugging Face tree API response must be a JSON list")
+            entries.extend(page)
+            match = re.search(r'<([^<>]+)>\s*;\s*rel="?next"?', links, re.IGNORECASE)
+            if not match:
+                break
+            url = urllib.parse.urljoin(url, match[1])
+            parsed = urllib.parse.urlsplit(url)
+            if (parsed.scheme, parsed.netloc, parsed.path) != (
+                origin.scheme, origin.netloc, origin.path
+            ):
+                raise SecurityError("Unexpected model tree pagination destination")
 
-        try:
-            entries = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
-            raise RemakerError(f"Invalid JSON from Hugging Face tree API: {exc}") from exc
-
-        if not isinstance(entries, list):
-            raise RemakerError("Hugging Face tree API response must be a JSON list")
-
-        target_dir = self.models_root / recipe.id / revision
-        allow_py = bool(recipe.requires_remote_code and remote_code_acknowledged)
+        allow_py = recipe.requires_remote_code and remote_code_acknowledged is True
+        seen = {RECEIPT_NAME.casefold()}
         filtered: list[dict[str, Any]] = []
 
         for entry in entries:
@@ -434,45 +434,30 @@ class HuggingFaceProvisioner:
                 raise SecurityError(f"Repository tree entry missing string 'path': {entry!r}")
 
             # Always run path-traversal check BEFORE extension filtering
-            safe_rel, _ = _validate_safe_rel_path(raw_path, target_dir)
-            if not _is_allowed_model_file(safe_rel, allow_python_code=allow_py):
+            model_file_path(target_dir, raw_path)
+            if not _is_allowed_model_file(raw_path, allow_python_code=allow_py):
                 continue
+            if raw_path.casefold() in seen:
+                raise SecurityError(f"Duplicate or reserved model file: {raw_path!r}")
+            seen.add(raw_path.casefold())
 
-            size_val = entry.get("size", 0)
+            size_val = entry.get("size")
             lfs = entry.get("lfs")
             if isinstance(lfs, Mapping) and isinstance(lfs.get("size"), int):
                 size_val = lfs["size"]
-            size_int = int(size_val) if isinstance(size_val, int) and size_val >= 0 else 0
+            if size_val is not None and (type(size_val) is not int or size_val < 0):
+                raise SecurityError("Invalid model file size")
 
             filtered.append(
                 {
-                    "path": safe_rel,
-                    "size": size_int,
+                    "path": raw_path,
+                    "size": size_val,
                     "sha256": _extract_expected_sha256(entry),
                 }
             )
 
         filtered.sort(key=lambda item: item["path"])
         return filtered
-
-    def _load_existing_receipt_hashes(self, receipt_path: Path) -> dict[str, tuple[str, int]]:
-        if not receipt_path.is_file():
-            return {}
-        try:
-            data = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return {}
-        if not isinstance(data, Mapping) or data.get("status") != "verified":
-            return {}
-        out: dict[str, tuple[str, int]] = {}
-        for item in data.get("files", ()):
-            if isinstance(item, Mapping):
-                rel = item.get("path")
-                digest = item.get("sha256")
-                size = item.get("size")
-                if isinstance(rel, str) and isinstance(digest, str) and isinstance(size, int):
-                    out[rel] = (digest.lower(), size)
-        return out
 
     def _download_single_file(
         self,
@@ -482,6 +467,7 @@ class HuggingFaceProvisioner:
         rel_path: str,
         target_path: Path,
         expected_sha256: str | None,
+        expected_size: int | None,
         token: str | None,
         cancel_event: threading.Event | None,
         on_chunk: Callable[[int], None],
@@ -494,18 +480,26 @@ class HuggingFaceProvisioner:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         part_path = target_path.with_name(target_path.name + ".part")
 
+        if part_path.is_symlink() or (
+            part_path.exists() and (not part_path.is_file() or part_path.stat().st_nlink > 1)
+        ):
+            raise SecurityError("Refusing to overwrite a linked or special download")
         existing_part_size = part_path.stat().st_size if part_path.is_file() else 0
-        req = urllib.request.Request(
-            url,
-            headers=self._build_headers(token, range_start=existing_part_size),
-            method="GET",
-        )
+        if expected_sha256 is None or (
+            expected_size is not None and existing_part_size >= expected_size
+        ):
+            existing_part_size = 0
+        req = self._request(url, token, range_start=existing_part_size)
 
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
                 status_code = getattr(resp, "status", 200)
                 append_mode = existing_part_size > 0 and status_code == 206
-                if append_mode:
+                if status_code == 206:
+                    content_range = resp.headers.get("Content-Range", "")
+                    prefix = f"bytes {existing_part_size}-"
+                    if not append_mode or not content_range.startswith(prefix):
+                        raise SecurityError("Unexpected range in partial download")
                     on_chunk(existing_part_size)
                 mode = "ab" if append_mode else "wb"
                 with part_path.open(mode) as handle:
@@ -517,9 +511,11 @@ class HuggingFaceProvisioner:
                         chunk = resp.read(self.chunk_size)
                         if not chunk:
                             break
+                        if expected_size is not None and handle.tell() + len(chunk) > expected_size:
+                            raise SecurityError("Model download exceeds its declared size")
                         handle.write(chunk)
                         on_chunk(len(chunk))
-        except DownloadCancelledError:
+        except (DownloadCancelledError, SecurityError):
             part_path.unlink(missing_ok=True)
             raise
         except urllib.error.HTTPError as exc:
@@ -538,6 +534,13 @@ class HuggingFaceProvisioner:
             )
             raise RemakerError(detail) from exc
 
+        actual_size = part_path.stat().st_size
+        if actual_size == 0 and target_path.suffix.lower() in WEIGHT_EXTENSIONS:
+            part_path.unlink(missing_ok=True)
+            raise SecurityError("Downloaded model weights are empty")
+        if expected_size is not None and actual_size != expected_size:
+            part_path.unlink(missing_ok=True)
+            raise SecurityError(f"Incomplete model download: expected {expected_size} bytes")
         actual_sha256 = sha256_file(part_path)
         if expected_sha256 is not None and actual_sha256.lower() != expected_sha256.lower():
             part_path.unlink(missing_ok=True)
@@ -546,7 +549,6 @@ class HuggingFaceProvisioner:
                 f"expected {expected_sha256}, got {actual_sha256}"
             )
 
-        actual_size = part_path.stat().st_size
         os.replace(part_path, target_path)
         return actual_size, actual_sha256
 
@@ -574,8 +576,10 @@ class HuggingFaceProvisioner:
         )
 
         resolved_revision = (revision or recipe.download_revision or "main").strip()
-        target_dir = self.models_root / recipe.id / resolved_revision
-        receipt_path = target_dir / "provision_receipt.json"
+        target_dir = model_directory(self.models_root, recipe, resolved_revision)
+        receipt_path = model_file_path(target_dir, RECEIPT_NAME)
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
 
         def _emit(
             current_file: str,
@@ -655,7 +659,7 @@ class HuggingFaceProvisioner:
             if not dry_run:
                 receipt_payload = {
                     "schema_version": "1.0",
-                    "status": "verified",
+                    "status": "external_runtime_required",
                     "external_runtime": recipe.recommended_runtime,
                     "external_runtime_note": note,
                     "recipe_id": recipe.id,
@@ -685,7 +689,7 @@ class HuggingFaceProvisioner:
                 downloaded_files=0,
                 skipped_files=0,
                 total_bytes=0,
-                status="completed",
+                status="dry_run" if dry_run else "external_runtime_required",
                 dry_run=dry_run,
                 external_runtime_note=note,
             )
@@ -710,14 +714,19 @@ class HuggingFaceProvisioner:
             remote_code_acknowledged=remote_code_acknowledged,
             token=token,
         )
+        if not any(
+            Path(item["path"]).suffix.lower() in WEIGHT_EXTENSIONS and item["size"] != 0
+            for item in repo_files
+        ):
+            raise SecurityError(f"Repository has no supported model weights for {recipe.id}")
         files_total = len(repo_files)
-        bytes_total = sum(int(item["size"]) for item in repo_files)
+        bytes_total = sum(int(item["size"] or 0) for item in repo_files)
 
         if dry_run:
             planned = tuple(
                 ProvisionedFileRecord(
                     path=str(item["path"]),
-                    size=int(item["size"]),
+                    size=int(item["size"] or 0),
                     sha256=str(item["sha256"] or ""),
                     skipped=False,
                 )
@@ -738,7 +747,6 @@ class HuggingFaceProvisioner:
                 dry_run=True,
             )
 
-        existing_hashes = self._load_existing_receipt_hashes(receipt_path)
         records: list[ProvisionedFileRecord] = []
         downloaded_files = 0
         skipped_files = 0
@@ -759,21 +767,14 @@ class HuggingFaceProvisioner:
 
             rel_path = str(item["path"])
             expected_sha = item["sha256"]
-            _, target_path = _validate_safe_rel_path(rel_path, target_dir)
+            target_path = model_file_path(target_dir, rel_path)
 
-            # Skip already verified files deterministically on re-run
-            if target_path.is_file():
-                current_sha = sha256_file(target_path)
+            # A local receipt cannot establish that an unhashed upstream file
+            # stayed the same on a moving branch. Refresh those files.
+            if expected_sha is not None and target_path.is_file():
                 current_size = target_path.stat().st_size
-                receipt_entry = existing_hashes.get(rel_path)
-                verified_by_tree = expected_sha is not None and current_sha == expected_sha
-                verified_by_receipt = (
-                    expected_sha is None
-                    and receipt_entry is not None
-                    and receipt_entry[0] == current_sha
-                    and receipt_entry[1] == current_size
-                )
-                if verified_by_tree or verified_by_receipt:
+                current_sha = sha256_file(target_path)
+                if current_sha == expected_sha and item["size"] in (None, current_size):
                     skipped_files += 1
                     files_done += 1
                     bytes_done += current_size
@@ -807,6 +808,7 @@ class HuggingFaceProvisioner:
                     rel_path=rel_path,
                     target_path=target_path,
                     expected_sha256=expected_sha,
+                    expected_size=item["size"],
                     token=token,
                     cancel_event=cancel_event,
                     on_chunk=_on_chunk,
@@ -831,6 +833,8 @@ class HuggingFaceProvisioner:
             )
             _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "verifying")
 
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
         total_actual_bytes = sum(rec.size for rec in records)
         receipt_payload = {
             "schema_version": "1.0",
@@ -900,7 +904,10 @@ class HuggingFaceProvisioner:
         target_ids = (
             tuple(selected_recipe_ids) if selected_recipe_ids is not None else preset.recipe_ids()
         )
-        recipes = [self.registry.get(rid) for rid in target_ids]
+        required = set(preset.recipe_ids())
+        if not target_ids or not set(target_ids) <= required:
+            raise RemakerError("Select at least one recipe belonging to the preset")
+        recipes = [self.registry.get(rid) for rid in dict.fromkeys(target_ids)]
 
         # Enforce license gate across every recipe BEFORE downloading a single byte
         for recipe in recipes:
@@ -923,7 +930,10 @@ class HuggingFaceProvisioner:
             results.append(res)
 
         state_path: Path | None = None
-        if project_root is not None and not dry_run:
+        if (
+            project_root is not None and not dry_run and set(target_ids) == required
+            and all(result.status == "completed" for result in results)
+        ):
             state_payload = {
                 "schema_version": "1.0",
                 "active_preset_id": preset.id,
@@ -1112,6 +1122,10 @@ class LoopbackMockHFServer:
 
                     slice_bytes = payload[start:]
                     self.send_response(status_code)
+                    if status_code == 206:
+                        self.send_header(
+                            "Content-Range", f"bytes {start}-{len(payload)-1}/{len(payload)}"
+                        )
                     self.send_header("Content-Type", "application/octet-stream")
                     self.send_header("Content-Length", str(len(slice_bytes)))
                     self.send_header("X-SHA256", hashlib.sha256(payload).hexdigest())

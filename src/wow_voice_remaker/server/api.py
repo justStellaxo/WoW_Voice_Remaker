@@ -945,7 +945,11 @@ class StudioAPIServer:
                         with self._project_lock:
                             if job.cancel_event.is_set():
                                 raise DownloadCancelledError("Provisioning cancelled")
-                            if activation_epoch == self._activation_epoch:
+                            if any(r.external_runtime_note for r in preset_res.results):
+                                result_payload["activation_skipped"] = (
+                                    "An external runtime still needs setup"
+                                )
+                            elif activation_epoch == self._activation_epoch:
                                 act = self._activate_preset_or_provider(
                                     preset_id=target_preset.id, provisioned=preset_res.results
                                 )

@@ -97,3 +97,20 @@ The eight project API tests use the built-in synthetic recipe and temporary
 folders. They cover switching mid-install, installation without activation,
 receipt retention, failed saves, incompatible provider types, and preserving
 the client's mastering preset. The HTTP tests run against local fixtures.
+
+## Model files
+
+The original installation indicator trusted any receipt with a verified
+status. It accepted missing files, other revisions and external runtime
+instructions without weights. Installation now checks recipe and model
+identity, revision, consent, expected sizes and file hashes. Large file
+hashes are cached in memory while identity, size and timestamps match.
+Files without an upstream digest are fetched again on a requested refresh.
+
+The downloader follows paged listings for the same repository, excludes
+authentication headers from redirects and checks resumed transfers. It
+rejects duplicate paths, empty model trees and incomplete downloads before
+replacing a model. Partial presets and external runtime instructions do
+not activate a stack. Eleven isolated tests use synthetic bytes, including
+a resumed transfer and a changed file of the same size. This review did
+not download model weights or contact a model hosting service.

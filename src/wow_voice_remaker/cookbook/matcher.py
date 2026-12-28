@@ -18,6 +18,7 @@ from typing import Any
 
 from wow_voice_remaker.audio.presets import get_preset
 from wow_voice_remaker.config import default_recipes_dir
+from wow_voice_remaker.cookbook.model_files import has_verified_receipt
 from wow_voice_remaker.domain import (
     DoctorReport,
     ModelRecipe,
@@ -511,18 +512,7 @@ def is_recipe_installed(recipe: ModelRecipe, models_root: Path | str | None) -> 
         return True
     if models_root is None:
         return False
-    recipe_dir = Path(models_root).expanduser() / recipe.id
-    if not recipe_dir.is_dir():
-        return False
-
-    for candidate in sorted(recipe_dir.glob("*/provision_receipt.json")):
-        try:
-            payload = json.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if isinstance(payload, dict) and payload.get("status") == "verified":
-            return True
-    return False
+    return has_verified_receipt(recipe, Path(models_root).expanduser())
 
 
 def _classify_fit(
