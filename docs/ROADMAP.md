@@ -41,7 +41,7 @@ Exit condition: the full pipeline passes deterministic automated tests on CPU-on
 - Evaluate Ming-3.0-tts (`0.5B` and `tiny` MoE) voice design and cloning.
 - Evaluate VoxCPM2 voice design and cloning modes.
 - Evaluate Qwen3-TTS Base and VoiceDesign with reusable prompts.
-- Add MOSS-TTS v1.5 (`Local-Transformer` / `8B`) and OmniVoice workers.
+- Run the MOSS-TTS v1.5 (`Local-Transformer` / `8B`) and OmniVoice workers with real weights. The adapters exist and pass model-free tests. OmniVoice weights are non-commercial (CC-BY-NC).
 - Optionally evaluate Fish Audio Drama 3 (INT4 / MoE offload or API) for dramatic acting scenes.
 - Run the existing evaluation corpus and blind listening tool with real speech.
 - Compare profile versions, delivery anchors and assignment fallbacks by ear.

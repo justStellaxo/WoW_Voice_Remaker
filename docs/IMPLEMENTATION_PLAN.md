@@ -639,7 +639,7 @@ flowchart LR
   - `voxcpm2` (`openbmb/VoxCPM2`, Apache-2.0, 2B, ~8 GB BF16, 48 kHz, `primary_default`)
   - `qwen3-tts-1.7b-base` & `qwen3-tts-1.7b-voicedesign` (`Qwen/Qwen3-TTS-12Hz-1.7B-*`, Apache-2.0, ~4.5 GB BF16, 24 kHz, `primary_default`)
   - `moss-tts-local-v1.5` (`OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5`, Apache-2.0, 48 kHz stereo, `alternative`), `moss-tts-8b-v1.5` (`OpenMOSS-Team/MOSS-TTS-v1.5`, Apache-2.0, 24 kHz, `alternative`), `moss-voice-generator` (`alternative`)
-  - `omnivoice` (`k2-fsa/OmniVoice`, Apache-2.0 code / verify weight terms flag, 0.6B, 600+ langs, `alternative`)
+  - `omnivoice` (`k2-fsa/OmniVoice`, Apache-2.0 code / CC-BY-NC weights, 0.6B, 600+ langs, `alternative`)
   - `fish-audio-drama-3` (`fishaudio/drama-3`, Fish Audio Community License, 35.9B MoE INT4 ~20–21 GB, `optional_heavy`, `disclosure_requirements: ["fish_community_attribution", "revenue_cap_notice"]`)
   - `qwen3.8-27b-q4` (text analysis model, Ollama Q4 ~18 GB, `text_analysis`, sequential GPU policy)
   - `synthetic-tts-local` (`internal/synthetic`, `testing_mock`, 0 GB VRAM, CPU-only)
@@ -1077,19 +1077,19 @@ Because 2026 TTS engines pin conflicting versions of PyTorch, CUDA wheels, `tran
 | `ming3-tts-0.5b` / `ming3-tts-tiny` | `worker-venvs/ming3-tts/` / `worker-venvs/ming3-tts-tiny/` | `inclusionAI/Ming-3.0-tts-0.5B` & `Ming-3.0-tts-tiny` | BF16 (~3.5 GB) / BF16 (~18 GB) |
 | `voxcpm2` | `worker-venvs/voxcpm2/` | `openbmb/VoxCPM2` (standard or Nano-vLLM / vLLM-Omni) | BF16 (~8 GB), 48 kHz |
 | `qwen3-tts-1.7b` | `worker-venvs/qwen3-tts/` | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` + `VoiceDesign` | BF16 (~4.5 GB), reusable Base clone prompts |
-| `moss-tts-v1.5` | `worker-venvs/moss-tts/` | `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` / `8B` + `MOSS-VoiceGenerator` | BF16 (~6–18 GB), 48 kHz / 24 kHz |
+| `moss-tts-v1.5` | `worker-venvs/moss-tts/` | `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` / `8B` + `MOSS-VoiceGenerator`, each with its codec | BF16 (~12–18 GB, calculated), 48 kHz / 24 kHz |
 | `omnivoice` | `worker-venvs/omnivoice/` | `k2-fsa/OmniVoice` | FP16/BF16 (~2–3 GB) |
 | `fish-drama-3` *(optional heavy)* | `worker-venvs/fish-drama3/` | `fishaudio/drama-3` (`fish-speech`) | INT4 (~20–21 GB) or MoE CPU expert offload |
 | `faster-whisper-asr` | `worker-venvs/asr-whisper/` | `faster-whisper` (`large-v3-turbo` / `distil-large-v3`) | FP16 (~3–4 GB), run after TTS unload |
 | `qwen3.8-27b` *(optional text)* | External Ollama / `llama-server` | `Qwen3.8-27B` Q4 (~18 GB, 8K–16K ctx) | Managed sequentially via `VramScheduler` |
 
-The studio wheel includes Ming, VoxCPM2, Qwen3 and Faster-Whisper worker entrypoints. Install it and the matching runtime in each isolated environment. The other engines require a separate implementation of the Layer 2 stdio JSON-Lines v1.0 protocol.
+The studio wheel includes Ming, VoxCPM2, Qwen3, MOSS-TTS, OmniVoice and Faster-Whisper worker entrypoints. Install it and the matching runtime in each isolated environment. The other engines require a separate implementation of the Layer 2 stdio JSON-Lines v1.0 protocol.
 
 ### 5.3 License review and pinned weight staging
 
 1. Display and confirm each engine's upstream license (`wow-voice-remaker list-models` or GUI `LicenseConfirmationDialog`), paying explicit attention to:
    - Permissive default trio: MIT (`Ming-3.0-tts`), Apache-2.0 (`VoxCPM2`, `Qwen3-TTS`, `MOSS-TTS v1.5`).
-   - `OmniVoice`: confirm weight/dataset license terms before redistribution.
+   - `OmniVoice`: Apache-2.0 code with non-commercial CC-BY-NC weights and a separately licensed audio tokenizer.
    - `Fish Audio Drama 3`: Fish Audio Community License (attribution required, `<$500k/yr` commercial threshold, no third-party hosted API resale).
 2. Download weights into local non-Git storage (`models/<engine-id>/<revision>/`), record exact commit/revision hashes and measured byte sizes back into `recipes/models.json`, and register worker venv Python paths in user config (outside Git).
 

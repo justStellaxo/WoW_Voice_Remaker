@@ -66,8 +66,8 @@ The application must not hard-code one model. The local bake-off targets single-
 | [Ming-3.0-tts](https://github.com/inclusionAI/Ming-3.0-tts) | Primary default candidate (pronunciation & cloning) | `0.5B` dense (~3.5 GB VRAM) and `tiny` 7.9B MoE (1.3B active, ~18 GB BF16); voice design, zero-shot cloning, 44.1 kHz, 7 languages (incl. EN/DE/FR/ES), emotion/speed/pitch/volume controls + 14 paralinguistic tags, top open-weights pronunciation robustness & controlled-voice Elo, MIT |
 | [VoxCPM2](https://github.com/OpenBMB/VoxCPM) | Co-default candidate (fast 48 kHz studio quality) | 2B tokenizer-free diffusion-AR (~8 GB VRAM; RTF ~0.30, ~0.13 with Nano-vLLM on RTX 4090); 48 kHz output, 30 languages, Voice Design, style-guided Controllable Cloning, and Ultimate Cloning, Apache-2.0 |
 | [Qwen3-TTS 1.7B](https://github.com/QwenLM/Qwen3-TTS) | Proven baseline (reusable prompt workflow) | 0.6B/1.7B; voice cloning, VoiceDesign, reusable Base clone prompts, low WER, 10 languages, mature serving ecosystem, Apache-2.0 |
-| [MOSS-TTS v1.5](https://github.com/OpenMOSS/MOSS-TTS) | Precision pronunciation & pacing alternative | `8B` delay-pattern (24 kHz) and `Local-Transformer` (48 kHz stereo) plus `MOSS-VoiceGenerator`; 31 languages, cloning, IPA/Pinyin pronunciation, duration, and explicit `[pause]` controls, Apache-2.0 |
-| [OmniVoice](https://github.com/k2-fsa/OmniVoice) | Ultra-multilingual compact alternative | 0.6B; 600+ languages, zero-shot cloning, voice design, speed and inline pronunciation/non-verbal controls, Apache-2.0 code |
+| [MOSS-TTS v1.5](https://github.com/OpenMOSS/MOSS-TTS) | Precision pronunciation & pacing alternative | `8B` delay-pattern (24 kHz) and `Local-Transformer` (48 kHz stereo) plus `MOSS-VoiceGenerator`; 31 languages, cloning, IPA/Pinyin pronunciation and explicit `[pause]` controls, needs a separate codec checkpoint, Apache-2.0 |
+| [OmniVoice](https://github.com/k2-fsa/OmniVoice) | Ultra-multilingual compact alternative | 0.6B; 600+ languages, zero-shot cloning, voice design, speed and inline pronunciation/non-verbal controls, Apache-2.0 code but non-commercial CC-BY-NC weights |
 | [Fish Audio Drama 3](https://huggingface.co/fishaudio/drama-3) ([fish-speech](https://github.com/fishaudio/fish-speech)) | Optional heavy acting / dramatic tier | 35.9B MoE (3B active), 80+ languages, natural-language acting direction (`[whispering, exasperated]`), multi-speaker scripts, top open-weights Arena Elo & pronunciation accuracy; needs INT4 (~20-21 GB) or MoE CPU offloading on 24 GB VRAM; Fish Audio Community License (free commercial use <$500k/yr, attribution, no third-party API hosting) |
 
 **Changes & exclusions from the local default stack:**
@@ -262,9 +262,9 @@ simulated or disabled ASR. Other providers run one sample at a time.
 ### Installed local speech engines
 
 `queue run` uses the project's selected provider. For the built-in synthetic
-provider it runs parallel CPU workers. For Ming, VoxCPM2 and Qwen3 it checks
-the installed files, starts one isolated local worker and checks the GPU memory
-budget. The desktop uses its CPU job selector for synthetic speech, mastering
+provider it runs parallel CPU workers. For Ming, VoxCPM2, Qwen3, MOSS-TTS and
+OmniVoice it checks the installed files, starts one isolated local worker and
+checks the GPU memory budget. The desktop uses its CPU job selector for synthetic speech, mastering
 and signal checks. Model inference stays serial.
 
 Install the studio package and the corresponding [runtime](docs/MODELS.md)
@@ -272,7 +272,10 @@ in the worker's [isolated environment](docs/IMPLEMENTATION_PLAN.md#52-isolated-p
 Use `WOW_VR_WORKER_VENVS_DIR` to change the parent of the worker environments
 and `WOW_VR_MODELS_DIR` to change the local model directory. Download the
 selected weights after license review. Qwen voice design also needs the
-VoiceDesign companion. A missing installation leaves jobs pending.
+VoiceDesign companion, and each MOSS engine needs its
+[codec recipe](docs/MODELS.md#moss-tts-v15-openmoss). The MOSS-TTS and OmniVoice
+workers have not run with real weights yet. A missing installation leaves jobs
+pending.
 Projects with old real-model jobs labeled `synthetic-v1` need a queue rebuild.
 Explicit `--provider synthetic-worker` and `--provider synthetic-inproc` runs
 only process matching synthetic jobs.
