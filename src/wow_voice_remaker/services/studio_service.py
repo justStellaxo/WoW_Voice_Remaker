@@ -1147,13 +1147,15 @@ class StudioService:
                 )
             ]
         else:
+            if engine_id not in (None, "synthetic-tts-local") or model_revision != "synthetic-v1":
+                raise ValueError("The built-in subprocess can only run the synthetic provider")
             workers = min(cpu_worker_count(max_workers), max(1, batch_size))
             if max_jobs is not None:
                 workers = min(workers, max(1, max_jobs))
             providers = [
                 SubprocessTTSProvider.for_synthetic_worker(
                     sample_rate_hz=sample_rate_hz,
-                    engine_id=engine_id or self.config.default_tts_provider,
+                    engine_id="synthetic-tts-local",
                     model_revision=model_revision,
                     default_timeout_s=default_timeout_s,
                 )

@@ -223,6 +223,69 @@ class TestRenderQueue(unittest.TestCase):
         params.update(overrides)
         return self.queue.build_queue(self.project_id, **params)
 
+    def test_same_line_needs_distinct_jobs_but_only_one_master(self) -> None:
+        rev_ids = {self._add_utterance(f"u{i}", "Welcome, friend.") for i in range(5)}
+        self.assertEqual(self._build_default().created, len(rev_ids))
+        self.assertEqual(self._build_default().created, 0)
+        providers = [_ScriptedTTSProvider() for _ in range(3)]
+        run = self.queue.run_batch(
+            self.project_id, providers[0], additional_providers=providers[1:], batch_size=3
+        )
+        self.assertEqual((run.processed, run.succeeded, run.cache_hits), (5, 1, 4))
+        self.assertEqual(sum(len(p.calls) for p in providers), 1)
+        jobs = self.queue.list_jobs(self.project_id, state=JobState.SUCCEEDED)
+        self.assertEqual({j["utterance_revision_id"] for j in jobs}, rev_ids)
+        self.assertEqual(len({j["master_artifact_id"] for j in jobs}), 1)
+        self.assertEqual(self._build_default().cache_hits, 5)
+
+        self._add_utterance("u1", "Welcome, friend.", revision_number=2)
+        rebuilt = self._build_default()
+        self.assertEqual((rebuilt.created, rebuilt.cache_hits), (1, 4))
+        self.assertEqual(self.queue.run_batch(self.project_id, providers[0]).cache_hits, 1)
+        self.assertEqual(sum(len(p.calls) for p in providers), 1)
+
+    def test_delivery_change_renders_a_fresh_master(self) -> None:
+        text = "Keep the lantern burning."
+        self._add_utterance("u1", text)
+        self._build_default()
+        provider = _ScriptedTTSProvider()
+        self.queue.run_batch(self.project_id, provider)
+        self._add_utterance("u1", text, revision_number=2, delivery_plan={"pace": 1.4})
+        self.assertEqual(self._build_default().created, 1)
+        self.assertEqual(self.queue.run_batch(self.project_id, provider).succeeded, 1)
+        jobs = self.queue.list_jobs(self.project_id)
+        self.assertEqual(len({j["cache_key"] for j in jobs}), 2)
+        self.assertEqual(provider.calls[-1].delivery.pace, 1.4)
+
+    def test_pending_provider_or_revision_mismatch_keeps_attempts_available(self) -> None:
+        self._add_utterance("u1", "For the watch.")
+        self._build_default(provider_id="other-engine")
+        self._build_default(model_revision="other-version")
+        provider = _ScriptedTTSProvider()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.queue.run_batch(self.project_id, provider)
+        self.assertFalse(provider.calls)
+        self.assertEqual(self._build_default().created, 1)
+        self.assertEqual(self.queue.run_batch(self.project_id, provider).processed, 1)
+        waiting = self.queue.list_jobs(self.project_id, state=JobState.PENDING)
+        self.assertEqual(len(waiting), 2)
+        self.assertTrue(all(j["attempt_count"] == 0 for j in waiting))
+
+    def test_two_runners_do_not_lease_the_same_audio_at_once(self) -> None:
+        for i in range(2):
+            self._add_utterance(f"u{i}", "Good morning!")
+        self._build_default()
+        first, second = self.queue.list_jobs(self.project_id)
+        self.assertIsNotNone(self.queue._lease_job(
+            first["id"], lease_owner="worker-a", lease_ttl_seconds=30
+        ))
+        self.assertIsNone(self.queue._lease_job(
+            second["id"], lease_owner="worker-b", lease_ttl_seconds=30
+        ))
+        self.assertEqual(self.queue.run_batch(self.project_id, _ScriptedTTSProvider()).processed, 0)
+        self.queue.cancel_job(first["id"])
+        self.assertEqual(self.queue.run_batch(self.project_id, _ScriptedTTSProvider()).succeeded, 1)
+
     def test_build_run_status_and_succeeded_never_auto_approves(self) -> None:
         self._add_utterance(
             "u1", "Stand guard by the eastern gate.", approval_status=ApprovalStatus.APPROVED

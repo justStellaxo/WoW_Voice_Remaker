@@ -32,6 +32,14 @@ retryable failure and cancellation. The golden export covers 50 lines and the
 resume test checks that already rendered audio is reused. Real neural inference
 and listening tests remain separate hardware work.
 
+The original queue dropped one of two identical quest lines and reused a
+neutral take after changing pace. Queue links now belong to individual
+revisions. Identical audio can be shared inside a project for the same voice,
+delivery, provider and model revision. Concurrent leases serialize only the
+matching takes. A five-line regression test observes one synthesis and four
+cache hits. A two-quest export contains both files. A worker with another
+model identity leaves the pending jobs and their attempts untouched.
+
 ## Export, packaging and installation
 
 The original validator accepted a modified file inventory and trusted manifest

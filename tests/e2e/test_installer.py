@@ -278,7 +278,7 @@ class TestBackupSafeAtomicInstaller(unittest.TestCase):
             replace = os.replace
 
             def fail_receipt(src: Path, dst: Path) -> None:
-                if Path(dst).parent == root / "receipts":
+                if Path(dst).parent.samefile(root / "receipts"):
                     raise OSError("receipt failure")
                 replace(src, dst)
 

@@ -780,7 +780,10 @@ class SubprocessTTSProvider:
             default_timeout_s=default_timeout_s,
             auto_recycle_on_oom=auto_recycle_on_oom,
         )
-        return cls(supervisor, auto_start=True)
+        # The command fixes both values. Filtering jobs must not start idle workers.
+        return cls(
+            supervisor, auto_start=True, provider_id=engine_id, model_revision=model_revision
+        )
 
     @property
     def supervisor(self) -> WorkerSupervisor:

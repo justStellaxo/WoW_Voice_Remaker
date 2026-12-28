@@ -21,6 +21,7 @@ from wow_voice_remaker.domain import (
     SecurityError,
     WorkerError,
     canonical_json,
+    sha256_text,
     utc_now_iso,
 )
 from wow_voice_remaker.providers.contracts import SynthesisRequest, SynthesisResult, TTSProvider
@@ -186,81 +187,57 @@ class RenderQueueManager:
         project_id: str,
         cache_key: str,
         *,
-        exclude_job_id: str | None = None,
+        profile_id: str,
+        delivery: DeliveryPlan,
+        revision_id: str | None = None,
     ) -> str | None:
-        """Return verified master artifact ID from an approved/succeeded job with cache_key."""
-        if exclude_job_id is not None:
-            rows = self.db.fetchall(
-                """
-                SELECT rj.id AS job_id, rj.state, a.id AS artifact_id, a.rel_path, a.sha256
-                FROM render_job rj
-                JOIN artifact a ON a.id = rj.master_artifact_id
-                WHERE rj.project_id = ?
-                  AND rj.cache_key = ?
-                  AND rj.id != ?
-                  AND rj.state IN (?, ?)
-                ORDER BY
-                    CASE WHEN rj.state = ? THEN 0 ELSE 1 END,
-                    rj.updated_at DESC,
-                    rj.id DESC
-                """,
-                (
-                    project_id,
-                    cache_key,
-                    exclude_job_id,
-                    JobState.APPROVED.value,
-                    JobState.SUCCEEDED.value,
-                    JobState.APPROVED.value,
-                ),
-            )
-        else:
-            rows = self.db.fetchall(
-                """
-                SELECT rj.id AS job_id, rj.state, a.id AS artifact_id, a.rel_path, a.sha256
-                FROM render_job rj
-                JOIN artifact a ON a.id = rj.master_artifact_id
-                WHERE rj.project_id = ?
-                  AND rj.cache_key = ?
-                  AND rj.state IN (?, ?)
-                ORDER BY
-                    CASE WHEN rj.state = ? THEN 0 ELSE 1 END,
-                    rj.updated_at DESC,
-                    rj.id DESC
-                """,
-                (
-                    project_id,
-                    cache_key,
-                    JobState.APPROVED.value,
-                    JobState.SUCCEEDED.value,
-                    JobState.APPROVED.value,
-                ),
-            )
-
-        for row in rows:
-            rel_path = str(row["rel_path"])
-            expected_sha = str(row["sha256"])
-            try:
-                if self.artifact_store.verify(rel_path, expected_sha):
-                    return str(row["artifact_id"])
-            except SecurityError:
-                continue
+        """Find a verified master, optionally requiring a link to this exact revision."""
+        rows = self.db.execute(
+            """
+            SELECT a.id AS artifact_id, a.rel_path, a.sha256, ur.delivery_plan_json
+            FROM render_job rj
+            JOIN artifact a ON a.id = rj.master_artifact_id AND a.project_id = rj.project_id
+            JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+            WHERE rj.project_id = ? AND rj.cache_key = ?
+              AND rj.voice_profile_id = ?
+              AND (? IS NULL OR rj.utterance_revision_id = ?)
+              AND rj.state IN (?, ?) AND a.kind = 'masters'
+              AND a.approval_status != ?
+            ORDER BY rj.updated_at DESC, rj.id DESC
+            """,
+            (
+                project_id, cache_key, profile_id, revision_id, revision_id,
+                JobState.APPROVED.value, JobState.SUCCEEDED.value, ApprovalStatus.REJECTED.value,
+            ),
+        )
+        try:
+            for row in rows:
+                # Older databases used the text alone, even for non-neutral delivery.
+                plan = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
+                if plan != delivery:
+                    continue
+                try:
+                    if self.artifact_store.verify(str(row["rel_path"]), str(row["sha256"])):
+                        return str(row["artifact_id"])
+                except SecurityError:
+                    continue
+        finally:
+            rows.close()
         return None
 
-    def _has_active_job_for_cache_key(self, project_id: str, cache_key: str) -> bool:
+    def _has_active_job_for_cache_key(
+        self, project_id: str, cache_key: str, profile_id: str, revision_id: str
+    ) -> bool:
         row = self.db.fetchone(
             """
             SELECT id FROM render_job
-            WHERE project_id = ?
-              AND cache_key = ?
+            WHERE project_id = ? AND cache_key = ?
+              AND voice_profile_id = ? AND utterance_revision_id = ?
               AND state IN (?, ?)
             LIMIT 1
             """,
-            (
-                project_id,
-                cache_key,
-                JobState.PENDING.value,
-                JobState.RUNNING.value,
-            ),
+            (project_id, cache_key, profile_id, revision_id,
+             JobState.PENDING.value, JobState.RUNNING.value),
         )
         return row is not None
 
@@ -347,6 +324,7 @@ class RenderQueueManager:
                 u.speaker_key AS speaker_key,
                 ur.id AS revision_id,
                 ur.spoken_text_sha256 AS spoken_text_sha256,
+                ur.delivery_plan_json AS delivery_plan_json,
                 ur.dynamic_var_status AS dynamic_var_status
             FROM utterance u
             JOIN utterance_revision ur ON ur.id = (
@@ -397,10 +375,19 @@ class RenderQueueManager:
                     profile = self.registry.require_profile(profile_id)
                     profile_cache[profile_id] = profile
 
+                revision_id = str(row["revision_id"])
+                revision_hash = str(row["spoken_text_sha256"])
+                delivery = DeliveryPlan.from_dict(_parse_json_object(row["delivery_plan_json"]))
+                if delivery != DeliveryPlan():
+                    revision_hash = sha256_text(canonical_json({
+                        "spoken_text_sha256": revision_hash,
+                        "delivery": delivery.to_dict(),
+                    }))
+
                 cache_key_input = RenderCacheKeyInput(
                     game_flavor=str(row["game_flavor"]),
                     locale=str(row["locale"]),
-                    utterance_revision_hash=str(row["spoken_text_sha256"]),
+                    utterance_revision_hash=revision_hash,
                     voice_profile_revision_hash=str(profile["profile_revision_hash"]),
                     tts_provider_id=clean_provider,
                     tts_model_revision=clean_model_rev,
@@ -409,14 +396,18 @@ class RenderQueueManager:
                 )
                 cache_key = compute_render_cache_key(cache_key_input)
 
-                if (
-                    self._find_intact_cached_master_artifact(project_id, cache_key)
-                    is not None
-                ):
+                # Every revision needs its own job for approval and export, even
+                # when synthesis can reuse another revision's master later.
+                if self._find_intact_cached_master_artifact(
+                    project_id, cache_key, profile_id=profile_id,
+                    revision_id=revision_id, delivery=delivery,
+                ) is not None:
                     cache_hits += 1
                     continue
 
-                if self._has_active_job_for_cache_key(project_id, cache_key):
+                if self._has_active_job_for_cache_key(
+                    project_id, cache_key, profile_id, revision_id
+                ):
                     continue
 
                 job_id = f"rjob-{uuid.uuid4().hex[:16]}"
@@ -562,22 +553,27 @@ class RenderQueueManager:
         *,
         limit: int,
         exclude_job_ids: set[str],
-    ) -> list[str]:
+    ) -> list[tuple[str, str, str]]:
         cursor = self.db.execute(
             """
-            SELECT id
-            FROM render_job
+            SELECT id, provider_id, model_revision
+            FROM render_job rj
             WHERE project_id = ? AND state = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM render_job other
+                  WHERE other.project_id = rj.project_id AND other.cache_key = rj.cache_key
+                    AND other.voice_profile_id = rj.voice_profile_id AND other.state = ?
+              )
             ORDER BY created_at ASC, id ASC
             """,
-            (project_id, JobState.PENDING.value),
+            (project_id, JobState.PENDING.value, JobState.RUNNING.value),
         )
-        selected: list[str] = []
+        selected: list[tuple[str, str, str]] = []
         for row in cursor:
             job_id = str(row["id"])
             if job_id in exclude_job_ids:
                 continue
-            selected.append(job_id)
+            selected.append((job_id, str(row["provider_id"]), str(row["model_revision"])))
             if len(selected) >= limit:
                 break
         cursor.close()
@@ -604,6 +600,13 @@ class RenderQueueManager:
                     lease_expires_at = ?,
                     updated_at = ?
                 WHERE id = ? AND state = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM render_job other
+                      WHERE other.project_id = render_job.project_id
+                        AND other.cache_key = render_job.cache_key
+                        AND other.voice_profile_id = render_job.voice_profile_id
+                        AND other.state = ?
+                  )
                 """,
                 (
                     JobState.RUNNING.value,
@@ -612,6 +615,7 @@ class RenderQueueManager:
                     now_iso,
                     job_id,
                     JobState.PENDING.value,
+                    JobState.RUNNING.value,
                 ),
             )
             if cur.rowcount != 1:
@@ -892,6 +896,8 @@ class RenderQueueManager:
         available = list(providers[:batch_size])
         counts: Counter[str] = Counter()
         attempted: set[str] = set()
+        mismatched: set[str] = set()
+        identity: tuple[str, str] | None = None
         paused = False
         staging_dir = self.artifact_store.data_dir / "cache"
         staging_dir.mkdir(parents=True, exist_ok=True)
@@ -933,32 +939,52 @@ class RenderQueueManager:
                     limit = batch_size
                     if max_jobs is not None:
                         limit = min(limit, max_jobs - len(attempted))
-                    batch_ids = self._select_pending_batch(
-                        project_id, limit=limit, exclude_job_ids=attempted
+                    batch = self._select_pending_batch(
+                        project_id, limit=limit, exclude_job_ids=attempted | mismatched
                     )
-                    if not batch_ids:
+                    if not batch:
+                        if pending:
+                            # A sibling job may now be able to reuse a completed master.
+                            collect_ready()
+                            continue
+                        if mismatched and not attempted:
+                            raise ValueError(
+                                f"No pending job matches provider and revision {identity}"
+                            )
                         break
-                    for job_id in batch_ids:
+                    for job_id, provider_id, model_revision in batch:
                         if not available:
                             collect_ready()
                         if should_pause is not None and should_pause():
                             paused = True
                             break
+                        if identity is None:
+                            identities = {(p.provider_id, p.model_revision) for p in providers}
+                            if len(identities) != 1:
+                                raise ValueError("Workers must share a provider and model revision")
+                            identity = identities.pop()
+                        if (provider_id, model_revision) != identity:
+                            mismatched.add(job_id)
+                            continue
                         leased = self._lease_job(
                             job_id, lease_owner=owner, lease_ttl_seconds=lease_ttl_seconds
                         )
                         if leased is None:
                             continue
                         attempted.add(job_id)
-                        cached = self._find_intact_cached_master_artifact(
-                            project_id, leased["cache_key"], exclude_job_id=job_id
-                        )
-                        if cached is not None:
-                            counts[self._complete_with_cached_master(job_id, cached, owner)] += 1
-                            continue
-
                         tmp = staging_dir / f".synth-{uuid.uuid4().hex}.wav"
                         try:
+                            cached = self._find_intact_cached_master_artifact(
+                                project_id, leased["cache_key"],
+                                profile_id=leased["voice_profile_id"],
+                                delivery=DeliveryPlan.from_dict(
+                                    _parse_json_object(leased["delivery_plan_json"])
+                                ),
+                            )
+                            if cached is not None:
+                                result = self._complete_with_cached_master(job_id, cached, owner)
+                                counts[result] += 1
+                                continue
                             request = self._build_synthesis_request(leased, tmp)
                         except Exception as exc:
                             counts[self._record_job_error(

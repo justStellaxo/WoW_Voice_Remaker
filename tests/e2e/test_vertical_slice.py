@@ -342,6 +342,31 @@ class TestVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(len(exports_list), 1)
                 self.assertEqual(exports_list[0]["zip_path"], str(packaged))
 
+    def test_two_quests_with_the_same_line_both_export(self) -> None:
+        with temp_dir("wvr_repeated_") as tmp:
+            sample = _write_csv_slice(tmp / "two.csv", 1)
+            _, row = sample.read_text("utf-8").splitlines()
+            with sample.open("a", encoding="utf-8") as file:
+                file.write(row.replace("accept,9101,", "accept,9102,") + "\n")
+            with StudioService.init_project(tmp / "project") as svc:
+                svc.apply_corpus(
+                    "voiceover_csv", sample, source_name="two",
+                    upstream_revision="v1", license_notes="Original test fixture",
+                )
+                svc.prepare_text(auto_approve_deterministic=True, reviewed_by="tester")
+                svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+                svc.assign_voices()
+                self.assertEqual(svc.build_render_queue().created, 2)
+                run = svc.run_render_queue_subprocess(max_workers=2)
+                self.assertEqual((run.succeeded, run.cache_hits), (1, 1))
+                self.assertEqual(svc.master_succeeded_jobs()["mastered_count"], 2)
+                self.assertEqual(svc.run_qc()["passed"], 2)
+                svc.approve_passing_artifacts("tester")
+                stage = Path(svc.build_export()["staging_dir"])
+                meta = json.loads((stage / "generated/manifest.json").read_text("utf-8"))
+                self.assertEqual(meta["coverage"]["exported_count"], 2)
+                self.assertEqual(len(list(stage.rglob("*.mp3"))), 2)
+
     def test_each_client_exports_its_own_mastering_preset_and_toc(self) -> None:
         for spec in list_export_adapters():
             with self.subTest(adapter=spec.adapter_id), temp_dir("wvr_client_") as tmp:
