@@ -1,0 +1,25 @@
+{
+  "name": "wow-voice-remaker-desktop",
+  "version": "0.1.0",
+  "description": "Local-first desktop production studio and hardware-aware model cookbook for WoW Classic AI voice packs.",
+  "main": "main.js",
+  "private": true,
+  "homepage": "https://github.com/justStellaxo/WoW_Voice_Remaker",
+  "author": "WOW Voice Remaker Contributors",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage deb",
+    "dist:mac": "electron-builder --mac dmg"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

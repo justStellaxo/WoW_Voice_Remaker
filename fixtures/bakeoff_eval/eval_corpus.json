@@ -1,0 +1,319 @@
+{
+  "schema_version": "1.0",
+  "locale": "enUS",
+  "license_notes": "100% original synthetic fantasy evaluation corpus for WOW Voice Remaker model bake-offs. Zero Blizzard IP.",
+  "minimum_generations_per_config": 3,
+  "categories": [
+    "short_greetings",
+    "questions_and_exclamations",
+    "long_narration",
+    "nested_punctuation_and_pauses",
+    "invented_names_and_locations",
+    "numbers_abbreviations_currencies",
+    "emotional_delivery",
+    "reference_clip_conditions",
+    "demographic_archetypes",
+    "vocal_textures"
+  ],
+  "items": [
+    {
+      "id": "eval_greet_01",
+      "category": "short_greetings",
+      "text": "Well met, traveler.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "low", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_greet_02",
+      "category": "short_greetings",
+      "text": "Mind the sparks!",
+      "delivery": "urgent",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "high", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_greet_03",
+      "category": "short_greetings",
+      "text": "Safe roads ahead.",
+      "delivery": "warm",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_qexc_01",
+      "category": "questions_and_exclamations",
+      "text": "Did you truly cross the Drakmoor causeway alone? By the forge, you have nerve!",
+      "delivery": "warm",
+      "archetype": {"sex": "male", "age_band": "elderly", "pitch": "low", "texture": "rough"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Drakmoor"]
+    },
+    {
+      "id": "eval_qexc_02",
+      "category": "questions_and_exclamations",
+      "text": "Hold! Who gave you leave to open the Kaelthar seal, and why does your lantern burn violet?",
+      "delivery": "suspicious",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Kaelthar"]
+    },
+    {
+      "id": "eval_qexc_03",
+      "category": "questions_and_exclamations",
+      "text": "Stand back from the alembic! Do you want the whole Veylshade apothecary painted in glowing soot?",
+      "delivery": "angry",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "breathy"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Veylshade"]
+    },
+    {
+      "id": "eval_narr_01",
+      "category": "long_narration",
+      "text": "Long before the beacon towers of Osthaven were raised above the coastal bluffs, the surveyors of the Sunreach Marches charted every shifting creek between Veylshade and the sunken arches of Drakmoor. In those quiet decades, a messenger could ride from Frostspire to Saltwind Cove bearing only a copper charter and a sealed lantern, confident that every watchhouse along the high road would offer dry peat, warm broth, and a fresh relay mount. Yet winter storms do not respect old treaties. When the basalt quarry beneath Kaelthar fractured during the third solstice thaw, strange tremors woke dormant wards along the northern ridges, driving highland timber wolves toward the grazing valleys and snuffing out three signal cairns in a single night. Now the garrison stands stretched from the harbor breakwaters to the mountain pass, counting on seasoned travelers to mend what neglect and cold stone have undone.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "elderly", "pitch": "low", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Osthaven", "Sunreach", "Veylshade", "Drakmoor", "Frostspire", "Saltwind Cove", "Kaelthar"]
+    },
+    {
+      "id": "eval_narr_02",
+      "category": "long_narration",
+      "text": "Archivist Lyra Dawnweaver always told her apprentices that history is rarely lost to fire; far more often, it disappears because someone misplaced the key to a damp cellar. Beneath the mossy steps of Zulveth lie seven vaulted cisterns built to store river records, astronomical brass plates, and merchant ledgers from the earliest caravans that traded amber resin for Deepforge steel. When raiders overturned the boundary markers ten autumns ago, the eastern stairwell flooded to the waist, leaving only the upper ledges dry enough to preserve the wax-dipped scrolls. If you descend with a shielded torch and steady footing, ignore the echoing drip from the fractured ceiling arches and inspect the iron coffers bolted near the northern pillar. Bring back every intact rubric you uncover, no matter how faded the margins appear, for even half a margin note can settle a century of border disputes across the marches.",
+      "delivery": "mysterious",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Lyra Dawnweaver", "Zulveth", "Deepforge"]
+    },
+    {
+      "id": "eval_punct_01",
+      "category": "nested_punctuation_and_pauses",
+      "text": "Listen carefully — no, do not interrupt — because Marshal Aldric wrote only one line on this dispatch: \"If the Kaelthar bridge holds until dawn, sound two horns; if it yields, retreat to Osthaven.\"\n\nHe left no margin for pride. Still, ask yourself (quietly, before the watch changes): will the northern outriders hear two horns through this gale?",
+      "delivery": "urgent",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Aldric", "Kaelthar", "Osthaven"]
+    },
+    {
+      "id": "eval_punct_02",
+      "category": "nested_punctuation_and_pauses",
+      "text": "First, weigh the powder — precisely three measures, never four; next, fold in crushed Bramblefen leaf (dried over cedar ash, not birch); finally, whisper the ledger title: 'Charter of the Sable Lantern.'\n\nSkip a single pause and the glass cracks. Every. Single. Time.",
+      "delivery": "suspicious",
+      "archetype": {"sex": "female", "age_band": "elderly", "pitch": "low", "texture": "breathy"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Bramblefen", "Sable Lantern"]
+    },
+    {
+      "id": "eval_names_01",
+      "category": "invented_names_and_locations",
+      "text": "Quartermaster Vorgak Ironjaw dispatched couriers from Drakmoor through Zulveth to warn Sentinel Thalor Mistblade before the Veylshade mist reached Myrrenhold.",
+      "delivery": "urgent",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "low", "texture": "rough"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Vorgak", "Drakmoor", "Zulveth", "Thalor", "Veylshade", "Myrrenhold"]
+    },
+    {
+      "id": "eval_names_02",
+      "category": "invented_names_and_locations",
+      "text": "Tinker Fizwick Gearspark traded an Aetherstone resonator with Runesmith Borin Deepforge in Frostspire, while Apothecary Selene Ashveil cataloged spores outside Cinderhollow.",
+      "delivery": "calm",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Fizwick", "Aetherstone", "Deepforge", "Frostspire", "Ashveil", "Cinderhollow"]
+    },
+    {
+      "id": "eval_num_01",
+      "category": "numbers_abbreviations_currencies",
+      "text": "Sgt. Garrick logged x12 Sunstone Shards and x5 iron rivets under Order IV; Capt. Brenna approved 4g 25s 10c upon receipt at Pier 3.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "mid", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Sunstone"]
+    },
+    {
+      "id": "eval_num_02",
+      "category": "numbers_abbreviations_currencies",
+      "text": "Arch. Lyra compared Charter II against Vault IX ledgers, finding 142 crates valued at 18g 70s 5c — nearly 35% above Lt. Corin's estimate.",
+      "delivery": "suspicious",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_emo_calm",
+      "category": "emotional_delivery",
+      "text": "Set your pack beside the hearth and let the rain run off your cloak; the road to Osthaven will still be waiting at sunrise.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "elderly", "pitch": "low", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Osthaven"]
+    },
+    {
+      "id": "eval_emo_warm",
+      "category": "emotional_delivery",
+      "text": "Ah, you made it back in one piece! Pull up a stool — fresh oatcakes just came off the Frostspire kiln.",
+      "delivery": "warm",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Frostspire"]
+    },
+    {
+      "id": "eval_emo_suspicious",
+      "category": "emotional_delivery",
+      "text": "Strange that a stranger carrying a Kaelthar wax seal asks so many questions about the harbor locks after midnight.",
+      "delivery": "suspicious",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "low", "texture": "rough"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Kaelthar"]
+    },
+    {
+      "id": "eval_emo_sad",
+      "category": "emotional_delivery",
+      "text": "We hung three lanterns on the Veylshade willow for the scouts who never returned; by winter, only one flame stayed lit.",
+      "delivery": "sad",
+      "archetype": {"sex": "female", "age_band": "elderly", "pitch": "mid", "texture": "breathy"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Veylshade"]
+    },
+    {
+      "id": "eval_emo_urgent",
+      "category": "emotional_delivery",
+      "text": "Grab the spare coil and bolt the sluice gate right now — if the pressure valve blows, Cinderhollow loses power before dawn!",
+      "delivery": "urgent",
+      "archetype": {"sex": "female", "age_band": "young", "pitch": "high", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Cinderhollow"]
+    },
+    {
+      "id": "eval_emo_angry",
+      "category": "emotional_delivery",
+      "text": "Enough excuses! Three supply carts vanished outside Drakmoor on your watch, and you dare stand here empty-handed?",
+      "delivery": "angry",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "low", "texture": "rough"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Drakmoor"]
+    },
+    {
+      "id": "eval_emo_mysterious",
+      "category": "emotional_delivery",
+      "text": "When the tide withdraws from Zulveth at the dark of the moon, the sunken obelisks hum a chord older than any living tongue.",
+      "delivery": "mysterious",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "low", "texture": "breathy"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Zulveth"]
+    },
+    {
+      "id": "eval_ref_clean",
+      "category": "reference_clip_conditions",
+      "text": "Inspect the bronze astrolabe carefully before aligning the mirror over the Kaelthar meridian.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "mid", "texture": "resonant"},
+      "reference_condition": "clean",
+      "reference_notes": "Authorized clean studio reference (-16 LUFS, dry room, >= 24 kHz).",
+      "watchlist_entities": ["Kaelthar"]
+    },
+    {
+      "id": "eval_ref_degraded",
+      "category": "reference_clip_conditions",
+      "text": "Inspect the bronze astrolabe carefully before aligning the mirror over the Kaelthar meridian.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "mid", "texture": "resonant"},
+      "reference_condition": "degraded_authorized",
+      "reference_notes": "Authorized degraded reference (mild room ambience + 8 kHz bandwidth limit) to evaluate cloning robustness.",
+      "watchlist_entities": ["Kaelthar"]
+    },
+    {
+      "id": "eval_demo_young_male",
+      "category": "demographic_archetypes",
+      "text": "I ran all the way from the Osthaven dockyard — Captain Brenna says the supply cutter just cleared the headland!",
+      "delivery": "urgent",
+      "archetype": {"sex": "male", "age_band": "young", "pitch": "high", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Osthaven"]
+    },
+    {
+      "id": "eval_demo_young_female",
+      "category": "demographic_archetypes",
+      "text": "Hold steady while I calibrate the brass spring; one twist too far and the whole cogwheel skips three teeth.",
+      "delivery": "warm",
+      "archetype": {"sex": "female", "age_band": "young", "pitch": "high", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_demo_adult_male",
+      "category": "demographic_archetypes",
+      "text": "Keep formation along the stone parapet and watch the treeline; raiders always probe the weakest lantern first.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "low", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_demo_adult_female",
+      "category": "demographic_archetypes",
+      "text": "Every herb harvested in Veylshade carries a bitter trace of marsh iron; steep it gently or the tonic turns sour.",
+      "delivery": "calm",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Veylshade"]
+    },
+    {
+      "id": "eval_demo_elderly_male",
+      "category": "demographic_archetypes",
+      "text": "Forty winters have I hammered runed steel at Frostspire, and never once did an honest anvil crack under patient work.",
+      "delivery": "warm",
+      "archetype": {"sex": "male", "age_band": "elderly", "pitch": "low", "texture": "rough"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Frostspire"]
+    },
+    {
+      "id": "eval_demo_elderly_female",
+      "category": "demographic_archetypes",
+      "text": "Memory fades like chalk on wet slate, child, yet the old wardstones of Myrrenhold remember every oath spoken beside them.",
+      "delivery": "mysterious",
+      "archetype": {"sex": "female", "age_band": "elderly", "pitch": "mid", "texture": "breathy"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Myrrenhold"]
+    },
+    {
+      "id": "eval_tex_low_rough",
+      "category": "vocal_textures",
+      "text": "Sharpen your axe and check your buckles; the iron mines of Drakmoor show no mercy to soft hands.",
+      "delivery": "angry",
+      "archetype": {"sex": "male", "age_band": "adult", "pitch": "low", "texture": "rough"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Drakmoor"]
+    },
+    {
+      "id": "eval_tex_mid_smooth",
+      "category": "vocal_textures",
+      "text": "Follow the silver moss along the canopy trail and you will reach the Verdant Warden watchpost by noon.",
+      "delivery": "calm",
+      "archetype": {"sex": "female", "age_band": "adult", "pitch": "mid", "texture": "smooth"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_tex_high_breathy",
+      "category": "vocal_textures",
+      "text": "Hush now — listen past the wind through the reeds; something with pale wings just glided over the lantern.",
+      "delivery": "mysterious",
+      "archetype": {"sex": "female", "age_band": "young", "pitch": "high", "texture": "breathy"},
+      "reference_condition": "clean",
+      "watchlist_entities": []
+    },
+    {
+      "id": "eval_tex_low_resonant",
+      "category": "vocal_textures",
+      "text": "By charter of the Sunreach Compact, the gates of Kaelthar stand open to every guild banner sworn to peace.",
+      "delivery": "calm",
+      "archetype": {"sex": "male", "age_band": "elderly", "pitch": "low", "texture": "resonant"},
+      "reference_condition": "clean",
+      "watchlist_entities": ["Sunreach", "Kaelthar"]
+    }
+  ]
+}

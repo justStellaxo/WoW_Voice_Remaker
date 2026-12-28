@@ -1,0 +1,1164 @@
+"""Persistent SQLite render queue with cache deduplication and crash-safe lease recovery."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from wow_voice_remaker.database import ProjectDatabase
+from wow_voice_remaker.domain import (
+    ApprovalStatus,
+    DeliveryPlan,
+    JobState,
+    QCStatus,
+    SecurityError,
+    WorkerError,
+    canonical_json,
+    utc_now_iso,
+)
+from wow_voice_remaker.providers.contracts import SynthesisRequest, TTSProvider
+from wow_voice_remaker.queue.cache_key import (
+    RenderCacheKeyInput,
+    compute_render_cache_key,
+)
+from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.registry import VoiceRegistry
+
+_EXCLUDED_DYNAMIC_STATUS = "excluded_dynamic"
+_CANCELLABLE_STATES: frozenset[str] = frozenset(
+    {
+        JobState.PENDING.value,
+        JobState.RUNNING.value,
+        JobState.FAILED.value,
+    }
+)
+
+
+def _format_utc_iso(dt: datetime) -> str:
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_utc_iso(raw: str) -> datetime:
+    parsed = datetime.fromisoformat(raw.strip())
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _parse_json_object(raw: Any) -> dict[str, Any]:
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+@dataclass(frozen=True, slots=True)
+class QueueBuildReport:
+    """Summary returned by `RenderQueueManager.build_queue`."""
+
+    created: int
+    cache_hits: int
+    skipped_excluded: int
+    total_considered: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "created": self.created,
+            "cache_hits": self.cache_hits,
+            "skipped_excluded": self.skipped_excluded,
+            "total_considered": self.total_considered,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class QueueRunReport:
+    """Summary returned by `RenderQueueManager.run_batch`.
+
+    Disjoint outcome invariant: `processed == succeeded + cache_hits + failed + cancelled`.
+    """
+
+    processed: int
+    succeeded: int
+    cache_hits: int
+    failed: int
+    cancelled: int
+    paused: bool
+    reclaimed_stale: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "processed": self.processed,
+            "succeeded": self.succeeded,
+            "cache_hits": self.cache_hits,
+            "failed": self.failed,
+            "cancelled": self.cancelled,
+            "paused": self.paused,
+            "reclaimed_stale": self.reclaimed_stale,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class QueueStatusSummary:
+    """Per-state counts and total number of render jobs for a project."""
+
+    counts_by_state: dict[str, int]
+    total: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "counts_by_state": dict(self.counts_by_state),
+            "total": self.total,
+        }
+
+
+class RenderQueueManager:
+    """SQLite-backed render job queue with content-addressed caching and lease recovery."""
+
+    def __init__(self, db: ProjectDatabase, artifact_store: ArtifactStore) -> None:
+        self.db = db
+        self.artifact_store = artifact_store
+        self.registry = VoiceRegistry(db)
+        self.resolver = AssignmentResolver(db)
+
+    # ------------------------------------------------------------------
+    # Inspection helpers
+    # ------------------------------------------------------------------
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        """Fetch a single render_job row by ID, or None if not found."""
+        row = self.db.fetchone("SELECT * FROM render_job WHERE id = ?", (job_id,))
+        return dict(row) if row is not None else None
+
+    def list_jobs(
+        self,
+        project_id: str,
+        *,
+        state: JobState | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List render jobs for a project, optionally filtered by state."""
+        clauses = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if state is not None:
+            job_state = state if isinstance(state, JobState) else JobState(state)
+            clauses.append("state = ?")
+            params.append(job_state.value)
+        sql = (
+            "SELECT * FROM render_job WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY created_at ASC, id ASC"
+        )
+        return [dict(r) for r in self.db.fetchall(sql, params)]
+
+    def status(self, project_id: str) -> QueueStatusSummary:
+        """Return counts of render jobs by canonical `JobState` and total count."""
+        counts: dict[str, int] = {state.value: 0 for state in JobState}
+        rows = self.db.fetchall(
+            """
+            SELECT state, COUNT(*) AS cnt
+            FROM render_job
+            WHERE project_id = ?
+            GROUP BY state
+            """,
+            (project_id,),
+        )
+        for row in rows:
+            state_key = str(row["state"])
+            counts[state_key] = int(row["cnt"])
+        return QueueStatusSummary(counts_by_state=counts, total=sum(counts.values()))
+
+    # ------------------------------------------------------------------
+    # Internal cache & artifact helpers
+    # ------------------------------------------------------------------
+
+    def _find_intact_cached_master_artifact(
+        self,
+        project_id: str,
+        cache_key: str,
+        *,
+        exclude_job_id: str | None = None,
+    ) -> str | None:
+        """Return verified master artifact ID from an approved/succeeded job with cache_key."""
+        if exclude_job_id is not None:
+            rows = self.db.fetchall(
+                """
+                SELECT rj.id AS job_id, rj.state, a.id AS artifact_id, a.rel_path, a.sha256
+                FROM render_job rj
+                JOIN artifact a ON a.id = rj.master_artifact_id
+                WHERE rj.project_id = ?
+                  AND rj.cache_key = ?
+                  AND rj.id != ?
+                  AND rj.state IN (?, ?)
+                ORDER BY
+                    CASE WHEN rj.state = ? THEN 0 ELSE 1 END,
+                    rj.updated_at DESC,
+                    rj.id DESC
+                """,
+                (
+                    project_id,
+                    cache_key,
+                    exclude_job_id,
+                    JobState.APPROVED.value,
+                    JobState.SUCCEEDED.value,
+                    JobState.APPROVED.value,
+                ),
+            )
+        else:
+            rows = self.db.fetchall(
+                """
+                SELECT rj.id AS job_id, rj.state, a.id AS artifact_id, a.rel_path, a.sha256
+                FROM render_job rj
+                JOIN artifact a ON a.id = rj.master_artifact_id
+                WHERE rj.project_id = ?
+                  AND rj.cache_key = ?
+                  AND rj.state IN (?, ?)
+                ORDER BY
+                    CASE WHEN rj.state = ? THEN 0 ELSE 1 END,
+                    rj.updated_at DESC,
+                    rj.id DESC
+                """,
+                (
+                    project_id,
+                    cache_key,
+                    JobState.APPROVED.value,
+                    JobState.SUCCEEDED.value,
+                    JobState.APPROVED.value,
+                ),
+            )
+
+        for row in rows:
+            rel_path = str(row["rel_path"])
+            expected_sha = str(row["sha256"])
+            try:
+                if self.artifact_store.verify(rel_path, expected_sha):
+                    return str(row["artifact_id"])
+            except SecurityError:
+                continue
+        return None
+
+    def _has_active_job_for_cache_key(self, project_id: str, cache_key: str) -> bool:
+        row = self.db.fetchone(
+            """
+            SELECT id FROM render_job
+            WHERE project_id = ?
+              AND cache_key = ?
+              AND state IN (?, ?)
+            LIMIT 1
+            """,
+            (
+                project_id,
+                cache_key,
+                JobState.PENDING.value,
+                JobState.RUNNING.value,
+            ),
+        )
+        return row is not None
+
+    def _resolve_verified_artifact_path(
+        self,
+        project_id: str,
+        kind: str,
+        sha256_hex: str | None,
+    ) -> Path | None:
+        if not sha256_hex:
+            return None
+        row = self.db.fetchone(
+            """
+            SELECT rel_path, sha256
+            FROM artifact
+            WHERE project_id = ? AND kind = ? AND sha256 = ?
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (project_id, kind, sha256_hex),
+        )
+        if row is None:
+            return None
+        rel_path = str(row["rel_path"])
+        try:
+            if self.artifact_store.verify(rel_path, str(row["sha256"])):
+                return self.artifact_store.resolve_path(rel_path)
+        except SecurityError:
+            return None
+        return None
+
+    # ------------------------------------------------------------------
+    # Queue construction
+    # ------------------------------------------------------------------
+
+    def build_queue(
+        self,
+        project_id: str,
+        *,
+        provider_id: str,
+        model_revision: str,
+        mastering_preset_id: str,
+        mastering_preset_hash: str,
+        generation_params: Mapping[str, Any] | None = None,
+        max_attempts: int = 3,
+        only_approved_revisions: bool = False,
+    ) -> QueueBuildReport:
+        """Enqueue render jobs for latest active utterance revisions with cache deduplication."""
+        if self.db.get_project(project_id) is None:
+            raise KeyError(f"Project not found: {project_id!r}")
+
+        clean_provider = provider_id.strip()
+        clean_model_rev = model_revision.strip()
+        clean_preset_id = mastering_preset_id.strip()
+        clean_preset_hash = mastering_preset_hash.strip()
+        if not clean_provider:
+            raise ValueError("provider_id must be non-empty")
+        if not clean_model_rev:
+            raise ValueError("model_revision must be non-empty")
+        if not clean_preset_id:
+            raise ValueError("mastering_preset_id must be non-empty")
+        if not clean_preset_hash:
+            raise ValueError("mastering_preset_hash must be non-empty")
+        if max_attempts < 1:
+            raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
+
+        norm_gen_params: dict[str, Any] = dict(generation_params or {})
+        gen_params_json = canonical_json(norm_gen_params)
+
+        if only_approved_revisions:
+            rev_filter_sql = "AND ur2.approval_status = ?"
+            query_params: tuple[Any, ...] = (ApprovalStatus.APPROVED.value, project_id)
+        else:
+            rev_filter_sql = "AND ur2.approval_status != ?"
+            query_params = (ApprovalStatus.REJECTED.value, project_id)
+
+        rows = self.db.fetchall(
+            f"""
+            SELECT
+                u.id AS utterance_id,
+                u.game_flavor AS game_flavor,
+                u.locale AS locale,
+                u.npc_id AS npc_id,
+                u.speaker_key AS speaker_key,
+                ur.id AS revision_id,
+                ur.spoken_text_sha256 AS spoken_text_sha256,
+                ur.dynamic_var_status AS dynamic_var_status
+            FROM utterance u
+            JOIN utterance_revision ur ON ur.id = (
+                SELECT ur2.id
+                FROM utterance_revision ur2
+                WHERE ur2.utterance_id = u.id
+                  {rev_filter_sql}
+                ORDER BY ur2.revision_number DESC
+                LIMIT 1
+            )
+            WHERE u.project_id = ?
+            ORDER BY u.created_at ASC, u.id ASC
+            """,
+            query_params,
+        )
+
+        created = 0
+        cache_hits = 0
+        skipped_excluded = 0
+        total_considered = 0
+
+        npc_res_cache: dict[str, AssignmentResolution] = {}
+        profile_cache: dict[str, dict[str, Any]] = {}
+        now = utc_now_iso()
+
+        with self.db.transaction():
+            for row in rows:
+                total_considered += 1
+
+                if str(row["dynamic_var_status"]) == _EXCLUDED_DYNAMIC_STATUS:
+                    skipped_excluded += 1
+                    continue
+
+                npc_id = str(row["npc_id"]) if row["npc_id"] is not None else None
+                if npc_id is not None:
+                    resolution = npc_res_cache.get(npc_id)
+                    if resolution is None:
+                        resolution = self.resolver.resolve_npc(project_id, npc_id)
+                        npc_res_cache[npc_id] = resolution
+                else:
+                    resolution = self.resolver.resolve_speaker_key_only(
+                        project_id, str(row["speaker_key"])
+                    )
+
+                profile_id = resolution.voice_profile_id
+                profile = profile_cache.get(profile_id)
+                if profile is None:
+                    profile = self.registry.require_profile(profile_id)
+                    profile_cache[profile_id] = profile
+
+                cache_key_input = RenderCacheKeyInput(
+                    game_flavor=str(row["game_flavor"]),
+                    locale=str(row["locale"]),
+                    utterance_revision_hash=str(row["spoken_text_sha256"]),
+                    voice_profile_revision_hash=str(profile["profile_revision_hash"]),
+                    tts_provider_id=clean_provider,
+                    tts_model_revision=clean_model_rev,
+                    generation_params=norm_gen_params,
+                    mastering_preset_hash=clean_preset_hash,
+                )
+                cache_key = compute_render_cache_key(cache_key_input)
+
+                if (
+                    self._find_intact_cached_master_artifact(project_id, cache_key)
+                    is not None
+                ):
+                    cache_hits += 1
+                    continue
+
+                if self._has_active_job_for_cache_key(project_id, cache_key):
+                    continue
+
+                job_id = f"rjob-{uuid.uuid4().hex[:16]}"
+                self.db.execute(
+                    """
+                    INSERT INTO render_job (
+                        id, project_id, utterance_revision_id, voice_profile_id,
+                        provider_id, model_revision, generation_params_json,
+                        mastering_preset_id, cache_key, state, attempt_count,
+                        max_attempts, lease_owner, lease_expires_at,
+                        error_code, error_message,
+                        master_artifact_id, delivery_artifact_id,
+                        created_at, updated_at
+                    ) VALUES (
+                        ?, ?, ?, ?,
+                        ?, ?, ?,
+                        ?, ?, ?, 0,
+                        ?, NULL, NULL,
+                        NULL, NULL,
+                        NULL, NULL,
+                        ?, ?
+                    )
+                    """,
+                    (
+                        job_id,
+                        project_id,
+                        str(row["revision_id"]),
+                        profile_id,
+                        clean_provider,
+                        clean_model_rev,
+                        gen_params_json,
+                        clean_preset_id,
+                        cache_key,
+                        JobState.PENDING.value,
+                        int(max_attempts),
+                        now,
+                        now,
+                    ),
+                )
+                created += 1
+
+        return QueueBuildReport(
+            created=created,
+            cache_hits=cache_hits,
+            skipped_excluded=skipped_excluded,
+            total_considered=total_considered,
+        )
+
+    # ------------------------------------------------------------------
+    # Crash recovery / stale lease reclamation
+    # ------------------------------------------------------------------
+
+    def reclaim_stale_jobs(
+        self,
+        project_id: str,
+        *,
+        now_iso: str | None = None,
+        force_all_running: bool = False,
+    ) -> list[str]:
+        """Reclaim expired (or all, on crash recovery) `running` render jobs.
+
+        Jobs whose `attempt_count >= max_attempts` transition to `failed` with
+        `error_code = 'E_MAX_ATTEMPTS'`; all other reclaimed jobs return to `pending`
+        with lease metadata cleared.
+        """
+        effective_now = now_iso.strip() if now_iso else utc_now_iso()
+        now_dt = _parse_utc_iso(effective_now)
+        reclaimed: list[str] = []
+
+        with self.db.transaction():
+            rows = self.db.fetchall(
+                """
+                SELECT id, attempt_count, max_attempts, lease_expires_at
+                FROM render_job
+                WHERE project_id = ? AND state = ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (project_id, JobState.RUNNING.value),
+            )
+
+            for row in rows:
+                lease_expires_raw = row["lease_expires_at"]
+                if not force_all_running and lease_expires_raw is not None:
+                    if _parse_utc_iso(str(lease_expires_raw)) > now_dt:
+                        continue
+
+                job_id = str(row["id"])
+                attempt_count = int(row["attempt_count"])
+                max_attempts = int(row["max_attempts"])
+
+                if attempt_count >= max_attempts:
+                    self.db.execute(
+                        """
+                        UPDATE render_job
+                        SET state = ?,
+                            lease_owner = NULL,
+                            lease_expires_at = NULL,
+                            error_code = ?,
+                            error_message = ?,
+                            updated_at = ?
+                        WHERE id = ? AND state = ?
+                        """,
+                        (
+                            JobState.FAILED.value,
+                            "E_MAX_ATTEMPTS",
+                            (
+                                f"Render job exhausted max_attempts ({max_attempts}) "
+                                "during stale lease recovery"
+                            ),
+                            effective_now,
+                            job_id,
+                            JobState.RUNNING.value,
+                        ),
+                    )
+                else:
+                    self.db.execute(
+                        """
+                        UPDATE render_job
+                        SET state = ?,
+                            lease_owner = NULL,
+                            lease_expires_at = NULL,
+                            updated_at = ?
+                        WHERE id = ? AND state = ?
+                        """,
+                        (
+                            JobState.PENDING.value,
+                            effective_now,
+                            job_id,
+                            JobState.RUNNING.value,
+                        ),
+                    )
+                reclaimed.append(job_id)
+
+        return reclaimed
+
+    # ------------------------------------------------------------------
+    # Queue execution
+    # ------------------------------------------------------------------
+
+    def _select_pending_batch(
+        self,
+        project_id: str,
+        *,
+        limit: int,
+        exclude_job_ids: set[str],
+    ) -> list[str]:
+        cursor = self.db.execute(
+            """
+            SELECT id
+            FROM render_job
+            WHERE project_id = ? AND state = ?
+            ORDER BY created_at ASC, id ASC
+            """,
+            (project_id, JobState.PENDING.value),
+        )
+        selected: list[str] = []
+        for row in cursor:
+            job_id = str(row["id"])
+            if job_id in exclude_job_ids:
+                continue
+            selected.append(job_id)
+            if len(selected) >= limit:
+                break
+        cursor.close()
+        return selected
+
+    def _lease_job(
+        self,
+        job_id: str,
+        *,
+        lease_owner: str,
+        lease_ttl_seconds: int,
+    ) -> dict[str, Any] | None:
+        now_dt = datetime.now(UTC)
+        now_iso = _format_utc_iso(now_dt)
+        expires_iso = _format_utc_iso(now_dt + timedelta(seconds=lease_ttl_seconds))
+
+        with self.db.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE render_job
+                SET state = ?,
+                    attempt_count = attempt_count + 1,
+                    lease_owner = ?,
+                    lease_expires_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (
+                    JobState.RUNNING.value,
+                    lease_owner,
+                    expires_iso,
+                    now_iso,
+                    job_id,
+                    JobState.PENDING.value,
+                ),
+            )
+            if cur.rowcount != 1:
+                return None
+
+            row = self.db.fetchone(
+                """
+                SELECT
+                    rj.id AS job_id,
+                    rj.project_id AS project_id,
+                    rj.utterance_revision_id AS utterance_revision_id,
+                    rj.voice_profile_id AS voice_profile_id,
+                    rj.provider_id AS provider_id,
+                    rj.model_revision AS model_revision,
+                    rj.generation_params_json AS generation_params_json,
+                    rj.mastering_preset_id AS mastering_preset_id,
+                    rj.cache_key AS cache_key,
+                    rj.attempt_count AS attempt_count,
+                    rj.max_attempts AS max_attempts,
+                    ur.spoken_text AS spoken_text,
+                    ur.delivery_plan_json AS delivery_plan_json,
+                    u.locale AS locale,
+                    vp.archetype_id AS archetype_id,
+                    vp.reference_audio_sha256 AS reference_audio_sha256,
+                    vp.reference_transcript AS reference_transcript,
+                    vp.reusable_prompt_sha256 AS reusable_prompt_sha256
+                FROM render_job rj
+                JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+                JOIN utterance u ON u.id = ur.utterance_id
+                JOIN voice_profile vp ON vp.id = rj.voice_profile_id
+                WHERE rj.id = ?
+                """,
+                (job_id,),
+            )
+            return dict(row) if row is not None else None
+
+    def _build_synthesis_request(
+        self,
+        job_ctx: Mapping[str, Any],
+        output_wav_path: Path,
+    ) -> SynthesisRequest:
+        project_id = str(job_ctx["project_id"])
+        gen_params = _parse_json_object(job_ctx["generation_params_json"])
+
+        raw_seed = gen_params.get("seed", 0)
+        try:
+            seed = int(raw_seed) if raw_seed is not None else 0
+        except (TypeError, ValueError):
+            seed = 0
+
+        raw_fault = gen_params.get("fault_inject")
+        fault_inject = str(raw_fault) if isinstance(raw_fault, str) and raw_fault else None
+
+        extra_params = {
+            k: v for k, v in gen_params.items() if k not in ("seed", "fault_inject")
+        }
+
+        delivery_data = _parse_json_object(job_ctx["delivery_plan_json"])
+        delivery = DeliveryPlan.from_dict(delivery_data) if delivery_data else DeliveryPlan()
+
+        archetype_hints: dict[str, str] = {}
+        if job_ctx.get("archetype_id"):
+            archetype_hints["archetype_id"] = str(job_ctx["archetype_id"])
+
+        ref_audio_path = self._resolve_verified_artifact_path(
+            project_id, "references", job_ctx.get("reference_audio_sha256")
+        )
+        prompt_path = self._resolve_verified_artifact_path(
+            project_id, "cache", job_ctx.get("reusable_prompt_sha256")
+        )
+
+        return SynthesisRequest(
+            job_id=str(job_ctx["job_id"]),
+            text=str(job_ctx["spoken_text"]),
+            locale=str(job_ctx["locale"]),
+            voice_profile_id=str(job_ctx["voice_profile_id"]),
+            output_wav_path=output_wav_path,
+            delivery=delivery,
+            seed=seed,
+            reference_audio_path=ref_audio_path,
+            reference_transcript=job_ctx.get("reference_transcript"),
+            reusable_prompt_path=prompt_path,
+            archetype_hints=archetype_hints,
+            extra_params=extra_params,
+            fault_inject=fault_inject,
+        )
+
+    def _complete_with_cached_master(
+        self,
+        job_id: str,
+        cached_master_artifact_id: str,
+    ) -> str:
+        """Transition a running job to `succeeded` using a verified cached master artifact.
+
+        Never transitions automatically to `approved`. Returns resulting state category:
+        `'cache_hit'` or `'cancelled'`.
+        """
+        now = utc_now_iso()
+        with self.db.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE render_job
+                SET state = ?,
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    error_code = NULL,
+                    error_message = NULL,
+                    master_artifact_id = ?,
+                    updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (
+                    JobState.SUCCEEDED.value,
+                    cached_master_artifact_id,
+                    now,
+                    job_id,
+                    JobState.RUNNING.value,
+                ),
+            )
+            if cur.rowcount == 1:
+                return "cache_hit"
+        return "cancelled"
+
+    def _complete_with_synthesized_master(
+        self,
+        *,
+        project_id: str,
+        job_id: str,
+        wav_path: Path,
+        sample_rate_hz: int,
+        channels: int,
+        duration_ms: int,
+    ) -> str:
+        """Store master WAV, insert `artifact` row, and mark job `succeeded` (never `approved`)."""
+        pre_state = self.db.fetchone(
+            "SELECT state FROM render_job WHERE id = ?",
+            (job_id,),
+        )
+        if pre_state is None or str(pre_state["state"]) != JobState.RUNNING.value:
+            return "cancelled"
+
+        stored = self.artifact_store.store_file("masters", wav_path, ext="wav")
+        artifact_id = f"art-{uuid.uuid4().hex[:16]}"
+        now = utc_now_iso()
+
+        with self.db.transaction():
+            state_row = self.db.fetchone(
+                "SELECT state FROM render_job WHERE id = ?",
+                (job_id,),
+            )
+            if state_row is None or str(state_row["state"]) != JobState.RUNNING.value:
+                return "cancelled"
+
+            self.db.execute(
+                """
+                INSERT INTO artifact (
+                    id, project_id, kind, rel_path, sha256, byte_size, format,
+                    sample_rate_hz, channels, duration_ms,
+                    qc_status, qc_summary_json, approval_status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                """,
+                (
+                    artifact_id,
+                    project_id,
+                    "masters",
+                    stored.rel_path,
+                    stored.sha256,
+                    stored.byte_size,
+                    "wav",
+                    int(sample_rate_hz),
+                    int(channels),
+                    int(duration_ms),
+                    QCStatus.PENDING.value,
+                    ApprovalStatus.DRAFT.value,
+                    now,
+                ),
+            )
+            self.db.execute(
+                """
+                UPDATE render_job
+                SET state = ?,
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    error_code = NULL,
+                    error_message = NULL,
+                    master_artifact_id = ?,
+                    updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (
+                    JobState.SUCCEEDED.value,
+                    artifact_id,
+                    now,
+                    job_id,
+                    JobState.RUNNING.value,
+                ),
+            )
+        return "succeeded"
+
+    def _record_job_error(
+        self,
+        *,
+        job_id: str,
+        attempt_count: int,
+        max_attempts: int,
+        exc: Exception,
+    ) -> str:
+        """Persist failure state (or retry back to `pending`), returning outcome category."""
+        now = utc_now_iso()
+        if isinstance(exc, WorkerError):
+            error_code = exc.code
+            error_message = exc.message
+            if exc.code == "E_CANCELLED":
+                with self.db.transaction():
+                    self.db.execute(
+                        """
+                        UPDATE render_job
+                        SET state = ?,
+                            lease_owner = NULL,
+                            lease_expires_at = NULL,
+                            error_code = ?,
+                            error_message = ?,
+                            updated_at = ?
+                        WHERE id = ? AND state = ?
+                        """,
+                        (
+                            JobState.CANCELLED.value,
+                            error_code,
+                            error_message,
+                            now,
+                            job_id,
+                            JobState.RUNNING.value,
+                        ),
+                    )
+                return "cancelled"
+            retryable = bool(exc.retryable)
+        else:
+            error_code = "E_SYNTHESIS_FAILED"
+            error_message = f"{type(exc).__name__}: {exc}"
+            retryable = False
+
+        next_state = (
+            JobState.PENDING.value
+            if (retryable and attempt_count < max_attempts)
+            else JobState.FAILED.value
+        )
+        with self.db.transaction():
+            self.db.execute(
+                """
+                UPDATE render_job
+                SET state = ?,
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    error_code = ?,
+                    error_message = ?,
+                    updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (
+                    next_state,
+                    error_code,
+                    error_message,
+                    now,
+                    job_id,
+                    JobState.RUNNING.value,
+                ),
+            )
+        return "failed"
+
+    def run_batch(
+        self,
+        project_id: str,
+        tts_provider: TTSProvider,
+        *,
+        batch_size: int = 16,
+        max_jobs: int | None = None,
+        lease_owner: str = "worker-1",
+        lease_ttl_seconds: int = 300,
+        should_pause: Callable[[], bool] | None = None,
+        reclaim_stale: bool = True,
+    ) -> QueueRunReport:
+        """Lease and execute pending render jobs in bounded batches with crash & pause support."""
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+        if max_jobs is not None and max_jobs < 0:
+            raise ValueError(f"max_jobs must be >= 0 or None, got {max_jobs}")
+        if lease_ttl_seconds < 1:
+            raise ValueError(f"lease_ttl_seconds must be >= 1, got {lease_ttl_seconds}")
+        clean_owner = lease_owner.strip()
+        if not clean_owner:
+            raise ValueError("lease_owner must be non-empty")
+
+        reclaimed_stale = (
+            len(self.reclaim_stale_jobs(project_id)) if reclaim_stale else 0
+        )
+
+        if max_jobs == 0:
+            return QueueRunReport(
+                processed=0,
+                succeeded=0,
+                cache_hits=0,
+                failed=0,
+                cancelled=0,
+                paused=False,
+                reclaimed_stale=reclaimed_stale,
+            )
+
+        processed = 0
+        succeeded = 0
+        cache_hits = 0
+        failed = 0
+        cancelled = 0
+        paused = False
+        attempted_job_ids: set[str] = set()
+
+        staging_dir = self.artifact_store.data_dir / "cache"
+        staging_dir.mkdir(parents=True, exist_ok=True)
+
+        while True:
+            if max_jobs is not None and processed >= max_jobs:
+                break
+
+            remaining = (max_jobs - processed) if max_jobs is not None else batch_size
+            fetch_limit = min(batch_size, remaining)
+            batch_ids = self._select_pending_batch(
+                project_id,
+                limit=fetch_limit,
+                exclude_job_ids=attempted_job_ids,
+            )
+            if not batch_ids:
+                break
+
+            for job_id in batch_ids:
+                if max_jobs is not None and processed >= max_jobs:
+                    break
+
+                if should_pause is not None and should_pause():
+                    paused = True
+                    break
+
+                leased = self._lease_job(
+                    job_id,
+                    lease_owner=clean_owner,
+                    lease_ttl_seconds=lease_ttl_seconds,
+                )
+                if leased is None:
+                    continue
+
+                attempted_job_ids.add(job_id)
+
+                # Pre-synthesis cache re-check against verified intact master artifact
+                cached_master_id = self._find_intact_cached_master_artifact(
+                    project_id,
+                    str(leased["cache_key"]),
+                    exclude_job_id=job_id,
+                )
+                if cached_master_id is not None:
+                    outcome = self._complete_with_cached_master(job_id, cached_master_id)
+                    if outcome == "cache_hit":
+                        cache_hits += 1
+                    else:
+                        cancelled += 1
+                    processed += 1
+                    continue
+
+                tmp_wav_path = staging_dir / f".synth-{job_id}-{uuid.uuid4().hex[:8]}.wav"
+                try:
+                    request = self._build_synthesis_request(leased, tmp_wav_path)
+                    result = tts_provider.synthesize(request)
+                    outcome = self._complete_with_synthesized_master(
+                        project_id=project_id,
+                        job_id=job_id,
+                        wav_path=Path(result.output_wav_path),
+                        sample_rate_hz=result.sample_rate_hz,
+                        channels=result.channels,
+                        duration_ms=result.duration_ms,
+                    )
+                    if outcome == "succeeded":
+                        succeeded += 1
+                    else:
+                        cancelled += 1
+                    processed += 1
+                except Exception as exc:
+                    outcome = self._record_job_error(
+                        job_id=job_id,
+                        attempt_count=int(leased["attempt_count"]),
+                        max_attempts=int(leased["max_attempts"]),
+                        exc=exc,
+                    )
+                    if outcome == "cancelled":
+                        cancelled += 1
+                    else:
+                        failed += 1
+                    processed += 1
+                finally:
+                    tmp_wav_path.unlink(missing_ok=True)
+
+            if paused:
+                break
+
+        return QueueRunReport(
+            processed=processed,
+            succeeded=succeeded,
+            cache_hits=cache_hits,
+            failed=failed,
+            cancelled=cancelled,
+            paused=paused,
+            reclaimed_stale=reclaimed_stale,
+        )
+
+    # ------------------------------------------------------------------
+    # Control actions: cancel, retry, approve
+    # ------------------------------------------------------------------
+
+    def cancel_job(self, job_id: str) -> bool:
+        """Cancel a `pending`, `running`, or `failed` render job. Returns True if cancelled."""
+        now = utc_now_iso()
+        with self.db.transaction():
+            row = self.db.fetchone(
+                "SELECT state FROM render_job WHERE id = ?",
+                (job_id,),
+            )
+            if row is None:
+                return False
+            current_state = str(row["state"])
+            if current_state not in _CANCELLABLE_STATES:
+                return False
+
+            cur = self.db.execute(
+                """
+                UPDATE render_job
+                SET state = ?,
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    error_code = COALESCE(error_code, ?),
+                    error_message = COALESCE(error_message, ?),
+                    updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (
+                    JobState.CANCELLED.value,
+                    "E_CANCELLED",
+                    "Render job cancelled",
+                    now,
+                    job_id,
+                    current_state,
+                ),
+            )
+            return cur.rowcount == 1
+
+    def retry_failed(self, project_id: str) -> int:
+        """Reset all `failed` render jobs in a project to `pending` with fresh attempt budgets."""
+        now = utc_now_iso()
+        with self.db.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE render_job
+                SET state = ?,
+                    attempt_count = 0,
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    error_code = NULL,
+                    error_message = NULL,
+                    updated_at = ?
+                WHERE project_id = ? AND state = ?
+                """,
+                (
+                    JobState.PENDING.value,
+                    now,
+                    project_id,
+                    JobState.FAILED.value,
+                ),
+            )
+            return int(cur.rowcount)
+
+    def mark_approved(
+        self,
+        job_id: str,
+        delivery_artifact_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Explicitly promote a `succeeded` render job to `approved`."""
+        now = utc_now_iso()
+        with self.db.transaction():
+            row = self.db.fetchone(
+                "SELECT * FROM render_job WHERE id = ?",
+                (job_id,),
+            )
+            if row is None:
+                raise KeyError(f"Render job not found: {job_id!r}")
+
+            current_state = str(row["state"])
+            if current_state not in (JobState.SUCCEEDED.value, JobState.APPROVED.value):
+                raise ValueError(
+                    f"Cannot approve render job {job_id!r} in state {current_state!r}; "
+                    f"job must be in state {JobState.SUCCEEDED.value!r}"
+                )
+
+            if delivery_artifact_id is not None:
+                art_row = self.db.fetchone(
+                    "SELECT id, project_id FROM artifact WHERE id = ?",
+                    (delivery_artifact_id,),
+                )
+                if art_row is None:
+                    raise KeyError(
+                        f"Delivery artifact not found: {delivery_artifact_id!r}"
+                    )
+                if str(art_row["project_id"]) != str(row["project_id"]):
+                    raise ValueError(
+                        f"Delivery artifact {delivery_artifact_id!r} does not belong to "
+                        f"project {row['project_id']!r}"
+                    )
+                self.db.execute(
+                    """
+                    UPDATE render_job
+                    SET state = ?,
+                        delivery_artifact_id = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        JobState.APPROVED.value,
+                        delivery_artifact_id,
+                        now,
+                        job_id,
+                    ),
+                )
+            else:
+                self.db.execute(
+                    """
+                    UPDATE render_job
+                    SET state = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        JobState.APPROVED.value,
+                        now,
+                        job_id,
+                    ),
+                )
+
+            updated = self.db.fetchone("SELECT * FROM render_job WHERE id = ?", (job_id,))
+            assert updated is not None
+            return dict(updated)
+
+
+__all__ = [
+    "QueueBuildReport",
+    "QueueRunReport",
+    "QueueStatusSummary",
+    "RenderQueueManager",
+]

@@ -1,0 +1,226 @@
+{
+  "schema_version": "1.0",
+  "policy_note": "100% original redistributable fantasy pronunciation entries for synthetic fixtures and studio defaults; contains zero Blizzard IP.",
+  "entries": [
+    {
+      "term": "Kaelthar Keep",
+      "spoken_form": "Kayl-thar Keep",
+      "ipa": "ˈkeɪl.θɑːr kiːp",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original highland fortress name; tests multi-word longest-match priority over Kaelthar."
+    },
+    {
+      "term": "Kaelthar",
+      "spoken_form": "Kayl-thar",
+      "ipa": "ˈkeɪl.θɑːr",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original fantasy highland region and citadel name."
+    },
+    {
+      "term": "Veylshade Mire",
+      "spoken_form": "Vayl-shayd Mire",
+      "ipa": "ˈveɪl.ʃeɪd maɪər",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original misty fenland location."
+    },
+    {
+      "term": "Veylshade",
+      "spoken_form": "Vayl-shayd",
+      "ipa": "ˈveɪl.ʃeɪd",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original shadow-vale proper noun."
+    },
+    {
+      "term": "Drakmoor",
+      "spoken_form": "Drahk-moor",
+      "ipa": "ˈdrɑːk.mʊər",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original rocky moorland settlement."
+    },
+    {
+      "term": "Osthaven",
+      "spoken_form": "Ost-hay-ven",
+      "ipa": "ˈɒst.heɪ.vən",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original eastern harbor town."
+    },
+    {
+      "term": "Zulveth",
+      "spoken_form": "Zool-veth",
+      "ipa": "ˈzuːl.vɛθ",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original ruined jungle sanctum."
+    },
+    {
+      "term": "Valdris",
+      "spoken_form": "Vahl-driss",
+      "ipa": "ˈvɑːl.drɪs",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original ancient kingdom; whole_word=true protects derivatives like Valdrisian."
+    },
+    {
+      "term": "Aethelgard",
+      "spoken_form": "Eh-thel-gard",
+      "ipa": "ˈɛθ.əl.ɡɑːrd",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original northern ward-citadel."
+    },
+    {
+      "term": "Thalor",
+      "spoken_form": "Thah-lor",
+      "ipa": "ˈθɑː.lɔːr",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original sentinel captain given name."
+    },
+    {
+      "term": "Vorgak",
+      "spoken_form": "Vor-gahk",
+      "ipa": "ˈvɔːr.ɡɑːk",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original quartermaster given name."
+    },
+    {
+      "term": "Aldric",
+      "spoken_form": "Ahl-drik",
+      "ipa": "ˈɔːl.drɪk",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original marshal given name."
+    },
+    {
+      "term": "Lyra",
+      "spoken_form": "Lye-rah",
+      "ipa": "ˈlaɪ.rə",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original archivist given name."
+    },
+    {
+      "term": "Selene",
+      "spoken_form": "Seh-leen",
+      "ipa": "səˈliːn",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original apothecary given name."
+    },
+    {
+      "term": "Fizwick",
+      "spoken_form": "Fizz-wik",
+      "ipa": "ˈfɪz.wɪk",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original tinker given name."
+    },
+    {
+      "term": "Borin",
+      "spoken_form": "Boh-rin",
+      "ipa": "ˈbɔːr.ɪn",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original runesmith given name."
+    },
+    {
+      "term": "Sylvanmere",
+      "spoken_form": "Sil-van-meer",
+      "ipa": "ˈsɪl.væn.mɪər",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original woodland lake valley."
+    },
+    {
+      "term": "Runehaven",
+      "spoken_form": "Roon-hay-ven",
+      "ipa": "ˈruːn.heɪ.vən",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original mountain scholar enclave."
+    },
+    {
+      "term": "Korvath",
+      "spoken_form": "Kor-vahth",
+      "ipa": "ˈkɔːr.vɑːθ",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original frontier warlord name."
+    },
+    {
+      "term": "Cinderhold",
+      "spoken_form": "Sin-der-hohld",
+      "ipa": "ˈsɪn.dər.hoʊld",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original volcanic forge-keep."
+    },
+    {
+      "term": "Duskhollow",
+      "spoken_form": "Dusk-hah-loh",
+      "ipa": "ˈdʌsk.hɒ.loʊ",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original twilight grove outpost."
+    },
+    {
+      "term": "Thorncrest",
+      "spoken_form": "Thorn-krest",
+      "ipa": "ˈθɔːrn.krɛst",
+      "locale": "enUS",
+      "case_sensitive": false,
+      "whole_word": true,
+      "watchlist": true,
+      "notes": "Original briar ridge watchtower."
+    }
+  ]
+}

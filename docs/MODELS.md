@@ -7,13 +7,15 @@ The application uses two model categories:
 - A text model optionally classifies NPCs, produces constrained delivery metadata, and proposes speech-safe normalization.
 - A dedicated TTS model generates audio from approved text and a stable voice profile.
 
-Qwen3.8-27B belongs to the first category. Qwen3-TTS belongs to the second.
+Qwen3.8-27B belongs to the first category. Dedicated local TTS engines such as Ming-3.0-tts, VoxCPM2, Qwen3-TTS, MOSS-TTS v1.5, OmniVoice, and Fish Audio Drama 3 belong to the second.
 
 ## RTX 4090 deployment policy
 
-Use BF16 or FP16 for small TTS models. Four-bit TTS support is not a requirement because the primary candidates fit comfortably at normal precision and unofficial quantization may change audio quality.
+Use BF16 or FP16 for primary local TTS models. Four-bit quantization is not required for the core default candidates (`Ming-3.0-tts-0.5B`, `Ming-3.0-tts-tiny`, `VoxCPM2`, `Qwen3-TTS 1.7B`, `OmniVoice`, and `MOSS-TTS-Local-Transformer-v1.5`) because they fit comfortably at standard precision on 24 GB VRAM and unofficial quantization may alter audio quality. Optional heavy MoE tiers such as `Fish Audio Drama 3` (35.9B MoE) are the exception and require INT4 (~20-21 GB) or CPU expert offloading on a single 24 GB card.
 
 Qwen3.8-27B Q4 weights occupy roughly 18 GB in the current Ollama package before context and runtime overhead. Limit context to the amount required for one NPC or a bounded batch, normally 8K-16K, and unload the text server before loading TTS. The scheduler must measure actual free VRAM instead of assuming a model will fit.
+
+On development or CI hardware without a GPU or installed model weights, the entire pipeline (CLI, database, corpus import, normalization, voice registry, worker IPC, FFmpeg mastering, QC, addon export, and GUI) must run and pass tests using deterministic mock/synthetic providers implementing the exact same provider contracts.
 
 ## Initial recipes
 
@@ -30,48 +32,82 @@ Machine-readable metadata lives in `recipes/models.json`. A recipe records:
 
 Recipes are metadata, not permission to download or redistribute a model. The GUI displays the upstream license before download.
 
-## Qwen3-TTS
+## Primary local bake-off candidates (reviewed December 2026)
 
-Use these official checkpoints:
+### Ming-3.0-tts (inclusionAI / Ant Group)
+
+Primary default candidate for English/multilingual pronunciation accuracy and voice cloning under the **MIT** license:
+
+- `inclusionAI/Ming-3.0-tts-0.5B` (~3.5 GB VRAM at FP16) for compact single-speaker synthesis.
+- `inclusionAI/Ming-3.0-tts-tiny` (7.9B MoE / 1.3B active, ~18 GB BF16) for higher capacity and multi-speaker generation on a 24 GB GPU.
+
+Capabilities: native Voice Design from natural-language descriptions, zero-shot voice cloning, 44.1 kHz output, seven core languages (EN, ZH, DE, ES, FR, KO, JA) plus dialects, explicit emotion/speed/pitch/volume controls, and 14 inline paralinguistic tags (`[Laughter]`, `[Sigh]`, `[Cough]`, etc.). Ranks at the top of late-2026 open-weight benchmarks for English pronunciation robustness (~93.2%) and controlled-voice cloning Elo. Its slower autoregressive/DiT generation speed is well suited to WOW Voice Remaker's offline batch workflow.
+
+### VoxCPM2 (OpenBMB)
+
+Co-default candidate for fast, studio-quality 48 kHz voice packs under **Apache-2.0**:
+
+- `openbmb/VoxCPM2` (2B tokenizer-free diffusion-autoregressive model on a MiniCPM-4 backbone, ~8 GB VRAM baseline).
+
+Capabilities: native 48 kHz output via AudioVAE V2, 30 languages without manual language tags, text-prompt **Voice Design**, style-guided **Controllable Cloning**, and transcript-matched **Ultimate Cloning**. Runs rapidly on an RTX 4090 (RTF ~0.30 standard, down to ~0.13 via Nano-vLLM or vLLM-Omni), making it a strong bulk-rendering engine for full Vanilla/TBC corpora.
+
+### Qwen3-TTS
+
+Proven baseline candidate under **Apache-2.0** with official checkpoints:
 
 - `Qwen/Qwen3-TTS-12Hz-1.7B-Base` for voice cloning.
 - `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` for creating original voice candidates.
 - The official tokenizer required by the selected release.
 
-Preferred profile creation:
+Preferred design-then-clone profile creation (also applicable to Ming-3.0-tts and VoxCPM2):
 
 1. Generate several fixed audition sentences with VoiceDesign.
 2. Review naturalness, Warcraft-name pronunciation, accent, age, texture, and fatigue over long text.
 3. Save the selected lossless reference plus its exact transcript and instruction.
-4. Create a reusable Base clone prompt.
+4. Create a locked reference / reusable Base clone prompt.
 5. Render multiple validation lines before approving the profile.
 
-The official vLLM-Omni documentation currently describes offline Qwen3-TTS inference. The first worker therefore wraps the official Python package rather than depending on an online vLLM server.
+The official vLLM-Omni documentation describes offline Qwen3-TTS inference. The initial worker wraps the official Python package rather than depending on an online server.
 
-## Alternative engines
+## Alternative and specialized engines
 
-### OmniVoice
+### MOSS-TTS v1.5 (OpenMOSS)
 
-Strong fit for multilingual expansion, explicit speed, voice design, inline non-verbal/pronunciation controls, and efficient batch inference. Its breadth does not prove that it wins on English fantasy narration, so it remains a bake-off contender.
+Apache-2.0 family offering strong pronunciation and timing controls across 31 languages:
 
-### Chatterbox Multilingual V3
+- `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` (48 kHz stereo via `MOSS-Audio-Tokenizer-v2`, compact GPU footprint) for local studio quality.
+- `OpenMOSS-Team/MOSS-TTS-v1.5` (8B delay-pattern, 24 kHz) for heavy production narration.
+- Companion `MOSS-VoiceGenerator` (text-prompt voice design) and `MOSS-TTS-Nano` (~100M CPU-only edge testing).
 
-Strong fit for expressive dialogue and accent retention. Its provider exposes CFG, temperature, seed, and exaggeration. Chatterbox embeds an imperceptible watermark in generated audio; manifests must disclose this.
+Supports zero-shot cloning, IPA/Pinyin pronunciation guidance, token-level duration control, and explicit inline pause markup (`[pause 3.2s]`). Note that `MOSS-TTS-2.0-Pro-Preview` is currently a hosted API preview without open weights.
 
-### CosyVoice 3
+### OmniVoice (k2-fsa)
 
-Strong fit for compact zero-shot multilingual cloning and content stability. The worker must pin the official checkpoint and test its text-normalization behavior on non-Chinese/English Warcraft names.
+Compact 0.6B engine (`k2-fsa/OmniVoice`) with massive multilingual breadth (600+ languages), voice design, zero-shot cloning, speed controls, and inline pronunciation/non-verbal controls. Source code is Apache-2.0; confirm exact weight/dataset terms before any redistribution. Remains a strong contender for broad locale coverage and low WER.
 
-### MOSS-TTS v1.5
+### Fish Audio Drama 3 (optional heavy acting tier)
 
-An optional 8B quality tier with pronunciation and duration controls. It may fit through optimized or low-memory runtimes, but throughput, operational complexity, and competition with the text model must be measured before inclusion in the default installer.
+Flagship open-weight dramatic acting engine (`fishaudio/drama-3` via `fishaudio/fish-speech`, 35.9B MoE / 3B active, 80+ languages). Leads late-2026 open-weight Speech Arena rankings (~1345 Elo) and pronunciation accuracy (>93%), offering plain-language acting direction (`[whispering, exasperated]`), word-level cues, and multi-speaker scenes (up to 16 speakers).
 
-### Baselines not selected by default
+Operational and licensing constraints keep it in the optional heavy tier rather than the permissive default stack:
 
-- F5-TTS: useful comparison, but official pretrained weights are CC-BY-NC.
-- XTTS-v2: useful compatibility baseline, but not the primary modern target.
-- IndexTTS 2.5: useful emotion controls, but a custom model license and a narrower relevant language set.
-- RVC: optional identity conversion after the core pipeline is stable.
+- Full BF16/FP8 weights require ~40-78 GB VRAM; running locally on a single RTX 4090 requires INT4 quantization (~20-21 GB VRAM) or CPU MoE expert offloading.
+- Licensed under the **Fish Audio Community License** (free for research, non-commercial, and commercial use below USD 500,000 annual gross revenue; attribution required; no third-party hosted TTS API resale).
+
+### Optional hosted API providers
+
+For users opting into cloud synthesis through the same TTS provider contract, top late-2026 hosted API engines (no downloadable open weights) include **Qwen-Audio-3.1-TTS (Plus/Flash)**, **Fish Audio S3 Pro**, **StepAudio 3 TTS**, and **MOSS-TTS 2.0 Pro (Preview)**.
+
+### Retired, fallback, and non-default baselines
+
+- **Chatterbox Multilingual V3**: retired and archived by Resemble AI in August 2026 (unmaintained; MIT archive). If used as a legacy comparison, manifests must still disclose its embedded PerTh watermark.
+- **CosyVoice 3** (`Fun-CosyVoice3-0.5B-2512`): compact 0.5B Apache-2.0 zero-shot cloning fallback without native voice design; useful lightweight baseline, though surpassed in expressiveness and fidelity by the newer defaults above.
+- **Higgs Audio v3** (`bosonai/higgs-audio-v3-tts-4b`): 4B, 100+ languages, fits RTX 4090 in BF16, but excluded from the default stack due to its Research/Non-Commercial license.
+- **Mistral Voxtral TTS** (`mistralai/Voxtral-4B-TTS-2603`): 4B, 9 languages, 3-second cloning, excluded from the default stack due to its CC-BY-NC 4.0 license.
+- **F5-TTS**: useful comparison, but official pretrained weights are CC-BY-NC.
+- **XTTS-v2**: legacy compatibility baseline (CPML), not a modern target.
+- **IndexTTS 2.5**: useful emotion controls, but a custom model license and narrower relevant language set.
+- **RVC**: optional identity conversion after the core pipeline is stable.
 
 ## Evaluation corpus
 

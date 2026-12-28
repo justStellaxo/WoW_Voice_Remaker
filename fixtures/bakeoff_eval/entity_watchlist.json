@@ -1,0 +1,167 @@
+{
+  "schema_version": "1.0",
+  "locale": "enUS",
+  "license_notes": "100% original synthetic fantasy proper-noun watch-list for pronunciation QC and model bake-off evaluation. Zero Blizzard IP.",
+  "entities": [
+    {
+      "term": "Kaelthar",
+      "spoken_form": "KALE-thar",
+      "ipa": "/ˈkeɪl.θɑːr/",
+      "category": "location",
+      "acceptable_variants": ["Kaelthar", "Kalethar"],
+      "common_mispronunciations": ["Kal tar", "Kay el tar", "Kalthor"]
+    },
+    {
+      "term": "Veylshade",
+      "spoken_form": "VAYL-shade",
+      "ipa": "/ˈveɪl.ʃeɪd/",
+      "category": "location",
+      "acceptable_variants": ["Veylshade", "Veilshade"],
+      "common_mispronunciations": ["Vee il shade", "Vey shade"]
+    },
+    {
+      "term": "Drakmoor",
+      "spoken_form": "DRAHK-moor",
+      "ipa": "/ˈdrɑːk.mʊər/",
+      "category": "location",
+      "acceptable_variants": ["Drakmoor", "Drackmoor"],
+      "common_mispronunciations": ["Drake more", "Drak mor"]
+    },
+    {
+      "term": "Osthaven",
+      "spoken_form": "OST-hay-ven",
+      "ipa": "/ˈɒst.heɪ.vən/",
+      "category": "location",
+      "acceptable_variants": ["Osthaven", "Ost haven"],
+      "common_mispronunciations": ["Oost haffen", "Os thaven"]
+    },
+    {
+      "term": "Zulveth",
+      "spoken_form": "ZOOL-veth",
+      "ipa": "/ˈzuːl.vɛθ/",
+      "category": "location",
+      "acceptable_variants": ["Zulveth", "Zoolveth"],
+      "common_mispronunciations": ["Zull veet", "Zul vet"]
+    },
+    {
+      "term": "Frostspire",
+      "spoken_form": "FRAWST-spy-er",
+      "ipa": "/ˈfrɒst.spaɪ.ər/",
+      "category": "location",
+      "acceptable_variants": ["Frostspire", "Frost spire"],
+      "common_mispronunciations": ["Frost spear", "Fros peer"]
+    },
+    {
+      "term": "Cinderhollow",
+      "spoken_form": "SIN-der-hol-oh",
+      "ipa": "/ˈsɪn.dər.hɒl.oʊ/",
+      "category": "location",
+      "acceptable_variants": ["Cinderhollow", "Cinder hollow"],
+      "common_mispronunciations": ["Kender hollow", "Sinder halo"]
+    },
+    {
+      "term": "Myrrenhold",
+      "spoken_form": "MEER-en-hold",
+      "ipa": "/ˈmɪər.ən.hoʊld/",
+      "category": "location",
+      "acceptable_variants": ["Myrrenhold", "Miren hold"],
+      "common_mispronunciations": ["My ren hold", "Marren hold"]
+    },
+    {
+      "term": "Bramblefen",
+      "spoken_form": "BRAM-bul-fen",
+      "ipa": "/ˈbræm.bəl.fɛn/",
+      "category": "location",
+      "acceptable_variants": ["Bramblefen", "Bramble fen"],
+      "common_mispronunciations": ["Bramble fin", "Bram bel fen"]
+    },
+    {
+      "term": "Saltwind Cove",
+      "spoken_form": "SAWLT-wind kohv",
+      "ipa": "/ˈsɔːlt.wɪnd koʊv/",
+      "category": "location",
+      "acceptable_variants": ["Saltwind Cove", "Salt wind cove"],
+      "common_mispronunciations": ["Salt wynd cove"]
+    },
+    {
+      "term": "Sunreach",
+      "spoken_form": "SUN-reech",
+      "ipa": "/ˈsʌn.riːtʃ/",
+      "category": "faction",
+      "acceptable_variants": ["Sunreach", "Sun reach"],
+      "common_mispronunciations": ["Sun reek"]
+    },
+    {
+      "term": "Sable Lantern",
+      "spoken_form": "SAY-bul LAN-tern",
+      "ipa": "/ˈseɪ.bəl ˈlæn.tərn/",
+      "category": "faction",
+      "acceptable_variants": ["Sable Lantern"],
+      "common_mispronunciations": ["Sah bleh lantern"]
+    },
+    {
+      "term": "Deepforge",
+      "spoken_form": "DEEP-forj",
+      "ipa": "/ˈdiːp.fɔːrdʒ/",
+      "category": "faction",
+      "acceptable_variants": ["Deepforge", "Deep forge"],
+      "common_mispronunciations": ["Deep fork"]
+    },
+    {
+      "term": "Aetherstone",
+      "spoken_form": "EE-ther-stohn",
+      "ipa": "/ˈiː.θər.stoʊn/",
+      "category": "artifact",
+      "acceptable_variants": ["Aetherstone", "Etherstone"],
+      "common_mispronunciations": ["Ay ther stone", "After stone"]
+    },
+    {
+      "term": "Aldric",
+      "spoken_form": "AWL-drik",
+      "ipa": "/ˈɔːl.drɪk/",
+      "category": "character",
+      "acceptable_variants": ["Aldric", "Aldrick"],
+      "common_mispronunciations": ["Al dreech", "Old rick"]
+    },
+    {
+      "term": "Lyra Dawnweaver",
+      "spoken_form": "LY-ruh DAWN-wee-ver",
+      "ipa": "/ˈlaɪ.rə ˈdɔːn.wiː.vər/",
+      "category": "character",
+      "acceptable_variants": ["Lyra Dawnweaver", "Lira Dawnweaver"],
+      "common_mispronunciations": ["Leer ah dawn waver"]
+    },
+    {
+      "term": "Vorgak",
+      "spoken_form": "VOR-gahk",
+      "ipa": "/ˈvɔːr.ɡɑːk/",
+      "category": "character",
+      "acceptable_variants": ["Vorgak", "Vorgack"],
+      "common_mispronunciations": ["For gak", "Vorg ache"]
+    },
+    {
+      "term": "Thalor",
+      "spoken_form": "THAY-lor",
+      "ipa": "/ˈθeɪ.lɔːr/",
+      "category": "character",
+      "acceptable_variants": ["Thalor", "Taylor"],
+      "common_mispronunciations": ["Tall or", "Thah lore"]
+    },
+    {
+      "term": "Fizwick",
+      "spoken_form": "FIZ-wik",
+      "ipa": "/ˈfɪz.wɪk/",
+      "category": "character",
+      "acceptable_variants": ["Fizwick", "Fizzwick"],
+      "common_mispronunciations": ["Fies wick", "Fiz week"]
+    },
+    {
+      "term": "Ashveil",
+      "spoken_form": "ASH-vayl",
+      "ipa": "/ˈæʃ.veɪl/",
+      "category": "character",
+      "acceptable_variants": ["Ashveil", "Ash veil"],
+      "common_mispronunciations": ["Ash feel", "Ash vail"]
+    }
+  ]
+}

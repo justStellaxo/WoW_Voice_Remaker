@@ -1,0 +1,1125 @@
+"""Dependency-light stdlib argparse CLI entry point for WOW Voice Remaker."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import inspect
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from wow_voice_remaker import __version__
+from wow_voice_remaker.config import (
+    ProjectPaths,
+    build_project_config,
+    find_repo_root,
+    load_project_config,
+    run_doctor,
+    save_project_config,
+)
+from wow_voice_remaker.domain import (
+    DynamicVarPolicy,
+    GameFlavor,
+    ModelTask,
+    ModelTier,
+    ProjectConfig,
+    RemakerError,
+)
+from wow_voice_remaker.recipes.registry import RecipeRegistry
+
+
+def _open_studio_service(project_dir: Path) -> Any:
+    """Lazily import and open `StudioService` (keeps WP-0 foundation CLI tests DB-lazy)."""
+    mod = importlib.import_module("wow_voice_remaker.services.studio_service")
+    service_cls = mod.StudioService
+    return service_cls.open(project_dir)
+
+
+def _emit(payload: Any, *, as_json: bool, text: str) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(text)
+
+
+# ---------------------------------------------------------------------------
+# WP-0 Foundation commands (doctor, list-models, init-project, init-db)
+# ---------------------------------------------------------------------------
+
+
+def _format_doctor_text(report_dict: dict[str, Any]) -> str:
+    lines = [
+        f"WOW Voice Remaker v{__version__} — System Doctor",
+        f"  Platform:       {report_dict['platform_name']}",
+        (
+            f"  Python:         {report_dict['python_version']} "
+            f"({'ok' if report_dict['python_supported'] else 'UNSUPPORTED'})"
+        ),
+        f"  SQLite:         {report_dict['sqlite_version']}",
+        f"  FFmpeg:         {report_dict['ffmpeg_path'] or 'not found'}",
+        f"  FFprobe:        {report_dict['ffprobe_path'] or 'not found'}",
+        "  Encoders:       " + (", ".join(report_dict["ffmpeg_encoders"]) or "none verified"),
+        f"  GPU status:     {report_dict['gpu_status']}",
+    ]
+    if report_dict["gpu_name"]:
+        lines.append(
+            f"  GPU device:     {report_dict['gpu_name']} "
+            f"({report_dict['vram_free_mb']} / {report_dict['vram_total_mb']} MiB free)"
+        )
+    lines.extend(
+        [
+            f"  Disk free:      {report_dict['disk_free_gb']:.2f} GB",
+            f"  PySide6 GUI:    {'available' if report_dict['pyside6_available'] else 'missing'}",
+            f"  OS Keyring:     {'available' if report_dict['keyring_available'] else 'missing'}",
+        ]
+    )
+    wow_paths = report_dict["wow_install_candidates"]
+    if wow_paths:
+        lines.append("  WoW installs:")
+        for candidate in wow_paths:
+            lines.append(f"    - {candidate}")
+    else:
+        lines.append("  WoW installs:   none auto-detected")
+
+    warnings = report_dict["warnings"]
+    if warnings:
+        lines.append("  Warnings:")
+        for warning in warnings:
+            lines.append(f"    ! {warning}")
+    return "\n".join(lines)
+
+
+def _format_models_table(recipes: Sequence[Any]) -> str:
+    if not recipes:
+        return "No model recipes matched the requested filters."
+
+    headers = ("ID", "TASK", "TIER", "LICENSE", "VRAM_GB", "DTYPE", "SR_HZ", "DISCLOSURES")
+    rows: list[tuple[str, ...]] = []
+    for recipe in recipes:
+        sr = (
+            str(recipe.capabilities.native_sample_rate_hz)
+            if recipe.capabilities.native_sample_rate_hz > 0
+            else "-"
+        )
+        disclosures = (
+            ",".join(recipe.disclosure_requirements) if recipe.disclosure_requirements else "-"
+        )
+        rows.append(
+            (
+                recipe.id,
+                recipe.task.value,
+                recipe.default_tier.value,
+                recipe.license_id,
+                f"{recipe.vram_estimate_gb:.1f}",
+                recipe.recommended_dtype,
+                sr,
+                disclosures,
+            )
+        )
+
+    widths = [
+        max(len(headers[i]), *(len(row[i]) for row in rows))
+        for i in range(len(headers))
+    ]
+    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
+    lines = [
+        fmt.format(*headers),
+        "  ".join("-" * w for w in widths),
+    ]
+    lines.extend(fmt.format(*row) for row in rows)
+    lines.append("")
+    lines.append(
+        f"Total: {len(rows)} recipe(s). Recipes are metadata only; confirm upstream license terms "
+        "before downloading weights."
+    )
+    return "\n".join(lines)
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    report = run_doctor(project_root=args.project)
+    payload = report.to_dict()
+    _emit(payload, as_json=args.json, text=_format_doctor_text(payload))
+    return 0 if report.python_supported else 1
+
+
+def _cmd_list_models(args: argparse.Namespace) -> int:
+    registry = (
+        RecipeRegistry.load_from_file(args.recipes)
+        if args.recipes
+        else RecipeRegistry.load_default()
+    )
+    tier = None if args.tier in (None, "all") else args.tier
+    recipes = registry.list_recipes(task=args.task, tier=tier)
+    payload = {
+        "count": len(recipes),
+        "models": [recipe.to_dict() for recipe in recipes],
+    }
+    _emit(payload, as_json=args.json, text=_format_models_table(recipes))
+    return 0
+
+
+def _cmd_init_project(args: argparse.Namespace) -> int:
+    paths = ProjectPaths.from_root(args.dir)
+    paths.ensure_directories()
+
+    project_name = args.name or paths.root.name or "wow-voice-project"
+    config = build_project_config(
+        name=project_name,
+        game_flavor=args.flavor,
+        locale=args.locale,
+        dynamic_var_policy=args.dynamic_var_policy,
+    )
+    config_path = save_project_config(paths, config)
+
+    payload = {
+        "project": config.to_dict(),
+        "config_path": str(config_path),
+        "paths": paths.to_dict(),
+    }
+    text = "\n".join(
+        [
+            f"Initialized project '{config.name}' ({config.project_id})",
+            f"  Root:    {paths.root}",
+            f"  Flavor:  {config.game_flavor.value} ({config.build_family}/{config.expansion})",
+            f"  Locale:  {config.locale}",
+            f"  Config:  {config_path}",
+        ]
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+def _invoke_db_project_registration(
+    db: Any,
+    config: ProjectConfig,
+    paths: ProjectPaths,
+) -> None:
+    """Register project metadata on ProjectDatabase across compatible WP-1 method signatures."""
+    for method_name in ("ensure_project", "upsert_project", "create_project", "save_project"):
+        method = getattr(db, method_name, None)
+        if not callable(method):
+            continue
+        sig = inspect.signature(method)
+        params = list(sig.parameters.values())
+        if len(params) == 1:
+            method(config)
+            return
+        kwargs: dict[str, Any] = {}
+        param_names = {p.name for p in params}
+        if "config" in param_names:
+            kwargs["config"] = config
+        if "project" in param_names:
+            kwargs["project"] = config
+        if "root_path" in param_names:
+            kwargs["root_path"] = str(paths.root)
+        if "paths" in param_names:
+            kwargs["paths"] = paths
+        if "project_id" in param_names:
+            kwargs["project_id"] = config.project_id
+        if "name" in param_names:
+            kwargs["name"] = config.name
+        if "game_flavor" in param_names:
+            kwargs["game_flavor"] = config.game_flavor
+        if "locale" in param_names:
+            kwargs["locale"] = config.locale
+        if kwargs:
+            method(**kwargs)
+            return
+        method(config)
+        return
+
+
+def _cmd_init_db(args: argparse.Namespace) -> int:
+    paths = ProjectPaths.from_root(args.project)
+    paths.ensure_directories()
+
+    if paths.config_path.is_file() and not any((args.name, args.flavor, args.locale)):
+        config = load_project_config(paths)
+    else:
+        existing = load_project_config(paths) if paths.config_path.is_file() else None
+        name = args.name or (existing.name if existing else paths.root.name or "wow-voice-project")
+        flavor = args.flavor or (existing.game_flavor if existing else GameFlavor.CLASSIC_ERA)
+        locale = args.locale or (existing.locale if existing else "enUS")
+        config = build_project_config(
+            name=name,
+            game_flavor=flavor,
+            locale=locale,
+            project_id=existing.project_id if existing else None,
+        )
+        save_project_config(paths, config)
+
+    try:
+        db_module = importlib.import_module("wow_voice_remaker.database")
+        project_db_cls = db_module.ProjectDatabase
+    except (ImportError, AttributeError) as exc:
+        print(
+            "Error: SQLite database module (`wow_voice_remaker.database.ProjectDatabase`) "
+            f"is not available yet: {exc}",
+            file=sys.stderr,
+        )
+        return 2
+
+    db = project_db_cls(paths.db_path)
+    try:
+        if callable(getattr(db, "initialize", None)):
+            db.initialize()
+        elif callable(getattr(db, "migrate", None)):
+            db.migrate()
+        _invoke_db_project_registration(db, config, paths)
+    finally:
+        close_fn = getattr(db, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+    payload = {
+        "project": config.to_dict(),
+        "db_path": str(paths.db_path),
+        "root": str(paths.root),
+    }
+    text = "\n".join(
+        [
+            f"Initialized project database at {paths.db_path}",
+            f"  Project: {config.name} ({config.project_id})",
+            f"  Flavor:  {config.game_flavor.value} / {config.locale}",
+        ]
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Corpus commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_corpus_inspect(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.inspect_corpus(
+            args.adapter,
+            args.path,
+            source_name=args.source_name,
+            upstream_revision=args.revision,
+            game_flavor=args.flavor,
+            locale=args.locale,
+            license_notes=args.license,
+        )
+    payload = report.to_dict()
+    text = (
+        f"Inspect [{report.adapter_id}] {report.source_path}\n"
+        f"  NPCs:       {report.npc_total} (new={report.npc_new}, enriched={report.npc_enriched})\n"
+        f"  Utterances: {report.utterance_total} (new={report.utterance_new})\n"
+        f"  Conflicts:  {len(report.conflicts)}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_corpus_apply(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.apply_corpus(
+            args.adapter,
+            args.path,
+            source_name=args.source_name,
+            upstream_revision=args.revision,
+            game_flavor=args.flavor,
+            locale=args.locale,
+            license_notes=args.license,
+            copyright_notes=args.copyright,
+        )
+    payload = report.to_dict()
+    text = (
+        f"Applied corpus snapshot {report.source_id} ({report.adapter_id})\n"
+        f"  NPCs inserted/enriched: {report.npcs_inserted}/{report.npcs_enriched}\n"
+        f"  Utterances inserted:    {report.utterances_inserted} "
+        f"(deduplicated={report.utterances_deduplicated})\n"
+        f"  Conflicts recorded:     {report.conflicts_recorded}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_corpus_coverage(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.coverage_report(game_flavor=args.flavor, locale=args.locale)
+    _emit(report.to_dict(), as_json=args.json, text=report.format_summary())
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Text & pronunciation commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_text_prepare(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        result = svc.prepare_text(
+            policy=args.policy,
+            use_llm=args.use_llm,
+            auto_approve_deterministic=args.auto_approve,
+            reviewed_by=args.reviewer,
+        )
+    text = (
+        f"Prepared {result['prepared_count']} utterance revision(s) "
+        f"(needs_review={result['needs_review_count']}, "
+        f"excluded_dynamic={result['excluded_dynamic_count']}, "
+        f"approved={result['approved_count']})"
+    )
+    _emit(result, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_pronunciation_import(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        count = svc.import_pronunciations(args.json_path)
+    payload = {"imported_count": count, "path": str(args.json_path)}
+    _emit(payload, as_json=args.json, text=f"Imported {count} pronunciation entry(ies).")
+    return 0
+
+
+def _cmd_pronunciation_list(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        entries = svc.list_pronunciations(locale=args.locale)
+    payload = {"count": len(entries), "entries": [e.to_dict() for e in entries]}
+    lines = [f"Pronunciation entries ({len(entries)}):"]
+    for entry in entries:
+        lines.append(f"  [{entry.locale}] {entry.term} -> {entry.spoken_form}")
+    _emit(payload, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Voice commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_voices_seed_archetypes(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        profiles = svc.seed_archetypes(
+            provider_id=args.provider,
+            model_revision=args.model_revision,
+            auto_approve=args.auto_approve,
+            reviewed_by=args.reviewer,
+        )
+    payload = {"seeded_count": len(profiles), "profile_ids": [p["id"] for p in profiles]}
+    _emit(
+        payload,
+        as_json=args.json,
+        text=f"Seeded {len(profiles)} fantasy voice archetype profile(s).",
+    )
+    return 0
+
+
+def _cmd_voices_assign(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        resolutions = svc.assign_voices()
+    payload = {
+        "resolved_count": len(resolutions),
+        "assignments": [r.to_dict() for r in resolutions],
+    }
+    lines = [f"Resolved {len(resolutions)} NPC voice assignment(s):"]
+    for res in resolutions:
+        lines.append(
+            f"  {res.speaker_key} -> {res.voice_profile_id} ({res.winning_scope.value})"
+        )
+    _emit(payload, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
+def _cmd_voices_explain(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        res = svc.explain_voice_assignment(args.speaker)
+    payload = res.to_dict()
+    text = (
+        f"Speaker: {res.speaker_key}\n"
+        f"  Profile: {res.voice_profile_id}\n"
+        f"  Tier:    {res.winning_scope.value}\n"
+        f"  Detail:  {res.explanation}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Queue commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_queue_build(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.build_render_queue(
+            provider_id=args.provider,
+            model_revision=args.model_revision,
+            mastering_preset_id=args.preset,
+            only_approved_revisions=args.only_approved_revisions,
+        )
+    payload = report.to_dict()
+    text = (
+        f"Queue build complete: created={report.created}, "
+        f"cache_hits={report.cache_hits}, skipped_excluded={report.skipped_excluded}, "
+        f"total_considered={report.total_considered}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_queue_run(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        if args.provider == "synthetic-worker":
+            report = svc.run_render_queue_subprocess(
+                batch_size=args.batch_size,
+                max_jobs=args.max_jobs,
+            )
+        else:
+            report = svc.run_render_queue(
+                batch_size=args.batch_size,
+                max_jobs=args.max_jobs,
+            )
+    payload = report.to_dict()
+    text = (
+        f"Queue run complete: processed={report.processed}, succeeded={report.succeeded}, "
+        f"cache_hits={report.cache_hits}, failed={report.failed}, "
+        f"cancelled={report.cancelled}, reclaimed_stale={report.reclaimed_stale}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_queue_status(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        summary = svc.queue_status()
+    payload = summary.to_dict()
+    counts = ", ".join(f"{k}={v}" for k, v in sorted(summary.counts_by_state.items()))
+    _emit(payload, as_json=args.json, text=f"Queue total={summary.total} ({counts})")
+    return 0
+
+
+def _cmd_queue_retry_failed(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        retried = svc.retry_failed_jobs()
+    _emit(
+        {"retried_count": retried},
+        as_json=args.json,
+        text=f"Reset {retried} failed job(s) back to pending.",
+    )
+    return 0
+
+
+def _cmd_queue_cancel(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        cancelled = svc.cancel_job(args.job_id)
+    _emit(
+        {"job_id": args.job_id, "cancelled": cancelled},
+        as_json=args.json,
+        text=f"Job {args.job_id} {'cancelled' if cancelled else 'was not cancellable'}.",
+    )
+    return 0 if cancelled else 1
+
+
+# ---------------------------------------------------------------------------
+# Audio & QC commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_audio_master(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        result = svc.master_succeeded_jobs(
+            preset_id=args.preset,
+            force_remaster=args.force,
+        )
+    text = (
+        f"Mastered {result['mastered_count']} job(s) "
+        f"(failed={result['failed_count']})."
+    )
+    _emit(result, as_json=args.json, text=text)
+    return 0 if result["failed_count"] == 0 else 1
+
+
+def _cmd_qc_run(args: argparse.Namespace) -> int:
+    asr_provider = None
+    if args.asr_provider == "mock":
+        mock_mod = importlib.import_module("wow_voice_remaker.providers.mock_asr")
+        asr_provider = mock_mod.MockASRProvider()
+
+    with _open_studio_service(args.project) as svc:
+        result = svc.run_qc(
+            asr_provider=asr_provider,
+            include_already_checked=args.recheck,
+        )
+    text = (
+        f"QC evaluated {result['evaluated']} delivery artifact(s): "
+        f"passed={result['passed']}, warning={result['warning']}, failed={result['failed']}"
+    )
+    _emit(result, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_qc_approve_passing(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        result = svc.approve_passing_artifacts(
+            reviewed_by=args.reviewer,
+            allow_warning=not args.strict,
+        )
+    text = (
+        f"Approved {result['approved_count']} passing artifact(s) "
+        f"(skipped_failed={result['skipped_failed_count']})."
+    )
+    _emit(result, as_json=args.json, text=text)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Export & install commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_export_build(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        result = svc.build_export(
+            adapter_id=args.adapter,
+            locale=args.locale,
+            allow_partial=args.allow_partial,
+            max_package_bytes=args.max_bytes,
+        )
+    text = (
+        f"Built export {result['build_id']} ({result['module_name']}): "
+        f"exported={result['exported_count']}, missing={result['missing_count']}, "
+        f"completeness={result['build_completeness']}\n"
+        f"  Staging: {result['staging_dir']}"
+    )
+    _emit(result, as_json=args.json, text=text)
+    return 0
+
+
+def _cmd_export_validate(args: argparse.Namespace) -> int:
+    val_mod = importlib.import_module("wow_voice_remaker.export.validator")
+    validator_cls = val_mod.StagingValidator
+    validator = validator_cls(max_package_bytes=args.max_bytes)
+    report = validator.validate(args.staging, max_package_bytes=args.max_bytes)
+    payload = report.to_dict()
+    status = "PASSED" if report.passed else f"FAILED ({', '.join(report.error_codes)})"
+    text = (
+        f"Staging validation {status}: {report.staging_dir}\n"
+        f"  Files: {report.checked_files} | Audio: {report.checked_audio_files} | "
+        f"Bytes: {report.total_bytes}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0 if report.passed else 2
+
+
+def _cmd_export_package(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        zip_path = svc.package_export(
+            args.build_id,
+            args.out,
+            max_package_bytes=args.max_bytes,
+        )
+    payload = {"build_id": args.build_id, "zip_path": str(zip_path)}
+    _emit(payload, as_json=args.json, text=f"Packaged export {args.build_id} -> {zip_path}")
+    return 0
+
+
+def _cmd_export_install(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        receipt = svc.install_export(
+            args.build_id,
+            args.addons_dir,
+            backup_dir=args.backup_dir,
+            receipt_dir=args.receipt_dir,
+            use_symlink=args.symlink,
+            max_package_bytes=args.max_bytes,
+        )
+    payload = receipt.to_dict()
+    text = (
+        f"Installed {receipt.module_name} -> {receipt.installed_path}\n"
+        f"  Backup:  {receipt.backup_path or 'none'}\n"
+        f"  Receipt: {receipt.receipt_path}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Cookbook & Desktop API server commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_cookbook_list(args: argparse.Namespace) -> int:
+    matcher_mod = importlib.import_module("wow_voice_remaker.cookbook.matcher")
+    report = run_doctor(project_root=args.project)
+    hw = matcher_mod.HardwareProfile.from_doctor_report(report)
+    if args.vram_gb is not None:
+        vram_mb = int(round(float(args.vram_gb) * 1024))
+        hw = matcher_mod.HardwareProfile(
+            gpu_name=hw.gpu_name or f"Simulated {args.vram_gb:g} GB GPU",
+            vram_total_mb=vram_mb,
+            vram_free_mb=vram_mb,
+            disk_free_gb=hw.disk_free_gb,
+            ffmpeg_available=hw.ffmpeg_available,
+            cpu_only=vram_mb <= 0,
+        )
+    matches = matcher_mod.evaluate_presets_fit(hw)
+    payload = {
+        "hardware": hw.to_dict(),
+        "presets": [m.to_dict() for m in matches],
+    }
+    lines = [
+        f"Hardware: {hw.gpu_name or 'CPU-only'} "
+        f"({hw.vram_total_gb:.1f} GB VRAM, {hw.disk_free_gb:.1f} GB disk free)"
+    ]
+    for m in matches:
+        lines.append(
+            f"  [{m.fit_status.value:17s}] {m.id:30s} {m.badge_text:24s} - {m.title}"
+        )
+    _emit(payload, as_json=args.json, text="\n".join(lines))
+    return 0
+
+
+def _cmd_serve_api(args: argparse.Namespace) -> int:
+    server_mod = importlib.import_module("wow_voice_remaker.server.api")
+    argv: list[str] = ["--host", args.host, "--port", str(args.port)]
+    if args.project is not None:
+        argv.extend(["--project", str(args.project)])
+    if args.models_root is not None:
+        argv.extend(["--models-root", str(args.models_root)])
+    return int(server_mod.run_server(argv))
+
+
+# ---------------------------------------------------------------------------
+# Eval bake-off command
+# ---------------------------------------------------------------------------
+
+
+def _cmd_eval_run(args: argparse.Namespace) -> int:
+    seeds = tuple(int(part.strip()) for part in args.seeds.split(",") if part.strip())
+    asr_provider = None
+    if args.asr_provider == "mock":
+        mock_mod = importlib.import_module("wow_voice_remaker.providers.mock_asr")
+        asr_provider = mock_mod.MockASRProvider()
+
+    if args.project is not None:
+        with _open_studio_service(args.project) as svc:
+            report = svc.run_bakeoff(
+                eval_corpus_path=args.corpus,
+                watchlist_path=args.watchlist,
+                seeds=seeds,
+                output_dir=args.out,
+                asr_provider=asr_provider,
+                max_items=args.max_items,
+            )
+    else:
+        bakeoff_mod = importlib.import_module("wow_voice_remaker.eval.bakeoff")
+        synth_mod = importlib.import_module("wow_voice_remaker.providers.synthetic_tts")
+        runner_cls = bakeoff_mod.BakeoffRunner
+        synth_cls = synth_mod.SyntheticTTSProvider
+        repo_root = find_repo_root()
+        corpus_path = args.corpus or (repo_root / "fixtures" / "bakeoff_eval" / "eval_corpus.json")
+        watchlist_path = args.watchlist or (
+            repo_root / "fixtures" / "bakeoff_eval" / "entity_watchlist.json"
+        )
+        out_dir = args.out or (Path.cwd() / "bakeoff_output")
+        engines = {
+            "synthetic-44k": synth_cls(
+                provider_id="synthetic-44k", model_revision="synthetic-v1-44k", sample_rate_hz=44100
+            ),
+            "synthetic-24k": synth_cls(
+                provider_id="synthetic-24k", model_revision="synthetic-v1-24k", sample_rate_hz=24000
+            ),
+        }
+        report = runner_cls(asr_provider=asr_provider).run(
+            eval_corpus_path=corpus_path,
+            engines=engines,
+            output_dir=out_dir,
+            watchlist_path=watchlist_path if Path(watchlist_path).is_file() else None,
+            seeds=seeds,
+            max_items=args.max_items,
+        )
+
+    payload = report.to_dict()
+    text = (
+        f"Bake-off complete ({report.item_count} items x {len(report.seeds)} seeds)\n"
+        f"  Blind HTML:     {report.blind_html_path}\n"
+        f"  Blind JSON:     {report.blind_json_path}\n"
+        f"  Unblinding key: {report.unblinding_key_path}"
+    )
+    _emit(payload, as_json=args.json, text=text)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Parser assembly
+# ---------------------------------------------------------------------------
+
+
+def _add_project_and_json_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--project",
+        type=Path,
+        default=Path("."),
+        help="Target project workspace directory (default: current directory).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output.",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level CLI parser with all studio workflow subcommands."""
+    parser = argparse.ArgumentParser(
+        prog="wow-voice-remaker",
+        description="Local-first production studio for WoW Classic & TBC AI voice packs.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
+
+    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+
+    # doctor
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="Check Python, SQLite, FFmpeg, GPU/VRAM, disk space, and WoW installations.",
+    )
+    doctor_parser.add_argument(
+        "--project",
+        type=Path,
+        default=None,
+        help="Optional project root directory to check free disk space against.",
+    )
+    doctor_parser.add_argument("--json", action="store_true", help="Emit JSON diagnostics.")
+    doctor_parser.set_defaults(handler=_cmd_doctor)
+
+    # list-models
+    models_parser = subparsers.add_parser(
+        "list-models",
+        help="List reviewed model recipes from recipes/models.json.",
+    )
+    models_parser.add_argument(
+        "--task",
+        choices=[t.value for t in ModelTask],
+        default=None,
+        help="Filter recipes by model task (tts, text, asr).",
+    )
+    models_parser.add_argument(
+        "--tier",
+        choices=[*[t.value for t in ModelTier], "all"],
+        default=None,
+        help="Filter recipes by recipe tier (or 'all').",
+    )
+    models_parser.add_argument(
+        "--recipes",
+        type=Path,
+        default=None,
+        help="Optional custom path to a models.json catalog file.",
+    )
+    models_parser.add_argument("--json", action="store_true", help="Emit JSON recipe metadata.")
+    models_parser.set_defaults(handler=_cmd_list_models)
+
+    # init-project
+    init_project_parser = subparsers.add_parser(
+        "init-project",
+        help="Create a project workspace directory layout and project.json configuration.",
+    )
+    init_project_parser.add_argument("dir", type=Path, help="Target project workspace directory.")
+    init_project_parser.add_argument("--name", default=None, help="Human-readable project name.")
+    init_project_parser.add_argument(
+        "--flavor",
+        choices=[f.value for f in GameFlavor],
+        default=GameFlavor.CLASSIC_ERA.value,
+        help="Target WoW game flavor.",
+    )
+    init_project_parser.add_argument("--locale", default="enUS", help="Project locale code.")
+    init_project_parser.add_argument(
+        "--dynamic-var-policy",
+        choices=[p.value for p in DynamicVarPolicy],
+        default=DynamicVarPolicy.STRICT_NEUTRAL.value,
+        help="Policy for dynamic WoW template tokens ($N, $C, $R, $G).",
+    )
+    init_project_parser.add_argument("--json", action="store_true", help="Emit JSON summary.")
+    init_project_parser.set_defaults(handler=_cmd_init_project)
+
+    # init-db
+    init_db_parser = subparsers.add_parser(
+        "init-db",
+        help="Initialize or migrate the SQLite project database in a workspace.",
+    )
+    init_db_parser.add_argument(
+        "--project",
+        type=Path,
+        default=Path("."),
+        help="Target project workspace directory (default: current directory).",
+    )
+    init_db_parser.add_argument("--name", default=None, help="Optional project name override.")
+    init_db_parser.add_argument(
+        "--flavor",
+        choices=[f.value for f in GameFlavor],
+        default=None,
+        help="Optional target WoW game flavor override.",
+    )
+    init_db_parser.add_argument("--locale", default=None, help="Optional locale code override.")
+    init_db_parser.add_argument("--json", action="store_true", help="Emit JSON summary.")
+    init_db_parser.set_defaults(handler=_cmd_init_db)
+
+    # corpus {inspect, apply, coverage}
+    corpus_parser = subparsers.add_parser("corpus", help="Inspect, apply, and report on corpora.")
+    corpus_sub = corpus_parser.add_subparsers(dest="corpus_cmd", metavar="<subcommand>")
+
+    c_inspect = corpus_sub.add_parser("inspect", help="Dry-run inspect a corpus snapshot.")
+    _add_project_and_json_args(c_inspect)
+    c_inspect.add_argument("--adapter", required=True, help="Corpus importer adapter ID.")
+    c_inspect.add_argument("--path", type=Path, required=True, help="Path to snapshot file.")
+    c_inspect.add_argument("--flavor", choices=[f.value for f in GameFlavor], default=None)
+    c_inspect.add_argument("--locale", default=None)
+    c_inspect.add_argument("--source-name", default=None)
+    c_inspect.add_argument("--revision", default="local")
+    c_inspect.add_argument("--license", default="Local user-supplied corpus snapshot")
+    c_inspect.set_defaults(handler=_cmd_corpus_inspect)
+
+    c_apply = corpus_sub.add_parser("apply", help="Transactionally import a corpus snapshot.")
+    _add_project_and_json_args(c_apply)
+    c_apply.add_argument("--adapter", required=True, help="Corpus importer adapter ID.")
+    c_apply.add_argument("--path", type=Path, required=True, help="Path to snapshot file.")
+    c_apply.add_argument("--flavor", choices=[f.value for f in GameFlavor], default=None)
+    c_apply.add_argument("--locale", default=None)
+    c_apply.add_argument("--source-name", default=None)
+    c_apply.add_argument("--revision", default="local")
+    c_apply.add_argument("--license", default="Local user-supplied corpus snapshot")
+    c_apply.add_argument("--copyright", default=None)
+    c_apply.set_defaults(handler=_cmd_corpus_apply)
+
+    c_cov = corpus_sub.add_parser("coverage", help="Generate a corpus coverage report.")
+    _add_project_and_json_args(c_cov)
+    c_cov.add_argument("--flavor", choices=[f.value for f in GameFlavor], default=None)
+    c_cov.add_argument("--locale", default=None)
+    c_cov.set_defaults(handler=_cmd_corpus_coverage)
+
+    # text {prepare}
+    text_parser = subparsers.add_parser("text", help="Deterministic speech text preparation.")
+    text_sub = text_parser.add_subparsers(dest="text_cmd", metavar="<subcommand>")
+
+    t_prep = text_sub.add_parser("prepare", help="Run 6-stage deterministic text preparation.")
+    _add_project_and_json_args(t_prep)
+    t_prep.add_argument(
+        "--policy",
+        choices=[p.value for p in DynamicVarPolicy],
+        default=None,
+    )
+    t_prep.add_argument("--use-llm", action="store_true")
+    t_prep.add_argument("--auto-approve", action="store_true")
+    t_prep.add_argument("--reviewer", default="cli")
+    t_prep.set_defaults(handler=_cmd_text_prepare)
+
+    # pronunciation {import, list}
+    pron_parser = subparsers.add_parser(
+        "pronunciation", help="Manage project pronunciation dictionary."
+    )
+    pron_sub = pron_parser.add_subparsers(dest="pron_cmd", metavar="<subcommand>")
+
+    p_import = pron_sub.add_parser("import", help="Import pronunciation entries from JSON.")
+    _add_project_and_json_args(p_import)
+    p_import.add_argument("json_path", type=Path, help="Path to pronunciation JSON file.")
+    p_import.set_defaults(handler=_cmd_pronunciation_import)
+
+    p_list = pron_sub.add_parser("list", help="List pronunciation entries in this project.")
+    _add_project_and_json_args(p_list)
+    p_list.add_argument("--locale", default=None)
+    p_list.set_defaults(handler=_cmd_pronunciation_list)
+
+    # voices {seed-archetypes, assign, explain}
+    voices_parser = subparsers.add_parser("voices", help="Manage voice profiles and assignments.")
+    voices_sub = voices_parser.add_subparsers(dest="voices_cmd", metavar="<subcommand>")
+
+    v_seed = voices_sub.add_parser("seed-archetypes", help="Seed original fantasy archetypes.")
+    _add_project_and_json_args(v_seed)
+    v_seed.add_argument("--provider", default=None)
+    v_seed.add_argument("--model-revision", default="synthetic-v1")
+    v_seed.add_argument("--auto-approve", action="store_true")
+    v_seed.add_argument("--reviewer", default="cli")
+    v_seed.set_defaults(handler=_cmd_voices_seed_archetypes)
+
+    v_assign = voices_sub.add_parser("assign", help="Resolve all NPC voice assignments.")
+    _add_project_and_json_args(v_assign)
+    v_assign.set_defaults(handler=_cmd_voices_assign)
+
+    v_explain = voices_sub.add_parser("explain", help="Explain voice resolution for a speaker.")
+    _add_project_and_json_args(v_explain)
+    v_explain.add_argument("--speaker", required=True, help="Canonical speaker_key.")
+    v_explain.set_defaults(handler=_cmd_voices_explain)
+
+    # queue {build, run, status, retry-failed, cancel}
+    queue_parser = subparsers.add_parser("queue", help="Manage persistent TTS render queue.")
+    queue_sub = queue_parser.add_subparsers(dest="queue_cmd", metavar="<subcommand>")
+
+    q_build = queue_sub.add_parser("build", help="Enqueue missing renders with cache dedup.")
+    _add_project_and_json_args(q_build)
+    q_build.add_argument("--provider", default=None)
+    q_build.add_argument("--model-revision", default="synthetic-v1")
+    q_build.add_argument("--preset", default=None)
+    q_build.add_argument("--only-approved-revisions", action="store_true")
+    q_build.set_defaults(handler=_cmd_queue_build)
+
+    q_run = queue_sub.add_parser("run", help="Run pending render queue jobs.")
+    _add_project_and_json_args(q_run)
+    q_run.add_argument(
+        "--provider",
+        choices=("synthetic-worker", "synthetic-inproc"),
+        default="synthetic-worker",
+    )
+    q_run.add_argument("--batch-size", type=int, default=16)
+    q_run.add_argument("--max-jobs", type=int, default=None)
+    q_run.set_defaults(handler=_cmd_queue_run)
+
+    q_status = queue_sub.add_parser("status", help="Show render queue status counts.")
+    _add_project_and_json_args(q_status)
+    q_status.set_defaults(handler=_cmd_queue_status)
+
+    q_retry = queue_sub.add_parser("retry-failed", help="Retry all failed render jobs.")
+    _add_project_and_json_args(q_retry)
+    q_retry.set_defaults(handler=_cmd_queue_retry_failed)
+
+    q_cancel = queue_sub.add_parser("cancel", help="Cancel a render job by ID.")
+    _add_project_and_json_args(q_cancel)
+    q_cancel.add_argument("job_id", help="Render job ID to cancel.")
+    q_cancel.set_defaults(handler=_cmd_queue_cancel)
+
+    # audio {master}
+    audio_parser = subparsers.add_parser("audio", help="FFmpeg audio mastering commands.")
+    audio_sub = audio_parser.add_subparsers(dest="audio_cmd", metavar="<subcommand>")
+
+    a_master = audio_sub.add_parser("master", help="Master succeeded renders via FFmpeg.")
+    _add_project_and_json_args(a_master)
+    a_master.add_argument("--preset", default=None)
+    a_master.add_argument("--force", action="store_true")
+    a_master.set_defaults(handler=_cmd_audio_master)
+
+    # qc {run, approve-passing}
+    qc_parser = subparsers.add_parser("qc", help="Automated signal & ASR QC triage commands.")
+    qc_sub = qc_parser.add_subparsers(dest="qc_cmd", metavar="<subcommand>")
+
+    qc_run = qc_sub.add_parser("run", help="Run Signal + optional ASR QC on delivery artifacts.")
+    _add_project_and_json_args(qc_run)
+    qc_run.add_argument("--asr-provider", choices=("mock", "none"), default="none")
+    qc_run.add_argument("--recheck", action="store_true")
+    qc_run.set_defaults(handler=_cmd_qc_run)
+
+    qc_approve = qc_sub.add_parser("approve-passing", help="Approve QC-passing delivery artifacts.")
+    _add_project_and_json_args(qc_approve)
+    qc_approve.add_argument("--reviewer", required=True, help="Reviewer identifier.")
+    qc_approve.add_argument(
+        "--strict",
+        action="store_true",
+        help="Approve only 'passed' artifacts (exclude 'warning').",
+    )
+    qc_approve.set_defaults(handler=_cmd_qc_approve_passing)
+
+    # export {build, validate, package, install}
+    export_parser = subparsers.add_parser(
+        "export", help="Build, validate, package, and install VoiceOver addon modules."
+    )
+    export_sub = export_parser.add_subparsers(dest="export_cmd", metavar="<subcommand>")
+
+    e_build = export_sub.add_parser("build", help="Stage and validate a pure-build export.")
+    _add_project_and_json_args(e_build)
+    e_build.add_argument("--adapter", default=None)
+    e_build.add_argument("--locale", default=None)
+    e_build.add_argument("--allow-partial", action="store_true")
+    e_build.add_argument("--max-bytes", type=int, default=None)
+    e_build.set_defaults(handler=_cmd_export_build)
+
+    e_val = export_sub.add_parser("validate", help="Run strict staging validation checks.")
+    e_val.add_argument("--staging", type=Path, required=True, help="Staged module directory.")
+    e_val.add_argument("--max-bytes", type=int, default=None)
+    e_val.add_argument("--json", action="store_true")
+    e_val.set_defaults(handler=_cmd_export_validate)
+
+    e_pkg = export_sub.add_parser("package", help="Package a validated build into a ZIP archive.")
+    _add_project_and_json_args(e_pkg)
+    e_pkg.add_argument("--build-id", required=True)
+    e_pkg.add_argument("--out", type=Path, required=True)
+    e_pkg.add_argument("--max-bytes", type=int, default=None)
+    e_pkg.set_defaults(handler=_cmd_export_package)
+
+    e_inst = export_sub.add_parser(
+        "install", help="Backup-safe atomic installation into Interface/AddOns."
+    )
+    _add_project_and_json_args(e_inst)
+    e_inst.add_argument("--build-id", required=True)
+    e_inst.add_argument("--addons-dir", type=Path, required=True)
+    e_inst.add_argument("--backup-dir", type=Path, default=None)
+    e_inst.add_argument("--receipt-dir", type=Path, default=None)
+    e_inst.add_argument("--symlink", action="store_true")
+    e_inst.add_argument("--max-bytes", type=int, default=None)
+    e_inst.set_defaults(handler=_cmd_export_install)
+
+    # cookbook {list}
+    cb_parser = subparsers.add_parser(
+        "cookbook", help="Hardware-aware model cookbook and one-click presets."
+    )
+    cb_sub = cb_parser.add_subparsers(dest="cookbook_cmd", metavar="<subcommand>")
+
+    cb_list = cb_sub.add_parser(
+        "list", help="List predefined cookbook recipes with hardware fit badges."
+    )
+    cb_list.add_argument("--project", type=Path, default=None)
+    cb_list.add_argument(
+        "--vram-gb",
+        type=float,
+        default=None,
+        help="Optional simulated GPU VRAM (GB) for compatibility preview.",
+    )
+    cb_list.add_argument("--json", action="store_true")
+    cb_list.set_defaults(handler=_cmd_cookbook_list)
+
+    # serve-api (used by Electron desktop shell)
+    srv_parser = subparsers.add_parser(
+        "serve-api",
+        help="Start the local-only authenticated JSON API for the Electron desktop app.",
+    )
+    srv_parser.add_argument("--host", default="127.0.0.1", help="Loopback bind host.")
+    srv_parser.add_argument("--port", type=int, default=0, help="Port (0 = ephemeral).")
+    srv_parser.add_argument("--project", type=Path, default=None)
+    srv_parser.add_argument("--models-root", type=Path, default=None)
+    srv_parser.set_defaults(handler=_cmd_serve_api)
+
+    # eval {run}
+    eval_parser = subparsers.add_parser("eval", help="Multi-seed TTS bake-off harness.")
+    eval_sub = eval_parser.add_subparsers(dest="eval_cmd", metavar="<subcommand>")
+
+    ev_run = eval_sub.add_parser("run", help="Run bake-off evaluation & blind A/B packet export.")
+    ev_run.add_argument("--project", type=Path, default=None)
+    ev_run.add_argument("--corpus", type=Path, default=None)
+    ev_run.add_argument("--watchlist", type=Path, default=None)
+    ev_run.add_argument("--out", type=Path, default=None)
+    ev_run.add_argument("--seeds", default="101,202,303")
+    ev_run.add_argument("--max-items", type=int, default=None)
+    ev_run.add_argument("--asr-provider", choices=("mock", "none"), default="mock")
+    ev_run.add_argument("--json", action="store_true")
+    ev_run.set_defaults(handler=_cmd_eval_run)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entry point returning an integer exit status."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    handler = getattr(args, "handler", None)
+    if handler is None:
+        parser.print_help()
+        return 0
+
+    try:
+        return int(handler(args))
+    except RemakerError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

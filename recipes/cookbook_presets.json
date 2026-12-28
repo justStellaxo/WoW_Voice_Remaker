@@ -1,0 +1,202 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at": "2026-12",
+  "policy_note": "Cookbook presets reference reviewed metadata entries in recipes/models.json only. No model weights are bundled; upstream license terms must be reviewed and accepted before downloading.",
+  "presets": [
+    {
+      "id": "rtx4090-balanced-fantasy",
+      "title": "Balanced Fantasy Studio (Ming-3.0 0.5B)",
+      "tagline": "Fast MIT-licensed 44.1 kHz voice cloning, voice design, and inline paralinguistics paired with Whisper ASR QC.",
+      "recommended_for": "Most creators on 8-24 GB GPUs seeking top pronunciation, fast iteration, and permissive MIT licensing.",
+      "min_vram_gb": 4.0,
+      "recommended_vram_gb": 8.0,
+      "estimated_disk_gb": 5.5,
+      "tts_recipe_id": "ming-3.0-tts-0.5b",
+      "voice_design_recipe_id": null,
+      "text_recipe_id": null,
+      "asr_recipe_id": "faster-whisper-large-v3-turbo",
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [
+        "torch>=2.5",
+        "transformers>=4.49",
+        "safetensors>=0.4",
+        "soundfile>=0.12",
+        "faster-whisper>=1.1"
+      ],
+      "tags": [
+        "recommended",
+        "mit",
+        "44.1khz",
+        "voice-design",
+        "cloning",
+        "asr-qc"
+      ],
+      "one_click_ready": true
+    },
+    {
+      "id": "rtx4090-studio-48khz-fast",
+      "title": "48 kHz Studio Bulk + Text LLM (VoxCPM2)",
+      "tagline": "Tokenizer-free 48 kHz studio bulk quest rendering paired with sequential Qwen3.8-27B script prep and Whisper ASR QC.",
+      "recommended_for": "RTX 4090 / 24 GB VRAM workstations running full-expansion Classic voice pack campaigns (~8 GB TTS, ~18 GB sequential LLM).",
+      "min_vram_gb": 18.0,
+      "recommended_vram_gb": 24.0,
+      "estimated_disk_gb": 26.0,
+      "tts_recipe_id": "voxcpm2",
+      "voice_design_recipe_id": null,
+      "text_recipe_id": "qwen3.8-27b-q4",
+      "asr_recipe_id": "faster-whisper-large-v3-turbo",
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [
+        "torch>=2.5",
+        "transformers>=4.49",
+        "safetensors>=0.4",
+        "soundfile>=0.12",
+        "faster-whisper>=1.1"
+      ],
+      "tags": [
+        "48khz",
+        "apache-2.0",
+        "bulk-render",
+        "llm-script-prep",
+        "rtx-4090"
+      ],
+      "one_click_ready": true
+    },
+    {
+      "id": "rtx4090-classic-voicedesign",
+      "title": "Classic VoiceDesign + Reusable Prompts (Qwen3-TTS)",
+      "tagline": "Audition original fantasy voices with Qwen3-TTS VoiceDesign, then extract reusable speaker clone prompts in Qwen3-TTS Base.",
+      "recommended_for": "Voice directors authoring reusable character casts with strict voice consistency across large questlines.",
+      "min_vram_gb": 6.0,
+      "recommended_vram_gb": 12.0,
+      "estimated_disk_gb": 10.5,
+      "tts_recipe_id": "qwen3-tts-1.7b-base",
+      "voice_design_recipe_id": "qwen3-tts-1.7b-voicedesign",
+      "text_recipe_id": null,
+      "asr_recipe_id": "faster-whisper-large-v3-turbo",
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [
+        "torch>=2.5",
+        "transformers>=4.49",
+        "safetensors>=0.4",
+        "soundfile>=0.12",
+        "faster-whisper>=1.1"
+      ],
+      "tags": [
+        "apache-2.0",
+        "voice-design",
+        "reusable-prompts",
+        "asr-qc"
+      ],
+      "one_click_ready": true
+    },
+    {
+      "id": "rtx4090-high-capacity-moe",
+      "title": "High-Capacity MoE Studio (Ming-3.0 Tiny 7.9B)",
+      "tagline": "7.9B total / 1.3B active MIT MoE speech engine for expressive multi-speaker dialogue at native 44.1 kHz.",
+      "recommended_for": "24 GB VRAM GPUs prioritizing expressive multi-speaker scenes and paralinguistic control under MIT license.",
+      "min_vram_gb": 18.0,
+      "recommended_vram_gb": 24.0,
+      "estimated_disk_gb": 20.0,
+      "tts_recipe_id": "ming-3.0-tts-tiny",
+      "voice_design_recipe_id": null,
+      "text_recipe_id": null,
+      "asr_recipe_id": "faster-whisper-large-v3-turbo",
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [
+        "torch>=2.5",
+        "transformers>=4.49",
+        "safetensors>=0.4",
+        "soundfile>=0.12",
+        "faster-whisper>=1.1"
+      ],
+      "tags": [
+        "mit",
+        "moe",
+        "multi-speaker",
+        "44.1khz",
+        "rtx-4090"
+      ],
+      "one_click_ready": true
+    },
+    {
+      "id": "rtx4090-dramatic-acting-heavy",
+      "title": "Dramatic Acting Heavy (Fish Audio Drama 3 INT4)",
+      "tagline": "35.9B MoE INT4 dramatic acting engine with plain-language acting direction (conditional Fish Audio Community License).",
+      "recommended_for": "24 GB VRAM GPUs producing dramatic boss/hero dialogue (free commercial use <$500k/yr + mandatory attribution).",
+      "min_vram_gb": 20.5,
+      "recommended_vram_gb": 24.0,
+      "estimated_disk_gb": 28.0,
+      "tts_recipe_id": "fish-audio-drama-3",
+      "voice_design_recipe_id": null,
+      "text_recipe_id": null,
+      "asr_recipe_id": "faster-whisper-large-v3-turbo",
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [
+        "torch>=2.5",
+        "transformers>=4.49",
+        "bitsandbytes>=0.45",
+        "safetensors>=0.4",
+        "soundfile>=0.12",
+        "faster-whisper>=1.1"
+      ],
+      "tags": [
+        "heavy",
+        "dramatic",
+        "int4",
+        "conditional-license",
+        "rtx-4090"
+      ],
+      "one_click_ready": true
+    },
+    {
+      "id": "midrange-8gb-compact",
+      "title": "Midrange 8 GB Compact Multilingual",
+      "tagline": "Ming-3.0-tts 0.5B paired with OmniVoice (600+ languages) sized cleanly for 8 GB VRAM GPUs.",
+      "recommended_for": "8-12 GB VRAM GPUs (RTX 3060/3070/4060) or multilingual WoW realms needing lightweight local inference.",
+      "min_vram_gb": 3.5,
+      "recommended_vram_gb": 8.0,
+      "estimated_disk_gb": 4.5,
+      "tts_recipe_id": "ming-3.0-tts-0.5b",
+      "voice_design_recipe_id": "omnivoice",
+      "text_recipe_id": null,
+      "asr_recipe_id": null,
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [
+        "torch>=2.5",
+        "transformers>=4.49",
+        "safetensors>=0.4",
+        "soundfile>=0.12"
+      ],
+      "tags": [
+        "8gb-vram",
+        "compact",
+        "multilingual",
+        "600-langs"
+      ],
+      "one_click_ready": true
+    },
+    {
+      "id": "cpu-dev-synthetic",
+      "title": "CPU Dev & Addon Verification (Synthetic)",
+      "tagline": "Zero-VRAM pure-Python synthetic TTS for instant corpus prep, FFmpeg mastering, and WoW addon export verification.",
+      "recommended_for": "CPU-only laptops, CI environments, and instant end-to-end addon packaging checks without downloading model weights.",
+      "min_vram_gb": 0.0,
+      "recommended_vram_gb": 0.0,
+      "estimated_disk_gb": 0.1,
+      "tts_recipe_id": "synthetic-tts-local",
+      "voice_design_recipe_id": null,
+      "text_recipe_id": null,
+      "asr_recipe_id": null,
+      "mastering_preset_id": "classic_voiceover_mp3_64k",
+      "worker_packages": [],
+      "tags": [
+        "cpu-only",
+        "zero-vram",
+        "dev",
+        "instant"
+      ],
+      "one_click_ready": true
+    }
+  ]
+}

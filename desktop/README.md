@@ -1,0 +1,42 @@
+# WOW Voice Remaker Desktop App (Electron)
+
+Sleek, local-first desktop frontend for **WOW Voice Remaker**, pairing an **Odysseus-style Hardware-Aware Model Cookbook & One-Click Hugging Face Provisioner** with all 7 production studio workflows (`First Run`, `Corpus`, `Voice Studio`, `Script Review`, `Generation Queue`, `Quality Review`, `Export & Install`).
+
+## Architecture
+
+- **Electron Main Process (`main.js`)**: Spawns the pure-Python stdlib loopback API server (`python3 -m wow_voice_remaker.server.api --host 127.0.0.1 --port 0`), reads its deterministic JSON bootstrap line (`{status, host, port, token}`), and proxies all renderer calls over IPC using `Authorization: Bearer <token>`.
+- **Isolated Renderer (`renderer/`)**: Runs with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`, communicating solely through the typed `window.wvrApi` bridge exposed by `preload.js`.
+- **Backend Facade (`wow_voice_remaker.server.api`)**: Wraps `StudioService`, hardware-aware cookbook matching (`cookbook/matcher.py`), and the atomic SHA-256 verified Hugging Face provisioner (`cookbook/downloader.py`).
+
+## Prerequisites
+
+- **Node.js 20+** (Node 22 LTS recommended)
+- **Python 3.11+** on `PATH` (or override via `WVR_PYTHON=/path/to/python3`)
+- **FFmpeg & FFprobe** on `PATH` for audio mastering and signal QC
+
+## Local Development
+
+```bash
+cd desktop
+npm install
+npm start
+```
+
+## Building Cross-Platform Installers
+
+```bash
+cd desktop
+npm run pack       # Unpacked local directory preview
+npm run dist:win   # Windows NSIS installer (.exe)
+npm run dist:linux # Linux AppImage + .deb packages
+npm run dist:mac   # macOS disk image (.dmg)
+```
+
+Installers are written to `desktop/dist/`. Official tagged releases (`v*`) automatically build all three platforms and publish installers + `SHA256SUMS.txt` via `.github/workflows/release.yml`.
+
+## Security & Licensing Guarantees
+
+- **Loopback-Only API**: Server binds strictly to `127.0.0.1` and requires a random per-session Bearer token on every endpoint except `/api/health`.
+- **Safe External Links**: `shell:openExternal` strictly permits `https://` URLs only.
+- **No Weights in Git**: Recipes contain reviewed metadata only. Every one-click Hugging Face download requires explicit upstream license (and, where applicable, remote-code) confirmation.
+- **Secure HF Token Storage**: Optional Hugging Face access tokens are saved to the OS keyring / environment `SecretStore`, never written to `project.json`, SQLite, or Git, and automatically redacted from logs.

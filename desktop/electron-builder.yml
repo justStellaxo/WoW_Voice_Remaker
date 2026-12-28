@@ -1,0 +1,45 @@
+appId: "dev.wowvoiceremaker.studio"
+productName: "WOW Voice Remaker"
+copyright: "Copyright (c) WOW Voice Remaker Contributors"
+directories:
+  output: "dist"
+files:
+  - "main.js"
+  - "preload.js"
+  - "renderer/**/*"
+  - "package.json"
+extraResources:
+  - from: "../src"
+    to: "backend/src"
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: "../recipes"
+    to: "backend/recipes"
+  - from: "../fixtures"
+    to: "backend/fixtures"
+win:
+  target:
+    - target: "nsis"
+      arch:
+        - "x64"
+  artifactName: "WOW-Voice-Remaker-Setup-${version}-${arch}.${ext}"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: "WOW Voice Remaker"
+linux:
+  target:
+    - "AppImage"
+    - "deb"
+  category: "AudioVideo"
+  maintainer: "WOW Voice Remaker Contributors <noreply@users.noreply.github.com>"
+  artifactName: "WOW-Voice-Remaker-${version}-${arch}.${ext}"
+mac:
+  target:
+    - "dmg"
+  category: "public.app-category.music"
+  artifactName: "WOW-Voice-Remaker-${version}-${arch}.${ext}"

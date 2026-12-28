@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WOW Voice Remaker Export Manifest",
+  "description": "Machine-readable provenance, coverage, AI/license/watermark disclosure, and file hash manifest emitted at generated/manifest.json.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "ai_generated",
+    "generator",
+    "build_id",
+    "built_at",
+    "adapter_id",
+    "module_name",
+    "interface_version",
+    "game_flavor",
+    "locale",
+    "target_clients",
+    "mastering_preset_id",
+    "build_completeness",
+    "disclosures",
+    "models",
+    "corpus_snapshots",
+    "voice_profiles",
+    "coverage",
+    "missing_count",
+    "missing_utterance_ids",
+    "files",
+    "known_limitations"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "ai_generated": { "type": "boolean", "const": true },
+    "generator": { "type": "string", "minLength": 1 },
+    "build_id": { "type": "string", "minLength": 1 },
+    "built_at": { "type": "string", "minLength": 1 },
+    "adapter_id": { "type": "string", "minLength": 1 },
+    "module_name": { "type": "string", "minLength": 1 },
+    "interface_version": { "type": "string", "minLength": 1 },
+    "game_flavor": {
+      "type": "string",
+      "enum": ["classic_era", "tbc_anniversary", "legacy_1_12_1", "legacy_2_4_3"]
+    },
+    "locale": { "type": "string", "minLength": 2 },
+    "target_clients": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "mastering_preset_id": { "type": "string", "minLength": 1 },
+    "build_completeness": { "type": "string", "enum": ["complete", "partial"] },
+    "disclosures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["code", "text"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["provider_id", "model_revision", "license_id", "disclosure_requirements"],
+        "properties": {
+          "provider_id": { "type": "string", "minLength": 1 },
+          "model_revision": { "type": "string", "minLength": 1 },
+          "display_name": { "type": "string" },
+          "upstream_project": { "type": "string" },
+          "upstream_repo": { "type": ["string", "null"] },
+          "model_identifier": { "type": "string" },
+          "license_id": { "type": "string", "minLength": 1 },
+          "license_url": { "type": ["string", "null"] },
+          "commercial_allowed": { "type": ["boolean", "null"] },
+          "disclosure_requirements": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "corpus_snapshots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "adapter_id",
+          "source_name",
+          "upstream_revision",
+          "game_flavor",
+          "locale",
+          "import_sha256",
+          "license_notes"
+        ],
+        "properties": {
+          "source_id": { "type": "string", "minLength": 1 },
+          "adapter_id": { "type": "string", "minLength": 1 },
+          "source_name": { "type": "string", "minLength": 1 },
+          "source_url": { "type": ["string", "null"] },
+          "upstream_revision": { "type": "string", "minLength": 1 },
+          "game_flavor": { "type": "string" },
+          "locale": { "type": "string" },
+          "import_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "license_notes": { "type": "string", "minLength": 1 },
+          "copyright_notes": { "type": ["string", "null"] },
+          "imported_at": { "type": "string" }
+        }
+      }
+    },
+    "voice_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "slug",
+          "version",
+          "creation_method",
+          "rights_status",
+          "consent_notes",
+          "provider_id",
+          "model_revision",
+          "profile_revision_hash"
+        ],
+        "properties": {
+          "profile_id": { "type": "string", "minLength": 1 },
+          "slug": { "type": "string", "minLength": 1 },
+          "version": { "type": "integer", "minimum": 1 },
+          "display_name": { "type": "string" },
+          "archetype_id": { "type": ["string", "null"] },
+          "creation_method": { "type": "string" },
+          "rights_status": { "type": "string", "minLength": 1 },
+          "consent_notes": { "type": "string", "minLength": 1 },
+          "provider_id": { "type": "string" },
+          "model_revision": { "type": "string" },
+          "reference_audio_sha256": { "type": ["string", "null"] },
+          "profile_revision_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "status": { "type": "string" },
+          "reviewed_by": { "type": ["string", "null"] },
+          "approved_at": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "total_utterances",
+        "eligible_utterances",
+        "exported_count",
+        "missing_count",
+        "excluded_dynamic_count",
+        "completion_ratio",
+        "counts_by_content_type",
+        "counts_by_category"
+      ],
+      "properties": {
+        "total_utterances": { "type": "integer", "minimum": 0 },
+        "eligible_utterances": { "type": "integer", "minimum": 0 },
+        "exported_count": { "type": "integer", "minimum": 0 },
+        "missing_count": { "type": "integer", "minimum": 0 },
+        "excluded_dynamic_count": { "type": "integer", "minimum": 0 },
+        "completion_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "counts_by_content_type": { "type": "object" },
+        "counts_by_category": { "type": "object" }
+      }
+    },
+    "missing_count": { "type": "integer", "minimum": 0 },
+    "missing_utterance_ids": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["sha256", "byte_size"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "byte_size": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "known_limitations": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

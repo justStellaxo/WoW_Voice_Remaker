@@ -1,0 +1,541 @@
+"""Modern Classic Era & TBC Anniversary VoiceOver data-module export adapters."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+
+from wow_voice_remaker import __version__
+from wow_voice_remaker.database import ProjectDatabase
+from wow_voice_remaker.domain import (
+    ApprovalStatus,
+    ContentType,
+    ExportValidationError,
+    GameFlavor,
+    JobState,
+    ProfileStatus,
+    SecurityError,
+    SpeakerKey,
+    sha256_file,
+    sha256_text,
+)
+from wow_voice_remaker.export.base import ExportAdapterSpec, ExportRecord, StagingResult
+from wow_voice_remaker.export.lua_writer import (
+    render_lookup_table_lua,
+    render_sound_length_table_lua,
+)
+from wow_voice_remaker.export.manifest import build_export_manifest
+from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.voices.assignment import (
+    AssignmentResolutionError,
+    AssignmentResolver,
+)
+from wow_voice_remaker.voices.registry import VoiceRegistry
+
+_QUEST_CONTENT_TYPES: frozenset[str] = frozenset(
+    {
+        ContentType.ACCEPT.value,
+        ContentType.PROGRESS.value,
+        ContentType.COMPLETE.value,
+    }
+)
+_EXCLUDED_DYNAMIC_STATUS = "excluded_dynamic"
+_SAFE_SEGMENT_RE = re.compile(r"[^a-z0-9_]+")
+
+
+def _sanitize_token(raw: str) -> str:
+    cleaned = _SAFE_SEGMENT_RE.sub("_", raw.strip().lower()).strip("_")
+    return cleaned or "x"
+
+
+def _extract_quest_id(source_identifier: str, raw_payload_json: str | None) -> int | None:
+    if ":" in source_identifier:
+        prefix, tail = source_identifier.split(":", 1)
+        if prefix.strip().lower() == "quest" and tail.strip().isdigit():
+            return int(tail.strip())
+    if raw_payload_json:
+        try:
+            payload = json.loads(raw_payload_json)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict):
+            raw_q = payload.get("quest") or payload.get("quest_id")
+            if raw_q is not None and str(raw_q).strip().isdigit():
+                return int(str(raw_q).strip())
+    return None
+
+
+def compute_modern_voiceover_keys(
+    *,
+    content_type: str,
+    source_identifier: str,
+    speaker_key: str,
+    entity_type: str,
+    entity_id: int,
+    quest_id: int | None,
+    source_text: str,
+    audio_format: str,
+) -> tuple[str, str, str, str]:
+    """Return deterministic `(lookup_category, lookup_key, sound_id, staged_rel_path)`."""
+    safe_etype = _sanitize_token(entity_type)
+    safe_ctype = _sanitize_token(content_type)
+    ext = _sanitize_token(audio_format)
+
+    if content_type in _QUEST_CONTENT_TYPES:
+        category = "quests"
+        if quest_id is not None:
+            lookup_key = f"{quest_id}:{safe_ctype}:{safe_etype}:{entity_id}"
+            sound_id = f"q{quest_id}_{safe_ctype}_{safe_etype}_{entity_id}"
+        else:
+            digest = sha256_text(f"{source_identifier}|{speaker_key}|{safe_ctype}")[:12]
+            lookup_key = f"{safe_ctype}:{safe_etype}:{entity_id}:{digest}"
+            sound_id = f"q_{safe_ctype}_{safe_etype}_{entity_id}_{digest}"
+        staged_rel_path = f"generated/sounds/quests/{sound_id}.{ext}"
+        return category, lookup_key, sound_id, staged_rel_path
+
+    category = "gossip"
+    digest = sha256_text(f"{source_identifier}|{speaker_key}|{source_text}")[:12]
+    lookup_key = f"{safe_ctype}:{safe_etype}:{entity_id}:{digest}"
+    sound_id = f"g_{safe_ctype}_{safe_etype}_{entity_id}_{digest}"
+    staged_rel_path = f"generated/sounds/gossip/{sound_id}.{ext}"
+    return category, lookup_key, sound_id, staged_rel_path
+
+
+def query_approved_export_records(
+    *,
+    db: ProjectDatabase,
+    artifact_store: ArtifactStore,
+    project_id: str,
+    spec: ExportAdapterSpec,
+    locale: str,
+) -> tuple[list[ExportRecord], list[str], int, int]:
+    """Pure-build DB query selecting ONLY approved revisions, approved voices, and approved audio.
+
+    NEVER invokes TTS or audio mastering. Returns:
+      `(records, missing_utterance_ids, excluded_dynamic_count, total_utterances)`.
+    """
+    utterances = db.fetchall(
+        """
+        SELECT
+            u.id,
+            u.game_flavor,
+            u.locale,
+            u.content_type,
+            u.source_identifier,
+            u.npc_id,
+            u.speaker_key,
+            u.source_text,
+            u.raw_payload_json,
+            u.source_id,
+            n.name AS npc_name
+        FROM utterance u
+        LEFT JOIN npc n ON n.id = u.npc_id
+        WHERE u.project_id = ?
+          AND u.game_flavor = ?
+          AND u.locale = ?
+        ORDER BY u.content_type ASC, u.source_identifier ASC, u.speaker_key ASC, u.id ASC
+        """,
+        (project_id, spec.game_flavor.value, locale),
+    )
+
+    resolver = AssignmentResolver(db)
+    registry = VoiceRegistry(db)
+
+    records: list[ExportRecord] = []
+    missing_utterance_ids: list[str] = []
+    excluded_dynamic_count = 0
+    seen_lookup_keys: set[tuple[str, str]] = set()
+    seen_sound_ids: set[str] = set()
+
+    for utt in utterances:
+        utt_id = str(utt["id"])
+
+        latest_any_rev = db.fetchone(
+            """
+            SELECT id, dynamic_var_status, approval_status
+            FROM utterance_revision
+            WHERE utterance_id = ?
+            ORDER BY revision_number DESC
+            LIMIT 1
+            """,
+            (utt_id,),
+        )
+        if (
+            latest_any_rev is not None
+            and str(latest_any_rev["dynamic_var_status"]) == _EXCLUDED_DYNAMIC_STATUS
+        ):
+            excluded_dynamic_count += 1
+            continue
+
+        approved_rev = db.fetchone(
+            """
+            SELECT id, spoken_text, dynamic_var_status
+            FROM utterance_revision
+            WHERE utterance_id = ?
+              AND approval_status = ?
+            ORDER BY revision_number DESC
+            LIMIT 1
+            """,
+            (utt_id, ApprovalStatus.APPROVED.value),
+        )
+        if approved_rev is None:
+            missing_utterance_ids.append(utt_id)
+            continue
+
+        if str(approved_rev["dynamic_var_status"]) == _EXCLUDED_DYNAMIC_STATUS:
+            excluded_dynamic_count += 1
+            continue
+
+        rev_id = str(approved_rev["id"])
+        spoken_text = str(approved_rev["spoken_text"])
+
+        try:
+            resolution = resolver.resolve_utterance(project_id, utt_id)
+        except AssignmentResolutionError:
+            missing_utterance_ids.append(utt_id)
+            continue
+
+        profile = registry.get_profile(resolution.voice_profile_id)
+        if profile is None or str(profile["status"]) != ProfileStatus.APPROVED.value:
+            missing_utterance_ids.append(utt_id)
+            continue
+
+        delivery_row = db.fetchone(
+            """
+            SELECT
+                rj.id AS job_id,
+                rj.provider_id AS provider_id,
+                rj.model_revision AS model_revision,
+                rj.mastering_preset_id AS mastering_preset_id,
+                a.id AS artifact_id,
+                a.rel_path AS rel_path,
+                a.sha256 AS sha256,
+                a.format AS format,
+                a.duration_ms AS duration_ms
+            FROM render_job rj
+            JOIN artifact a ON a.id = rj.delivery_artifact_id
+            WHERE rj.project_id = ?
+              AND rj.utterance_revision_id = ?
+              AND rj.voice_profile_id = ?
+              AND rj.state IN (?, ?)
+              AND a.kind = 'delivery'
+              AND a.approval_status = ?
+              AND a.format = ?
+            ORDER BY
+                CASE WHEN rj.state = ? THEN 0 ELSE 1 END,
+                CASE WHEN rj.mastering_preset_id = ? THEN 0 ELSE 1 END,
+                rj.updated_at DESC,
+                rj.id DESC
+            LIMIT 1
+            """,
+            (
+                project_id,
+                rev_id,
+                str(profile["id"]),
+                JobState.APPROVED.value,
+                JobState.SUCCEEDED.value,
+                ApprovalStatus.APPROVED.value,
+                spec.audio_format,
+                JobState.APPROVED.value,
+                spec.required_preset_id,
+            ),
+        )
+        if delivery_row is None:
+            missing_utterance_ids.append(utt_id)
+            continue
+
+        rel_path = str(delivery_row["rel_path"])
+        expected_sha = str(delivery_row["sha256"])
+        try:
+            if not artifact_store.verify(rel_path, expected_sha):
+                missing_utterance_ids.append(utt_id)
+                continue
+            abs_path = artifact_store.resolve_path(rel_path)
+        except SecurityError:
+            missing_utterance_ids.append(utt_id)
+            continue
+
+        duration_ms = int(delivery_row["duration_ms"] or 0)
+        speaker_str = str(utt["speaker_key"])
+        speaker = SpeakerKey.from_string(speaker_str)
+        content_type = str(utt["content_type"])
+        source_identifier = str(utt["source_identifier"])
+        source_text = str(utt["source_text"])
+        quest_id = _extract_quest_id(source_identifier, utt["raw_payload_json"])
+
+        category, lookup_key, sound_id, staged_rel_path = compute_modern_voiceover_keys(
+            content_type=content_type,
+            source_identifier=source_identifier,
+            speaker_key=speaker_str,
+            entity_type=speaker.entity_type,
+            entity_id=speaker.entity_id,
+            quest_id=quest_id,
+            source_text=source_text,
+            audio_format=str(delivery_row["format"]),
+        )
+
+        cat_key = (category, lookup_key)
+        if cat_key in seen_lookup_keys or sound_id in seen_sound_ids:
+            raise ExportValidationError(
+                "Duplicate lookup key or sound_id collision detected during build: "
+                f"{category}:{lookup_key} ({sound_id})",
+                error_codes=("VAL_DUPLICATE_LOOKUP_KEY",),
+            )
+        seen_lookup_keys.add(cat_key)
+        seen_sound_ids.add(sound_id)
+
+        records.append(
+            ExportRecord(
+                utterance_id=utt_id,
+                utterance_revision_id=rev_id,
+                voice_profile_id=str(profile["id"]),
+                artifact_id=str(delivery_row["artifact_id"]),
+                game_flavor=str(utt["game_flavor"]),
+                locale=str(utt["locale"]),
+                content_type=content_type,
+                source_identifier=source_identifier,
+                speaker_key=speaker_str,
+                entity_type=speaker.entity_type,
+                entity_id=speaker.entity_id,
+                npc_name=str(utt["npc_name"] or speaker_str),
+                quest_id=quest_id,
+                source_text=source_text,
+                spoken_text=spoken_text,
+                sound_id=sound_id,
+                lookup_category=category,
+                lookup_key=lookup_key,
+                staged_rel_path=staged_rel_path,
+                artifact_rel_path=rel_path,
+                artifact_abs_path=abs_path,
+                artifact_sha256=expected_sha,
+                format=str(delivery_row["format"]),
+                duration_ms=duration_ms,
+                provider_id=str(delivery_row["provider_id"]),
+                model_revision=str(delivery_row["model_revision"]),
+                mastering_preset_id=str(delivery_row["mastering_preset_id"]),
+                source_id=str(utt["source_id"]),
+            )
+        )
+
+    records.sort(key=lambda r: (r.lookup_category, r.lookup_key, r.sound_id))
+    return records, missing_utterance_ids, excluded_dynamic_count, len(utterances)
+
+
+def _render_modern_toc(spec: ExportAdapterSpec, locale: str) -> str:
+    """Render deterministic VoiceOver `.toc` file for modern Classic Era / TBC clients."""
+    lines = [
+        f"## Interface: {spec.interface_version}",
+        f"## Title: {spec.display_name} ({locale})",
+        "## Notes: AI-generated VoiceOver data module built by WOW Voice Remaker.",
+        "## Author: WOW Voice Remaker",
+        f"## Version: {__version__}",
+        "## Dependencies: AI_VoiceOver",
+        f"## X-WVR-Adapter: {spec.adapter_id}",
+        f"## X-WVR-Flavor: {spec.game_flavor.value}",
+        f"## X-WVR-Locale: {locale}",
+        "## X-WVR-AI-Generated: true",
+        "",
+        "generated/lookup-data.lua",
+        "generated/sound-length-data.lua",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+class _ModernVoiceOverAdapterBase:
+    """Shared staging orchestration for modern VoiceOver Classic/TBC data modules."""
+
+    _spec: ExportAdapterSpec
+
+    @property
+    def spec(self) -> ExportAdapterSpec:
+        return self._spec
+
+    def stage_build(
+        self,
+        db: ProjectDatabase,
+        artifact_store: ArtifactStore,
+        project_id: str,
+        staging_root: Path,
+        *,
+        locale: str | None = None,
+        allow_partial: bool = False,
+        build_id: str | None = None,
+        recipe_registry: RecipeRegistry | None = None,
+        known_limitations: Sequence[str] = (),
+    ) -> StagingResult:
+        project_row = db.get_project(project_id)
+        if project_row is None:
+            raise KeyError(f"Project not found: {project_id!r}")
+
+        target_locale = (locale or str(project_row["locale"])).strip()
+        resolved_build_id = (
+            build_id.strip() if build_id else f"exp-{uuid.uuid4().hex[:12]}"
+        )
+
+        records, missing_ids, excluded_dynamic_count, total_utterances = (
+            query_approved_export_records(
+                db=db,
+                artifact_store=artifact_store,
+                project_id=project_id,
+                spec=self._spec,
+                locale=target_locale,
+            )
+        )
+
+        if missing_ids and not allow_partial:
+            raise ExportValidationError(
+                f"Export build {resolved_build_id!r} blocked: {len(missing_ids)} utterance(s) "
+                f"lack approved revisions, approved voices, or approved {self._spec.audio_format} "
+                "delivery audio (pass allow_partial=True for an explicitly partial build)",
+                error_codes=("VAL_INCOMPLETE_BUILD",),
+            )
+        if not records and not allow_partial:
+            raise ExportValidationError(
+                f"Export build {resolved_build_id!r} found zero approved exportable utterances "
+                f"for {self._spec.game_flavor.value}/{target_locale}",
+                error_codes=("VAL_INCOMPLETE_BUILD",),
+            )
+
+        module_dir = Path(staging_root).resolve() / resolved_build_id / self._spec.module_name
+        if module_dir.exists():
+            shutil.rmtree(module_dir)
+        (module_dir / "generated" / "sounds" / "quests").mkdir(parents=True, exist_ok=True)
+        (module_dir / "generated" / "sounds" / "gossip").mkdir(parents=True, exist_ok=True)
+
+        # Copy approved delivery audio files into staged tree
+        for rec in records:
+            dest_audio = module_dir / rec.staged_rel_path
+            dest_audio.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(rec.artifact_abs_path, dest_audio)
+
+        # Write deterministic TOC
+        toc_path = module_dir / self._spec.toc_filename
+        toc_path.write_text(_render_modern_toc(self._spec, target_locale), encoding="utf-8")
+
+        # Write deterministic Lua lookup & sound-length tables
+        lookup_lua = render_lookup_table_lua(
+            records,
+            table_name=self._spec.lookup_table_global,
+            module_name=self._spec.module_name,
+            game_flavor=self._spec.game_flavor.value,
+            locale=target_locale,
+            adapter_id=self._spec.adapter_id,
+        )
+        (module_dir / "generated" / "lookup-data.lua").write_text(lookup_lua, encoding="utf-8")
+
+        length_lua = render_sound_length_table_lua(
+            records,
+            table_name=self._spec.sound_length_table_global,
+            module_name=self._spec.module_name,
+            game_flavor=self._spec.game_flavor.value,
+            locale=target_locale,
+            adapter_id=self._spec.adapter_id,
+        )
+        (module_dir / "generated" / "sound-length-data.lua").write_text(
+            length_lua, encoding="utf-8"
+        )
+
+        # Write provenance & disclosure manifest
+        manifest_payload = build_export_manifest(
+            db=db,
+            project_id=project_id,
+            build_id=resolved_build_id,
+            spec=self._spec,
+            locale=target_locale,
+            records=records,
+            total_utterances=total_utterances,
+            missing_utterance_ids=missing_ids,
+            excluded_dynamic_count=excluded_dynamic_count,
+            staging_dir=module_dir,
+            recipe_registry=recipe_registry,
+            known_limitations=known_limitations,
+        )
+        manifest_path = module_dir / "generated" / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(manifest_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        manifest_sha = sha256_file(manifest_path)
+
+        return StagingResult(
+            build_id=resolved_build_id,
+            adapter_id=self._spec.adapter_id,
+            module_name=self._spec.module_name,
+            staging_dir=module_dir,
+            game_flavor=self._spec.game_flavor.value,
+            locale=target_locale,
+            exported_count=len(records),
+            missing_count=len(missing_ids),
+            excluded_dynamic_count=excluded_dynamic_count,
+            build_completeness="partial" if missing_ids else "complete",
+            manifest_path=manifest_path,
+            manifest_sha256=manifest_sha,
+            records=tuple(records),
+            missing_utterance_ids=tuple(missing_ids),
+        )
+
+
+class ClassicEraVoiceOverAdapter(_ModernVoiceOverAdapterBase):
+    """VoiceOver data-module exporter targeting modern WoW Classic Era (1.15.x)."""
+
+    _spec = ExportAdapterSpec(
+        adapter_id="classic_era_voiceover",
+        display_name="AI VoiceOver Data - Classic Era",
+        module_name="AI_VoiceOverData_Classic",
+        toc_filename="AI_VoiceOverData_Classic.toc",
+        interface_version="11506",
+        game_flavor=GameFlavor.CLASSIC_ERA,
+        target_clients=("WoW Classic Era 1.15.x", "AI_VoiceOver Data Module v1"),
+        required_preset_id="classic_voiceover_mp3_64k",
+        audio_format="mp3",
+        lookup_table_global="AI_VoiceOverData_Classic_Lookup",
+        sound_length_table_global="AI_VoiceOverData_Classic_SoundLengths",
+        required_files=(
+            "AI_VoiceOverData_Classic.toc",
+            "generated/lookup-data.lua",
+            "generated/sound-length-data.lua",
+            "generated/manifest.json",
+        ),
+        playback_notes="Targets modern Classic Era sound engine (PlaySoundFile + StopSound).",
+        legacy_mode=False,
+    )
+
+
+class TBCAnniversaryVoiceOverAdapter(_ModernVoiceOverAdapterBase):
+    """VoiceOver data-module exporter targeting modern WoW TBC Anniversary (2.5.x)."""
+
+    _spec = ExportAdapterSpec(
+        adapter_id="tbc_anniversary_voiceover",
+        display_name="AI VoiceOver Data - TBC Anniversary",
+        module_name="AI_VoiceOverData_TBC",
+        toc_filename="AI_VoiceOverData_TBC.toc",
+        interface_version="20505",
+        game_flavor=GameFlavor.TBC_ANNIVERSARY,
+        target_clients=("WoW TBC Anniversary 2.5.x", "AI_VoiceOver Data Module v1"),
+        required_preset_id="tbc_voiceover_mp3_64k",
+        audio_format="mp3",
+        lookup_table_global="AI_VoiceOverData_TBC_Lookup",
+        sound_length_table_global="AI_VoiceOverData_TBC_SoundLengths",
+        required_files=(
+            "AI_VoiceOverData_TBC.toc",
+            "generated/lookup-data.lua",
+            "generated/sound-length-data.lua",
+            "generated/manifest.json",
+        ),
+        playback_notes="Targets modern TBC Anniversary sound engine (PlaySoundFile + StopSound).",
+        legacy_mode=False,
+    )
+
+
+__all__ = [
+    "ClassicEraVoiceOverAdapter",
+    "TBCAnniversaryVoiceOverAdapter",
+    "compute_modern_voiceover_keys",
+    "query_approved_export_records",
+]

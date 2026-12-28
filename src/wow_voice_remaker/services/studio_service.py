@@ -1,0 +1,1943 @@
+"""Shared GUI-free `StudioService` application facade for CLI and desktop workflows."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools, MasteringResult
+from wow_voice_remaker.audio.presets import MasteringPreset, get_preset
+from wow_voice_remaker.config import (
+    ProjectPaths,
+    build_project_config,
+    find_repo_root,
+    load_project_config,
+    run_doctor,
+    save_project_config,
+)
+from wow_voice_remaker.corpus import (
+    ApplyReport,
+    ConflictRecord,
+    CorpusImportEngine,
+    CoverageReport,
+    ImportSourceMeta,
+    InspectReport,
+    generate_coverage_report,
+    import_display_model_map,
+    list_conflicts,
+    resolve_conflict,
+    resolve_npc_race_sex_from_display_models,
+)
+from wow_voice_remaker.database import ProjectDatabase
+from wow_voice_remaker.domain import (
+    ApprovalStatus,
+    AssignmentScope,
+    ConfigError,
+    CreationMethod,
+    DeliveryPlan,
+    DoctorReport,
+    DynamicVarPolicy,
+    ExportValidationError,
+    GameFlavor,
+    JobState,
+    ModelRecipe,
+    ModelTask,
+    ModelTier,
+    ProfileStatus,
+    ProjectConfig,
+    QCStatus,
+    RemakerError,
+    canonical_json,
+    sha256_text,
+    utc_now_iso,
+)
+from wow_voice_remaker.eval.bakeoff import (
+    DEFAULT_BAKEOFF_SEEDS,
+    BakeoffReport,
+    BakeoffRunner,
+)
+from wow_voice_remaker.export import (
+    InstallReceipt,
+    StagingValidator,
+    ValidationReport,
+    default_adapter_id_for_flavor,
+    get_export_adapter,
+    install_addon_module,
+    package_export_zip,
+)
+from wow_voice_remaker.providers.contracts import (
+    ASRProvider,
+    DesignVoiceRequest,
+    DesignVoiceResult,
+    TextProvider,
+    TTSProvider,
+)
+from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
+from wow_voice_remaker.qc.pipeline import QCPipeline
+from wow_voice_remaker.qc.signal_qc import SignalQCAnalyzer
+from wow_voice_remaker.qc.text_qc import TextQCAnalyzer
+from wow_voice_remaker.queue.manager import (
+    QueueBuildReport,
+    QueueRunReport,
+    QueueStatusSummary,
+    RenderQueueManager,
+)
+from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.text.llm_reviser import LLMReviser
+from wow_voice_remaker.text.normalizer import TextPreparationService
+from wow_voice_remaker.text.pronunciation import PronunciationDictionary, PronunciationEntry
+from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.invalidation import InvalidationPlanner
+from wow_voice_remaker.voices.registry import VoiceRegistry
+from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
+
+
+class StudioService:
+    """High-level workspace service facade shared by the CLI and PySide6 GUI.
+
+    Contains zero GUI dependencies and owns all database, queue, mastering, QC,
+    export, validation, packaging, installation, and bake-off orchestration.
+    """
+
+    def __init__(
+        self,
+        project_root: Path | str,
+        *,
+        config: ProjectConfig | None = None,
+        recipes_dir: Path | str | None = None,
+    ) -> None:
+        self._paths = ProjectPaths.from_root(project_root)
+        self._recipes_dir = Path(recipes_dir).expanduser().resolve() if recipes_dir else None
+        self._recipe_registry: RecipeRegistry | None = None
+        self._db = ProjectDatabase(self._paths.db_path)
+        self._artifact_store = ArtifactStore(self._paths.data_dir)
+        self._config: ProjectConfig | None = config
+        self._closed = False
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def init_project(
+        cls,
+        project_root: Path | str,
+        config: ProjectConfig | None = None,
+        *,
+        name: str | None = None,
+        game_flavor: GameFlavor | str = GameFlavor.CLASSIC_ERA,
+        locale: str = "enUS",
+        dynamic_var_policy: DynamicVarPolicy | str = DynamicVarPolicy.STRICT_NEUTRAL,
+        default_tts_provider: str = "synthetic-tts-local",
+        default_mastering_preset: str | None = None,
+        recipes_dir: Path | str | None = None,
+    ) -> StudioService:
+        """Create workspace directories, write `project.json`, migrate SQLite, and open service."""
+        paths = ProjectPaths.from_root(project_root)
+        paths.ensure_directories()
+
+        resolved_config = config
+        if resolved_config is None:
+            resolved_config = build_project_config(
+                name=name or paths.root.name or "wow-voice-project",
+                game_flavor=game_flavor,
+                locale=locale,
+                dynamic_var_policy=dynamic_var_policy,
+                default_tts_provider=default_tts_provider,
+                default_mastering_preset=default_mastering_preset,
+            )
+
+        save_project_config(paths, resolved_config)
+        service = cls(paths.root, config=resolved_config, recipes_dir=recipes_dir)
+        service._db.connect()
+        service._db.migrate()
+        service._db.ensure_project(resolved_config, paths.root)
+        return service
+
+    @classmethod
+    def open(
+        cls,
+        project_root: Path | str,
+        *,
+        recipes_dir: Path | str | None = None,
+    ) -> StudioService:
+        """Open an existing workspace, run pending forward migrations, and load config."""
+        paths = ProjectPaths.from_root(project_root)
+        if not paths.root.is_dir():
+            raise ConfigError(f"Project workspace directory not found: {paths.root}")
+        paths.ensure_directories()
+
+        service = cls(paths.root, recipes_dir=recipes_dir)
+        service._db.connect()
+        service._db.migrate()
+
+        if paths.config_path.is_file():
+            cfg = load_project_config(paths)
+            service._db.ensure_project(cfg, paths.root)
+            service._config = cfg
+        else:
+            row = service._db.get_project()
+            if row is None:
+                raise ConfigError(
+                    f"Workspace at {paths.root} has neither project.json nor a project DB record"
+                )
+            settings = json.loads(str(row["settings_json"])) if row["settings_json"] else {}
+            cfg = ProjectConfig(
+                project_id=str(row["id"]),
+                name=str(row["name"]),
+                game_flavor=GameFlavor(str(row["game_flavor"])),
+                build_family=str(row["build_family"]),
+                expansion=str(row["expansion"]),
+                locale=str(row["locale"]),
+                dynamic_var_policy=DynamicVarPolicy(
+                    settings.get("dynamic_var_policy", DynamicVarPolicy.STRICT_NEUTRAL.value)
+                ),
+                default_tts_provider=str(
+                    settings.get("default_tts_provider", "synthetic-tts-local")
+                ),
+                default_mastering_preset=str(
+                    settings.get("default_mastering_preset", "classic_voiceover_mp3_64k")
+                ),
+            )
+            save_project_config(paths, cfg)
+            service._config = cfg
+
+        return service
+
+    def close(self) -> None:
+        """Close the underlying SQLite database connection."""
+        if not self._closed:
+            self._db.close()
+            self._closed = True
+
+    def __enter__(self) -> StudioService:
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RemakerError("StudioService has been closed")
+        if self._config is None:
+            if self._paths.config_path.is_file():
+                self._config = load_project_config(self._paths)
+            else:
+                row = self._db.get_project()
+                if row is None:
+                    raise ConfigError(
+                        f"Project at {self._paths.root} is not initialized; call init_project()"
+                    )
+                self._config = build_project_config(
+                    name=str(row["name"]),
+                    game_flavor=str(row["game_flavor"]),
+                    locale=str(row["locale"]),
+                    project_id=str(row["id"]),
+                )
+
+    @property
+    def paths(self) -> ProjectPaths:
+        return self._paths
+
+    @property
+    def config(self) -> ProjectConfig:
+        self._ensure_open()
+        assert self._config is not None
+        return self._config
+
+    @property
+    def project_id(self) -> str:
+        return self.config.project_id
+
+    @property
+    def db(self) -> ProjectDatabase:
+        self._ensure_open()
+        return self._db
+
+    @property
+    def artifact_store(self) -> ArtifactStore:
+        return self._artifact_store
+
+    @property
+    def recipe_registry(self) -> RecipeRegistry:
+        if self._recipe_registry is None:
+            if self._recipes_dir is not None:
+                self._recipe_registry = RecipeRegistry.load_from_file(
+                    self._recipes_dir / "models.json"
+                )
+            else:
+                self._recipe_registry = RecipeRegistry.load_default()
+        return self._recipe_registry
+
+    # ------------------------------------------------------------------
+    # Diagnostics & model recipes
+    # ------------------------------------------------------------------
+
+    def doctor(self, *, extra_wow_roots: Iterable[Path | str] = ()) -> DoctorReport:
+        """Run system readiness diagnostics anchored to this project workspace."""
+        return run_doctor(project_root=self._paths.root, extra_wow_roots=extra_wow_roots)
+
+    def list_models(
+        self,
+        task: ModelTask | str | None = None,
+        tier: ModelTier | str | None = None,
+    ) -> tuple[ModelRecipe, ...]:
+        """List validated model recipes optionally filtered by task and tier."""
+        return self.recipe_registry.list_recipes(task=task, tier=tier)
+
+    def get_recipe(self, recipe_id: str) -> ModelRecipe:
+        """Return a single validated model recipe by exact ID."""
+        return self.recipe_registry.get(recipe_id)
+
+    # ------------------------------------------------------------------
+    # Corpus import, reconciliation, display models, and coverage
+    # ------------------------------------------------------------------
+
+    def _build_import_meta(
+        self,
+        *,
+        adapter_id: str,
+        source_path: Path | str,
+        source_name: str | None,
+        upstream_revision: str,
+        game_flavor: GameFlavor | str | None,
+        locale: str | None,
+        license_notes: str,
+        source_url: str | None,
+        copyright_notes: str | None,
+        user_notes: str | None,
+    ) -> ImportSourceMeta:
+        cfg = self.config
+        resolved_flavor = (
+            cfg.game_flavor
+            if game_flavor is None
+            else (game_flavor if isinstance(game_flavor, GameFlavor) else GameFlavor(game_flavor))
+        )
+        resolved_locale = (locale or cfg.locale).strip()
+        resolved_name = (source_name or Path(source_path).stem).strip()
+        return ImportSourceMeta(
+            adapter_id=adapter_id,
+            source_name=resolved_name,
+            upstream_revision=upstream_revision,
+            game_flavor=resolved_flavor,
+            locale=resolved_locale,
+            license_notes=license_notes,
+            source_url=source_url,
+            copyright_notes=copyright_notes,
+            user_notes=user_notes,
+        )
+
+    def inspect_corpus(
+        self,
+        adapter_id: str,
+        source_path: Path | str,
+        *,
+        source_name: str | None = None,
+        upstream_revision: str = "local",
+        game_flavor: GameFlavor | str | None = None,
+        locale: str | None = None,
+        license_notes: str = "Local user-supplied corpus snapshot",
+        source_url: str | None = None,
+        copyright_notes: str | None = None,
+        user_notes: str | None = None,
+    ) -> InspectReport:
+        """Run read-only phase-1 corpus inspection with strictly zero DB writes."""
+        meta = self._build_import_meta(
+            adapter_id=adapter_id,
+            source_path=source_path,
+            source_name=source_name,
+            upstream_revision=upstream_revision,
+            game_flavor=game_flavor,
+            locale=locale,
+            license_notes=license_notes,
+            source_url=source_url,
+            copyright_notes=copyright_notes,
+            user_notes=user_notes,
+        )
+        engine = CorpusImportEngine(
+            self.db,
+            self.project_id,
+            artifact_store=self._artifact_store,
+        )
+        return engine.inspect(adapter_id, source_path, meta)
+
+    def apply_corpus(
+        self,
+        adapter_id: str,
+        source_path: Path | str,
+        *,
+        source_name: str | None = None,
+        upstream_revision: str = "local",
+        game_flavor: GameFlavor | str | None = None,
+        locale: str | None = None,
+        license_notes: str = "Local user-supplied corpus snapshot",
+        source_url: str | None = None,
+        copyright_notes: str | None = None,
+        user_notes: str | None = None,
+        copy_raw_snapshot: bool = True,
+        source_id: str | None = None,
+    ) -> ApplyReport:
+        """Apply a corpus snapshot transactionally with full provenance & conflict recording."""
+        meta = self._build_import_meta(
+            adapter_id=adapter_id,
+            source_path=source_path,
+            source_name=source_name,
+            upstream_revision=upstream_revision,
+            game_flavor=game_flavor,
+            locale=locale,
+            license_notes=license_notes,
+            source_url=source_url,
+            copyright_notes=copyright_notes,
+            user_notes=user_notes,
+        )
+        engine = CorpusImportEngine(
+            self.db,
+            self.project_id,
+            artifact_store=self._artifact_store,
+        )
+        return engine.apply(
+            adapter_id,
+            source_path,
+            meta,
+            copy_raw_snapshot=copy_raw_snapshot,
+            source_id=source_id,
+        )
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        """List all imported `corpus_source` snapshots for this project."""
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM corpus_source
+            WHERE project_id = ?
+            ORDER BY imported_at ASC, rowid ASC
+            """,
+            (self.project_id,),
+        )
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["stats"] = json.loads(str(item["stats_json"])) if item["stats_json"] else {}
+            except json.JSONDecodeError:
+                item["stats"] = {}
+            result.append(item)
+        return result
+
+    def list_conflicts(
+        self,
+        *,
+        status: str | None = "open",
+        entity_kind: str | None = None,
+    ) -> list[ConflictRecord]:
+        """List reconciliation conflicts for this project."""
+        return list_conflicts(
+            self.db,
+            self.project_id,
+            status=status,
+            entity_kind=entity_kind,
+        )
+
+    def resolve_conflict(
+        self,
+        conflict_id: str,
+        winning_source_id: str,
+        resolved_by: str,
+        *,
+        resolution_note: str | None = None,
+    ) -> ConflictRecord:
+        """Resolve an open reconciliation conflict by choosing the authoritative source."""
+        return resolve_conflict(
+            self.db,
+            conflict_id,
+            winning_source_id,
+            resolved_by,
+            resolution_note=resolution_note,
+        )
+
+    def coverage_report(
+        self,
+        *,
+        game_flavor: GameFlavor | str | None = None,
+        locale: str | None = None,
+        source_id: str | None = None,
+    ) -> CoverageReport:
+        """Compute full corpus/revision/voice/render/conflict coverage report."""
+        return generate_coverage_report(
+            self.db,
+            self.project_id,
+            game_flavor=game_flavor if game_flavor is not None else self.config.game_flavor,
+            locale=locale if locale is not None else self.config.locale,
+            source_id=source_id,
+        )
+
+    def import_display_model_map(
+        self,
+        map_path: Path | str,
+        *,
+        map_version: str | None = None,
+        game_flavor: GameFlavor | str | None = None,
+        resolve_npcs: bool = True,
+    ) -> dict[str, Any]:
+        """Import a versioned display_id -> race/sex map and optionally enrich NPCs."""
+        import_rep = import_display_model_map(
+            self.db,
+            self.project_id,
+            map_path,
+            map_version=map_version,
+            game_flavor=game_flavor,
+        )
+        res_rep = None
+        if resolve_npcs:
+            res_rep = resolve_npc_race_sex_from_display_models(
+                self.db,
+                self.project_id,
+                game_flavor=import_rep.game_flavor,
+                map_version=import_rep.map_version,
+            )
+        return {
+            "import_report": import_rep.to_dict(),
+            "resolution_report": res_rep.to_dict() if res_rep is not None else None,
+        }
+
+    # ------------------------------------------------------------------
+    # Text preparation & pronunciation dictionary
+    # ------------------------------------------------------------------
+
+    def import_pronunciations(self, json_path: Path | str) -> int:
+        """Import pronunciation dictionary entries from JSON into SQLite."""
+        pdict = PronunciationDictionary.from_json_file(json_path)
+        return pdict.save_to_db(self.db, self.project_id)
+
+    def list_pronunciations(self, *, locale: str | None = None) -> list[PronunciationEntry]:
+        """List stored pronunciation dictionary entries for this project."""
+        pdict = PronunciationDictionary.load_from_db(self.db, self.project_id, locale=locale)
+        return list(pdict.entries)
+
+    def prepare_text(
+        self,
+        *,
+        policy: DynamicVarPolicy | str | None = None,
+        locale: str | None = None,
+        utterance_ids: Sequence[str] | None = None,
+        use_llm: bool = False,
+        text_provider: TextProvider | None = None,
+        auto_approve_deterministic: bool = False,
+        reviewed_by: str = "system",
+        max_chunk_chars: int = 280,
+    ) -> dict[str, Any]:
+        """Run deterministic 6-stage text preparation (plus optional LLM revision hook)."""
+        eff_policy = (
+            self.config.dynamic_var_policy
+            if policy is None
+            else (policy if isinstance(policy, DynamicVarPolicy) else DynamicVarPolicy(policy))
+        )
+        eff_locale = locale or self.config.locale
+
+        if use_llm:
+            reviser = LLMReviser(
+                self.db,
+                text_provider,
+                policy=eff_policy,
+                max_chunk_chars=max_chunk_chars,
+            )
+            if utterance_ids is not None:
+                target_ids = list(utterance_ids)
+            else:
+                rows = self.db.fetchall(
+                    """
+                    SELECT id FROM utterance
+                    WHERE project_id = ? AND locale = ?
+                    ORDER BY created_at ASC, id ASC
+                    """,
+                    (self.project_id, eff_locale),
+                )
+                target_ids = [str(r["id"]) for r in rows]
+
+            outcomes = [
+                reviser.propose_revision(uid, policy=eff_policy)
+                for uid in target_ids
+            ]
+            return {
+                "prepared_count": len(outcomes),
+                "used_llm": True,
+                "llm_applied": sum(1 for o in outcomes if o.used_llm),
+                "fallback_count": sum(1 for o in outcomes if o.fallback_used),
+                "needs_review_count": sum(
+                    1 for o in outcomes if o.approval_status == ApprovalStatus.NEEDS_REVIEW.value
+                ),
+                "excluded_dynamic_count": sum(
+                    1
+                    for o in outcomes
+                    if o.deterministic_result.dynamic_var_status == "excluded_dynamic"
+                ),
+                "approved_count": 0,
+                "revision_ids": [o.revision_id for o in outcomes],
+            }
+
+        prep_service = TextPreparationService(
+            self.db,
+            default_policy=eff_policy,
+            max_chunk_chars=max_chunk_chars,
+        )
+        revisions = prep_service.prepare_project(
+            self.project_id,
+            policy=eff_policy,
+            locale=eff_locale,
+            utterance_ids=utterance_ids,
+        )
+
+        approved_count = 0
+        if auto_approve_deterministic:
+            now = utc_now_iso()
+            reviewer = reviewed_by.strip() or "system"
+            with self.db.transaction():
+                for rev in revisions:
+                    if rev.approval_status == ApprovalStatus.DRAFT.value:
+                        self.db.execute(
+                            """
+                            UPDATE utterance_revision
+                            SET approval_status = ?, reviewed_by = ?, reviewed_at = ?
+                            WHERE id = ?
+                            """,
+                            (ApprovalStatus.APPROVED.value, reviewer, now, rev.revision_id),
+                        )
+                        approved_count += 1
+
+        return {
+            "prepared_count": len(revisions),
+            "used_llm": False,
+            "llm_applied": 0,
+            "fallback_count": 0,
+            "needs_review_count": sum(
+                1 for r in revisions if r.approval_status == ApprovalStatus.NEEDS_REVIEW.value
+            ),
+            "excluded_dynamic_count": sum(
+                1 for r in revisions if r.result.dynamic_var_status == "excluded_dynamic"
+            ),
+            "approved_count": approved_count,
+            "revision_ids": [r.revision_id for r in revisions],
+        }
+
+    def approve_revision(self, revision_id: str, reviewed_by: str) -> dict[str, Any]:
+        """Explicitly approve a single `utterance_revision` row."""
+        reviewer = reviewed_by.strip()
+        if not reviewer:
+            raise ValueError("reviewed_by must be non-empty")
+        now = utc_now_iso()
+        with self.db.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE utterance_revision
+                SET approval_status = ?, reviewed_by = ?, reviewed_at = ?
+                WHERE id = ?
+                """,
+                (ApprovalStatus.APPROVED.value, reviewer, now, revision_id),
+            )
+            if cur.rowcount == 0:
+                raise KeyError(f"Utterance revision not found: {revision_id!r}")
+        row = self.db.fetchone("SELECT * FROM utterance_revision WHERE id = ?", (revision_id,))
+        assert row is not None
+        return dict(row)
+
+    def approve_revisions(
+        self,
+        reviewed_by: str,
+        *,
+        include_needs_review: bool = False,
+        utterance_ids: Sequence[str] | None = None,
+    ) -> int:
+        """Approve latest prepared utterance revisions for this project."""
+        reviewer = reviewed_by.strip()
+        if not reviewer:
+            raise ValueError("reviewed_by must be non-empty")
+        allowed_statuses = (
+            (ApprovalStatus.DRAFT.value, ApprovalStatus.NEEDS_REVIEW.value)
+            if include_needs_review
+            else (ApprovalStatus.DRAFT.value,)
+        )
+        placeholders = ",".join("?" for _ in allowed_statuses)
+        rows = self.db.fetchall(
+            f"""
+            SELECT ur.id, ur.utterance_id
+            FROM utterance_revision ur
+            JOIN utterance u ON u.id = ur.utterance_id
+            WHERE u.project_id = ?
+              AND ur.approval_status IN ({placeholders})
+              AND ur.revision_number = (
+                  SELECT MAX(ur2.revision_number)
+                  FROM utterance_revision ur2
+                  WHERE ur2.utterance_id = ur.utterance_id
+              )
+            """,
+            [self.project_id, *allowed_statuses],
+        )
+        allowed_utt_set = set(utterance_ids) if utterance_ids is not None else None
+        now = utc_now_iso()
+        approved = 0
+        with self.db.transaction():
+            for row in rows:
+                if allowed_utt_set is not None and str(row["utterance_id"]) not in allowed_utt_set:
+                    continue
+                self.db.execute(
+                    """
+                    UPDATE utterance_revision
+                    SET approval_status = ?, reviewed_by = ?, reviewed_at = ?
+                    WHERE id = ?
+                    """,
+                    (ApprovalStatus.APPROVED.value, reviewer, now, str(row["id"])),
+                )
+                approved += 1
+        return approved
+
+    def list_utterances(
+        self,
+        *,
+        limit: int = 200,
+        offset: int = 0,
+        content_type: str | None = None,
+        locale: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List utterances with NPC metadata and latest speech revision summary."""
+        clauses = ["u.project_id = ?"]
+        params: list[Any] = [self.project_id]
+        if content_type is not None:
+            clauses.append("u.content_type = ?")
+            params.append(content_type)
+        if locale is not None:
+            clauses.append("u.locale = ?")
+            params.append(locale)
+        params.extend([int(limit), int(offset)])
+
+        rows = self.db.fetchall(
+            f"""
+            SELECT
+                u.id, u.game_flavor, u.locale, u.content_type, u.source_identifier,
+                u.npc_id, u.speaker_key, u.source_text, u.source_id, u.created_at,
+                n.name AS npc_name, n.race AS npc_race, n.sex AS npc_sex,
+                ur.id AS latest_revision_id,
+                ur.revision_number AS latest_revision_number,
+                ur.spoken_text AS latest_spoken_text,
+                ur.dynamic_var_status AS dynamic_var_status,
+                ur.approval_status AS revision_approval_status
+            FROM utterance u
+            LEFT JOIN npc n ON n.id = u.npc_id
+            LEFT JOIN utterance_revision ur ON ur.id = (
+                SELECT ur2.id FROM utterance_revision ur2
+                WHERE ur2.utterance_id = u.id
+                ORDER BY ur2.revision_number DESC
+                LIMIT 1
+            )
+            WHERE {' AND '.join(clauses)}
+            ORDER BY u.created_at ASC, u.id ASC
+            LIMIT ? OFFSET ?
+            """,
+            params,
+        )
+        return [dict(r) for r in rows]
+
+    def get_utterance_detail(self, utterance_id: str) -> dict[str, Any]:
+        """Return immutable utterance source text, NPC, revisions, voice assignment, and jobs."""
+        utt_row = self.db.fetchone(
+            "SELECT * FROM utterance WHERE project_id = ? AND id = ?",
+            (self.project_id, utterance_id),
+        )
+        if utt_row is None:
+            raise KeyError(f"Utterance not found: {utterance_id!r}")
+        utterance = dict(utt_row)
+
+        npc = None
+        if utterance["npc_id"] is not None:
+            npc_row = self.db.fetchone("SELECT * FROM npc WHERE id = ?", (utterance["npc_id"],))
+            if npc_row is not None:
+                npc = dict(npc_row)
+
+        rev_rows = self.db.fetchall(
+            """
+            SELECT * FROM utterance_revision
+            WHERE utterance_id = ?
+            ORDER BY revision_number ASC
+            """,
+            (utterance_id,),
+        )
+        revisions = [dict(r) for r in rev_rows]
+
+        resolution = None
+        try:
+            resolution = AssignmentResolver(self.db).resolve_utterance(
+                self.project_id, utterance_id
+            ).to_dict()
+        except Exception:
+            resolution = None
+
+        job_rows = self.db.fetchall(
+            """
+            SELECT rj.*,
+                   a.qc_status AS delivery_qc_status,
+                   a.approval_status AS delivery_approval_status
+            FROM render_job rj
+            JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+            LEFT JOIN artifact a ON a.id = rj.delivery_artifact_id
+            WHERE rj.project_id = ? AND ur.utterance_id = ?
+            ORDER BY rj.created_at DESC
+            """,
+            (self.project_id, utterance_id),
+        )
+
+        return {
+            "utterance": utterance,
+            "npc": npc,
+            "revisions": revisions,
+            "voice_resolution": resolution,
+            "render_jobs": [dict(r) for r in job_rows],
+        }
+
+    def update_revision_text(
+        self,
+        utterance_id: str,
+        spoken_text: str,
+        reviewed_by: str,
+        *,
+        delivery_plan: DeliveryPlan | None = None,
+        approve: bool = True,
+    ) -> dict[str, Any]:
+        """Create a new edited `utterance_revision` row without ever mutating `source_text`."""
+        clean_text = spoken_text.strip()
+        if not clean_text:
+            raise ValueError("spoken_text must be non-empty")
+        reviewer = reviewed_by.strip()
+        if not reviewer:
+            raise ValueError("reviewed_by must be non-empty")
+
+        utt_row = self.db.fetchone(
+            "SELECT id FROM utterance WHERE project_id = ? AND id = ?",
+            (self.project_id, utterance_id),
+        )
+        if utt_row is None:
+            raise KeyError(f"Utterance not found: {utterance_id!r}")
+
+        now = utc_now_iso()
+        rev_id = f"rev-{uuid.uuid4().hex[:16]}"
+        spoken_sha = sha256_text(clean_text)
+        plan = delivery_plan or DeliveryPlan()
+        approval_status = ApprovalStatus.APPROVED.value if approve else ApprovalStatus.DRAFT.value
+
+        with self.db.transaction():
+            latest = self.db.fetchone(
+                """
+                SELECT revision_number, spoken_text, ruleset_version, dynamic_var_status
+                FROM utterance_revision
+                WHERE utterance_id = ?
+                ORDER BY revision_number DESC
+                LIMIT 1
+                """,
+                (utterance_id,),
+            )
+            next_num = (int(latest["revision_number"]) + 1) if latest is not None else 1
+            prev_text = str(latest["spoken_text"]) if latest is not None else ""
+            ruleset = str(latest["ruleset_version"]) if latest is not None else "manual-edit"
+            dyn_status = (
+                str(latest["dynamic_var_status"]) if latest is not None else "resolved_neutral"
+            )
+
+            tlog = [
+                {
+                    "stage": "manual",
+                    "rule_id": "human_revision_edit",
+                    "before": prev_text,
+                    "after": clean_text,
+                    "reviewed_by": reviewer,
+                }
+            ]
+            self.db.execute(
+                """
+                INSERT INTO utterance_revision (
+                    id, utterance_id, revision_number, spoken_text, spoken_text_sha256,
+                    ruleset_version, llm_model_id, delivery_plan_json, transformation_log_json,
+                    dynamic_var_status, confidence, evidence_json, approval_status,
+                    reviewed_by, reviewed_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+                """,
+                (
+                    rev_id,
+                    utterance_id,
+                    next_num,
+                    clean_text,
+                    spoken_sha,
+                    ruleset,
+                    canonical_json(plan.to_dict()),
+                    canonical_json(tlog),
+                    dyn_status,
+                    approval_status,
+                    reviewer,
+                    now if approve else None,
+                    now,
+                ),
+            )
+
+        created = self.db.fetchone("SELECT * FROM utterance_revision WHERE id = ?", (rev_id,))
+        assert created is not None
+        return dict(created)
+
+    # ------------------------------------------------------------------
+    # Voices & assignments
+    # ------------------------------------------------------------------
+
+    def seed_archetypes(
+        self,
+        *,
+        catalog_path: Path | str | None = None,
+        provider_id: str | None = None,
+        model_revision: str = "synthetic-v1",
+        auto_approve: bool = False,
+        reviewed_by: str = "system",
+    ) -> list[dict[str, Any]]:
+        """Seed original fantasy voice archetypes and fallback assignments into SQLite."""
+        resolved_catalog = catalog_path
+        if resolved_catalog is None and self._recipes_dir is not None:
+            resolved_catalog = self._recipes_dir / "archetypes.json"
+        registry = VoiceRegistry(self.db)
+        return registry.seed_archetype_profiles(
+            self.project_id,
+            catalog_path=resolved_catalog,
+            provider_id=provider_id or self.config.default_tts_provider,
+            model_revision=model_revision,
+            auto_approve=auto_approve,
+            reviewed_by=reviewed_by,
+        )
+
+    def list_voice_profiles(
+        self,
+        *,
+        status: ProfileStatus | str | None = None,
+        archetype_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List voice profiles in this project."""
+        return VoiceRegistry(self.db).list_profiles(
+            self.project_id,
+            status=status,
+            archetype_id=archetype_id,
+        )
+
+    def create_voice_profile(
+        self,
+        *,
+        slug: str,
+        display_name: str,
+        description: str = "",
+        creation_method: CreationMethod | str = CreationMethod.VOICE_DESIGN,
+        rights_status: str = "unverified",
+        consent_notes: str = "",
+        provider_id: str | None = None,
+        model_revision: str = "synthetic-v1",
+        archetype_id: str | None = None,
+        reference_audio_sha256: str | None = None,
+        reference_transcript: str | None = None,
+        design_instruction: str | None = None,
+        reusable_prompt_sha256: str | None = None,
+        supported_languages: Sequence[str] = ("enUS",),
+        status: ProfileStatus | str = ProfileStatus.DRAFT,
+        reviewed_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a versioned voice profile with full provenance tracking."""
+        return VoiceRegistry(self.db).create_profile(
+            self.project_id,
+            slug=slug,
+            display_name=display_name,
+            description=description,
+            creation_method=creation_method,
+            rights_status=rights_status,
+            consent_notes=consent_notes,
+            provider_id=provider_id or self.config.default_tts_provider,
+            model_revision=model_revision,
+            archetype_id=archetype_id,
+            reference_audio_sha256=reference_audio_sha256,
+            reference_transcript=reference_transcript,
+            design_instruction=design_instruction,
+            reusable_prompt_sha256=reusable_prompt_sha256,
+            supported_languages=supported_languages,
+            status=status,
+            reviewed_by=reviewed_by,
+        )
+
+    def approve_voice_profile(self, profile_id: str, reviewed_by: str) -> dict[str, Any]:
+        """Enforce provenance/consent checks and approve a voice profile."""
+        return VoiceRegistry(self.db).approve_profile(profile_id, reviewed_by)
+
+    def bump_voice_profile(
+        self,
+        profile_id: str,
+        *,
+        retire_previous: bool = True,
+        invalidate_jobs: bool = True,
+        **updates: Any,
+    ) -> dict[str, Any]:
+        """Bump a voice profile version and optionally selectively invalidate stale render jobs."""
+        bumped = VoiceRegistry(self.db).bump_profile(
+            profile_id,
+            retire_previous=retire_previous,
+            **updates,
+        )
+        if invalidate_jobs:
+            inv = InvalidationPlanner(self.db).invalidate_for_profile_change(
+                self.project_id,
+                old_profile_id=profile_id,
+                new_profile_id=str(bumped["id"]),
+            )
+            bumped = dict(bumped)
+            bumped["invalidation"] = inv.to_dict()
+        return bumped
+
+    def add_voice_assignment(
+        self,
+        scope_type: AssignmentScope | str,
+        scope_key: str,
+        voice_profile_id: str,
+        *,
+        priority: int = 100,
+        reason: str = "",
+        assigned_by: str = "system",
+    ) -> str:
+        """Create an active voice assignment rule at one of the 5 precedence scopes."""
+        return AssignmentResolver(self.db).add_assignment(
+            self.project_id,
+            scope_type,
+            scope_key,
+            voice_profile_id,
+            priority=priority,
+            reason=reason,
+            assigned_by=assigned_by,
+        )
+
+    def assign_voices(self) -> list[AssignmentResolution]:
+        """Resolve all NPCs in this project across the 5-tier deterministic fallback hierarchy."""
+        return AssignmentResolver(self.db).resolve_all_npcs(self.project_id)
+
+    def explain_voice_assignment(self, speaker_key: str) -> AssignmentResolution:
+        """Explain how a canonical `speaker_key` resolves to its effective voice profile."""
+        clean_key = speaker_key.strip().lower()
+        parts = clean_key.split(":")
+        resolver = AssignmentResolver(self.db)
+        if len(parts) == 3 and parts[2].isdigit():
+            row = self.db.fetchone(
+                """
+                SELECT id FROM npc
+                WHERE project_id = ?
+                  AND LOWER(game_flavor) = ?
+                  AND LOWER(entity_type) = ?
+                  AND entity_id = ?
+                LIMIT 1
+                """,
+                (self.project_id, parts[0], parts[1], int(parts[2])),
+            )
+            if row is not None:
+                return resolver.resolve_npc(self.project_id, str(row["id"]))
+        return resolver.resolve_speaker_key_only(self.project_id, clean_key)
+
+    def design_voice_audition(
+        self,
+        *,
+        description: str,
+        audition_text: str,
+        locale: str | None = None,
+        seed: int = 42,
+        tts_provider: TTSProvider | None = None,
+        archetype_hints: dict[str, str] | None = None,
+    ) -> DesignVoiceResult:
+        """Audition an original voice description via a TTSProvider and store WAV in references."""
+        provider = tts_provider or SyntheticTTSProvider()
+        req_id = f"aud-{uuid.uuid4().hex[:12]}"
+        out_path = self._paths.references_dir / f"{req_id}.wav"
+        req = DesignVoiceRequest(
+            request_id=req_id,
+            description=description,
+            audition_text=audition_text,
+            locale=locale or self.config.locale,
+            output_wav_path=out_path,
+            seed=seed,
+            archetype_hints=dict(archetype_hints or {}),
+        )
+        return provider.design_voice(req)
+
+    # ------------------------------------------------------------------
+    # Render queue & synthesis
+    # ------------------------------------------------------------------
+
+    def build_render_queue(
+        self,
+        *,
+        provider_id: str | None = None,
+        model_revision: str = "synthetic-v1",
+        mastering_preset_id: str | None = None,
+        generation_params: Mapping[str, Any] | None = None,
+        max_attempts: int = 3,
+        only_approved_revisions: bool = False,
+    ) -> QueueBuildReport:
+        """Enqueue pending render jobs with canonical content-addressed cache deduplication."""
+        preset = get_preset(mastering_preset_id or self.config.default_mastering_preset)
+        mgr = RenderQueueManager(self.db, self._artifact_store)
+        return mgr.build_queue(
+            self.project_id,
+            provider_id=provider_id or self.config.default_tts_provider,
+            model_revision=model_revision,
+            mastering_preset_id=preset.preset_id,
+            mastering_preset_hash=preset.preset_hash,
+            generation_params=generation_params,
+            max_attempts=max_attempts,
+            only_approved_revisions=only_approved_revisions,
+        )
+
+    def run_render_queue(
+        self,
+        *,
+        tts_provider: TTSProvider | None = None,
+        batch_size: int = 16,
+        max_jobs: int | None = None,
+        lease_owner: str = "studio-worker",
+        lease_ttl_seconds: int = 300,
+        should_pause: Callable[[], bool] | None = None,
+        reclaim_stale: bool = True,
+    ) -> QueueRunReport:
+        """Run queued render jobs using an in-process or supplied `TTSProvider`."""
+        provider = tts_provider or SyntheticTTSProvider()
+        mgr = RenderQueueManager(self.db, self._artifact_store)
+        return mgr.run_batch(
+            self.project_id,
+            provider,
+            batch_size=batch_size,
+            max_jobs=max_jobs,
+            lease_owner=lease_owner,
+            lease_ttl_seconds=lease_ttl_seconds,
+            should_pause=should_pause,
+            reclaim_stale=reclaim_stale,
+        )
+
+    def run_render_queue_subprocess(
+        self,
+        *,
+        sample_rate_hz: int = 44100,
+        engine_id: str | None = None,
+        model_revision: str = "synthetic-v1",
+        batch_size: int = 16,
+        max_jobs: int | None = None,
+        lease_owner: str = "subprocess-worker",
+        lease_ttl_seconds: int = 300,
+        should_pause: Callable[[], bool] | None = None,
+        reclaim_stale: bool = True,
+        worker_command: Sequence[str] | None = None,
+        default_timeout_s: float = 30.0,
+    ) -> QueueRunReport:
+        """Spawn a supervised `SyntheticTTSWorker` (or custom worker) subprocess and run queue."""
+        if worker_command is not None:
+            supervisor = WorkerSupervisor(
+                worker_command,
+                default_timeout_s=default_timeout_s,
+            )
+            provider = SubprocessTTSProvider(supervisor, auto_start=True)
+        else:
+            provider = SubprocessTTSProvider.for_synthetic_worker(
+                sample_rate_hz=sample_rate_hz,
+                engine_id=engine_id or self.config.default_tts_provider,
+                model_revision=model_revision,
+                default_timeout_s=default_timeout_s,
+            )
+
+        with provider:
+            mgr = RenderQueueManager(self.db, self._artifact_store)
+            return mgr.run_batch(
+                self.project_id,
+                provider,
+                batch_size=batch_size,
+                max_jobs=max_jobs,
+                lease_owner=lease_owner,
+                lease_ttl_seconds=lease_ttl_seconds,
+                should_pause=should_pause,
+                reclaim_stale=reclaim_stale,
+            )
+
+    def queue_status(self) -> QueueStatusSummary:
+        """Return render job counts grouped by canonical `JobState`."""
+        return RenderQueueManager(self.db, self._artifact_store).status(self.project_id)
+
+    def list_render_jobs(self, *, state: JobState | str | None = None) -> list[dict[str, Any]]:
+        """List render jobs for this project optionally filtered by state."""
+        return RenderQueueManager(self.db, self._artifact_store).list_jobs(
+            self.project_id, state=state
+        )
+
+    def retry_failed_jobs(self) -> int:
+        """Reset all failed render jobs back to pending with fresh retry budgets."""
+        return RenderQueueManager(self.db, self._artifact_store).retry_failed(self.project_id)
+
+    def cancel_job(self, job_id: str) -> bool:
+        """Cancel a pending, running, or failed render job."""
+        return RenderQueueManager(self.db, self._artifact_store).cancel_job(job_id)
+
+    def reclaim_stale_jobs(
+        self,
+        *,
+        now_iso: str | None = None,
+        force_all_running: bool = False,
+    ) -> list[str]:
+        """Reclaim expired (or all, on crash recovery) `running` render jobs."""
+        return RenderQueueManager(self.db, self._artifact_store).reclaim_stale_jobs(
+            self.project_id,
+            now_iso=now_iso,
+            force_all_running=force_all_running,
+        )
+
+    # ------------------------------------------------------------------
+    # Audio mastering & automated QC
+    # ------------------------------------------------------------------
+
+    def master_succeeded_jobs(
+        self,
+        preset_id: str | None = None,
+        *,
+        job_ids: Sequence[str] | None = None,
+        force_remaster: bool = False,
+        max_workers: int | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> dict[str, Any]:
+        """Master succeeded render jobs via real FFmpeg and persist delivery artifacts."""
+        resolved_tools = tools or FFmpegTools.resolve()
+        override_preset: MasteringPreset | None = (
+            get_preset(preset_id) if preset_id is not None else None
+        )
+
+        states = (
+            (JobState.SUCCEEDED.value, JobState.APPROVED.value)
+            if force_remaster
+            else (JobState.SUCCEEDED.value,)
+        )
+        placeholders = ",".join("?" for _ in states)
+        delivery_filter = "" if force_remaster else "AND rj.delivery_artifact_id IS NULL"
+
+        rows = self.db.fetchall(
+            f"""
+            SELECT
+                rj.id AS job_id,
+                rj.mastering_preset_id AS mastering_preset_id,
+                rj.master_artifact_id AS master_artifact_id,
+                a.rel_path AS master_rel_path,
+                a.sha256 AS master_sha256
+            FROM render_job rj
+            JOIN artifact a ON a.id = rj.master_artifact_id
+            WHERE rj.project_id = ?
+              AND rj.state IN ({placeholders})
+              AND rj.master_artifact_id IS NOT NULL
+              {delivery_filter}
+            ORDER BY rj.created_at ASC, rj.id ASC
+            """,
+            [self.project_id, *states],
+        )
+
+        allowed_jobs = set(job_ids) if job_ids is not None else None
+        work_items: list[tuple[str, Path, MasteringPreset]] = []
+        for row in rows:
+            jid = str(row["job_id"])
+            if allowed_jobs is not None and jid not in allowed_jobs:
+                continue
+            master_path = self._artifact_store.resolve_path(str(row["master_rel_path"]))
+            preset = override_preset or get_preset(
+                str(row["mastering_preset_id"] or self.config.default_mastering_preset)
+            )
+            work_items.append((jid, master_path, preset))
+
+        if not work_items:
+            return {
+                "mastered_count": 0,
+                "failed_count": 0,
+                "delivery_artifact_ids": [],
+                "errors": [],
+            }
+
+        workers = (
+            max(1, int(max_workers))
+            if max_workers is not None
+            else min(6, max(1, os.cpu_count() or 1))
+        )
+
+        mastered_results: list[tuple[str, MasteringResult, Path]] = []
+        errors: list[dict[str, str]] = []
+
+        with tempfile.TemporaryDirectory(prefix="wvr_studio_master_") as raw_tmp:
+            tmp_dir = Path(raw_tmp)
+
+            def _run_one(
+                item: tuple[str, Path, MasteringPreset],
+            ) -> tuple[str, MasteringResult, Path]:
+                jid, master_path, preset = item
+                out_file = tmp_dir / f"{jid}.{preset.format}"
+                pipeline = AudioMasteringPipeline(artifact_store=None, tools=resolved_tools)
+                res = pipeline.master_audio(master_path, out_file, preset, archive=False)
+                return jid, res, out_file
+
+            if workers == 1 or len(work_items) == 1:
+                for item in work_items:
+                    try:
+                        mastered_results.append(_run_one(item))
+                    except Exception as exc:
+                        errors.append({"job_id": item[0], "error": str(exc)})
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [(item[0], pool.submit(_run_one, item)) for item in work_items]
+                    for jid, fut in futures:
+                        try:
+                            mastered_results.append(fut.result())
+                        except Exception as exc:
+                            errors.append({"job_id": jid, "error": str(exc)})
+
+            # Persist all delivery artifacts and render_job links on the main SQLite thread
+            delivery_artifact_ids: list[str] = []
+            now = utc_now_iso()
+            with self.db.transaction():
+                for jid, res, out_file in mastered_results:
+                    stored = self._artifact_store.store_file("delivery", out_file, ext=res.format)
+                    art_id = f"art-{uuid.uuid4().hex[:16]}"
+                    self.db.execute(
+                        """
+                        INSERT INTO artifact (
+                            id, project_id, kind, rel_path, sha256, byte_size, format,
+                            sample_rate_hz, channels, duration_ms,
+                            qc_status, qc_summary_json, approval_status, created_at
+                        ) VALUES (?, ?, 'delivery', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                        """,
+                        (
+                            art_id,
+                            self.project_id,
+                            stored.rel_path,
+                            stored.sha256,
+                            stored.byte_size,
+                            res.format,
+                            res.sample_rate_hz,
+                            res.channels,
+                            res.duration_ms,
+                            QCStatus.PENDING.value,
+                            ApprovalStatus.DRAFT.value,
+                            now,
+                        ),
+                    )
+                    self.db.execute(
+                        """
+                        UPDATE render_job
+                        SET delivery_artifact_id = ?,
+                            mastering_preset_id = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (art_id, res.preset_id, now, jid),
+                    )
+                    delivery_artifact_ids.append(art_id)
+
+        return {
+            "mastered_count": len(delivery_artifact_ids),
+            "failed_count": len(errors),
+            "delivery_artifact_ids": delivery_artifact_ids,
+            "errors": errors,
+        }
+
+    def run_qc(
+        self,
+        *,
+        asr_provider: ASRProvider | None = None,
+        watchlist: Sequence[str] = (),
+        artifact_ids: Sequence[str] | None = None,
+        include_already_checked: bool = False,
+        max_workers: int | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> dict[str, Any]:
+        """Run automated Signal QC (and optional ASR/Text QC) on delivery artifacts."""
+        resolved_tools = tools or FFmpegTools.resolve()
+        status_filter = "" if include_already_checked else "AND a.qc_status = 'pending'"
+
+        rows = self.db.fetchall(
+            f"""
+            SELECT
+                a.id AS artifact_id,
+                a.rel_path AS rel_path,
+                ur.spoken_text AS spoken_text,
+                u.locale AS locale
+            FROM artifact a
+            JOIN render_job rj ON rj.delivery_artifact_id = a.id
+            JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
+            JOIN utterance u ON u.id = ur.utterance_id
+            WHERE a.project_id = ?
+              AND a.kind = 'delivery'
+              {status_filter}
+            ORDER BY a.created_at ASC, a.id ASC
+            """,
+            (self.project_id,),
+        )
+
+        allowed = set(artifact_ids) if artifact_ids is not None else None
+        targets: list[tuple[str, Path, str, str]] = []
+        seen_art: set[str] = set()
+        for row in rows:
+            aid = str(row["artifact_id"])
+            if aid in seen_art:
+                continue
+            if allowed is not None and aid not in allowed:
+                continue
+            seen_art.add(aid)
+            audio_path = self._artifact_store.resolve_path(str(row["rel_path"]))
+            targets.append((aid, audio_path, str(row["spoken_text"]), str(row["locale"])))
+
+        if not targets:
+            return {
+                "evaluated": 0,
+                "passed": 0,
+                "warning": 0,
+                "failed": 0,
+                "reports": [],
+            }
+
+        signal_analyzer = SignalQCAnalyzer(tools=resolved_tools)
+        text_analyzer = (
+            TextQCAnalyzer(asr_provider=asr_provider, watchlist=watchlist)
+            if asr_provider is not None
+            else None
+        )
+
+        # Load DB watchlists per locale upfront on the main thread
+        locale_watchlists: dict[str, tuple[str, ...]] = {}
+        for _, _, _, loc in targets:
+            if loc not in locale_watchlists:
+                wrows = self.db.fetchall(
+                    """
+                    SELECT term FROM pronunciation_entry
+                    WHERE project_id = ? AND locale = ? AND watchlist = 1
+                    ORDER BY term ASC
+                    """,
+                    (self.project_id, loc),
+                )
+                locale_watchlists[loc] = tuple(str(r["term"]) for r in wrows) + tuple(watchlist)
+
+        workers = (
+            max(1, int(max_workers))
+            if max_workers is not None
+            else min(6, max(1, os.cpu_count() or 1))
+        )
+
+        def _analyze_one(item: tuple[str, Path, str, str]) -> tuple[str, Any, Any]:
+            aid, audio_path, spoken_text, loc = item
+            sig_rep = signal_analyzer.analyze(audio_path, spoken_text=spoken_text, is_mastered=True)
+            txt_rep = None
+            if text_analyzer is not None and "QC_DECODE_FAILED" not in sig_rep.failed_codes:
+                txt_rep = text_analyzer.analyze(
+                    audio_path,
+                    spoken_text,
+                    locale=loc,
+                    watchlist=locale_watchlists.get(loc, ()),
+                )
+            return aid, sig_rep, txt_rep
+
+        analyzed: list[tuple[str, Any, Any]] = []
+        if workers == 1 or len(targets) == 1:
+            for item in targets:
+                analyzed.append(_analyze_one(item))
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                analyzed = list(pool.map(_analyze_one, targets))
+
+        # Persist QC results atomically on the main SQLite thread
+        checked_at = utc_now_iso()
+        passed = 0
+        warning = 0
+        failed = 0
+        reports_out: list[dict[str, Any]] = []
+
+        with self.db.transaction():
+            for aid, sig_rep, txt_rep in analyzed:
+                all_checks = sig_rep.checks + (txt_rep.checks if txt_rep is not None else ())
+                failed_codes = tuple(c.code for c in all_checks if not c.passed)
+                warning_codes = tuple(c.code for c in all_checks if c.severity == "warning")
+
+                if failed_codes:
+                    qc_status = QCStatus.FAILED
+                    failed += 1
+                elif warning_codes:
+                    qc_status = QCStatus.WARNING
+                    warning += 1
+                else:
+                    qc_status = QCStatus.PASSED
+                    passed += 1
+
+                summary = {
+                    "qc_status": qc_status.value,
+                    "checked_at": checked_at,
+                    "total_checks": len(all_checks),
+                    "failed_codes": list(failed_codes),
+                    "warning_codes": list(warning_codes),
+                    "duration_ms": (
+                        sig_rep.probe.duration_ms if sig_rep.probe is not None else None
+                    ),
+                    "wer": (
+                        txt_rep.wer if txt_rep is not None and not txt_rep.skipped else None
+                    ),
+                    "cer": (
+                        txt_rep.cer if txt_rep is not None and not txt_rep.skipped else None
+                    ),
+                }
+
+                self.db.execute("DELETE FROM qc_result WHERE artifact_id = ?", (aid,))
+                for chk in all_checks:
+                    self.db.execute(
+                        """
+                        INSERT INTO qc_result (
+                            id, artifact_id, check_category, check_code, passed,
+                            severity, measured_value, threshold_value, details_json, checked_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            f"qcr-{uuid.uuid4().hex[:16]}",
+                            aid,
+                            chk.category,
+                            chk.code,
+                            1 if chk.passed else 0,
+                            chk.severity,
+                            chk.measured_value,
+                            chk.threshold_value,
+                            canonical_json(chk.details),
+                            checked_at,
+                        ),
+                    )
+
+                cur_row = self.db.fetchone(
+                    "SELECT approval_status FROM artifact WHERE id = ?",
+                    (aid,),
+                )
+                cur_approval = (
+                    str(cur_row["approval_status"]) if cur_row else ApprovalStatus.DRAFT.value
+                )
+                is_failed_approved = (
+                    qc_status == QCStatus.FAILED
+                    and cur_approval == ApprovalStatus.APPROVED.value
+                )
+                next_approval = (
+                    ApprovalStatus.NEEDS_REVIEW.value if is_failed_approved else cur_approval
+                )
+                self.db.execute(
+                    """
+                    UPDATE artifact
+                    SET qc_status = ?, qc_summary_json = ?, approval_status = ?
+                    WHERE id = ?
+                    """,
+                    (qc_status.value, canonical_json(summary), next_approval, aid),
+                )
+                reports_out.append(
+                    {
+                        "artifact_id": aid,
+                        "qc_status": qc_status.value,
+                        "passed": qc_status != QCStatus.FAILED,
+                        "failed_codes": list(failed_codes),
+                        "warning_codes": list(warning_codes),
+                        "checked_at": checked_at,
+                    }
+                )
+
+        return {
+            "evaluated": len(reports_out),
+            "passed": passed,
+            "warning": warning,
+            "failed": failed,
+            "reports": reports_out,
+        }
+
+    def list_qc_results(
+        self,
+        *,
+        artifact_id: str | None = None,
+        qc_status: QCStatus | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List delivery artifacts and their persisted QC results."""
+        if artifact_id is not None:
+            return QCPipeline(self.db).get_qc_results(artifact_id)
+
+        clauses = ["a.project_id = ?", "a.kind = 'delivery'"]
+        params: list[Any] = [self.project_id]
+        if qc_status is not None:
+            st = qc_status if isinstance(qc_status, QCStatus) else QCStatus(qc_status)
+            clauses.append("a.qc_status = ?")
+            params.append(st.value)
+
+        rows = self.db.fetchall(
+            f"""
+            SELECT a.id, a.rel_path, a.format, a.duration_ms, a.qc_status,
+                   a.qc_summary_json, a.approval_status, a.created_at
+            FROM artifact a
+            WHERE {' AND '.join(clauses)}
+            ORDER BY a.created_at ASC, a.id ASC
+            """,
+            params,
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["qc_summary"] = (
+                    json.loads(str(item["qc_summary_json"])) if item["qc_summary_json"] else {}
+                )
+            except json.JSONDecodeError:
+                item["qc_summary"] = {}
+            out.append(item)
+        return out
+
+    def approve_artifact(
+        self,
+        artifact_id: str,
+        reviewed_by: str,
+        *,
+        allow_warning: bool = True,
+        override_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Approve a delivery artifact (enforcing QC gating) and promote linked render jobs."""
+        pipeline = QCPipeline(self.db)
+        result = pipeline.approve_artifact(
+            artifact_id,
+            reviewed_by,
+            allow_warning=allow_warning,
+            override_reason=override_reason,
+        )
+        # Promote linked succeeded render_job rows to `approved`
+        mgr = RenderQueueManager(self.db, self._artifact_store)
+        jobs = self.db.fetchall(
+            """
+            SELECT id FROM render_job
+            WHERE project_id = ?
+              AND delivery_artifact_id = ?
+              AND state = ?
+            """,
+            (self.project_id, artifact_id, JobState.SUCCEEDED.value),
+        )
+        for jrow in jobs:
+            mgr.mark_approved(str(jrow["id"]), delivery_artifact_id=artifact_id)
+        return result
+
+    def reject_artifact(
+        self,
+        artifact_id: str,
+        reviewed_by: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Mark an artifact rejected with reviewer provenance."""
+        return QCPipeline(self.db).reject_artifact(artifact_id, reviewed_by, reason)
+
+    def approve_passing_artifacts(
+        self,
+        reviewed_by: str,
+        *,
+        allow_warning: bool = True,
+    ) -> dict[str, Any]:
+        """Bulk-approve all QC-passing (and optionally QC-warning) delivery artifacts."""
+        statuses = (
+            (QCStatus.PASSED.value, QCStatus.WARNING.value)
+            if allow_warning
+            else (QCStatus.PASSED.value,)
+        )
+        placeholders = ",".join("?" for _ in statuses)
+        rows = self.db.fetchall(
+            f"""
+            SELECT id FROM artifact
+            WHERE project_id = ?
+              AND kind = 'delivery'
+              AND qc_status IN ({placeholders})
+              AND approval_status != ?
+            ORDER BY created_at ASC, id ASC
+            """,
+            [self.project_id, *statuses, ApprovalStatus.APPROVED.value],
+        )
+        approved_ids: list[str] = []
+        for row in rows:
+            aid = str(row["id"])
+            self.approve_artifact(aid, reviewed_by, allow_warning=allow_warning)
+            approved_ids.append(aid)
+
+        failed_row = self.db.fetchone(
+            """
+            SELECT COUNT(*) AS cnt FROM artifact
+            WHERE project_id = ? AND kind = 'delivery' AND qc_status = ?
+            """,
+            (self.project_id, QCStatus.FAILED.value),
+        )
+        return {
+            "approved_count": len(approved_ids),
+            "approved_artifact_ids": approved_ids,
+            "skipped_failed_count": int(failed_row["cnt"]) if failed_row else 0,
+        }
+
+    # ------------------------------------------------------------------
+    # Export, validation, ZIP packaging, and backup-safe installation
+    # ------------------------------------------------------------------
+
+    def build_export(
+        self,
+        adapter_id: str | None = None,
+        *,
+        locale: str | None = None,
+        allow_partial: bool = False,
+        max_package_bytes: int | None = None,
+        known_limitations: Sequence[str] = (),
+        tools: FFmpegTools | None = None,
+    ) -> dict[str, Any]:
+        """Build a staged VoiceOver module, validate it strictly, and record it in SQLite."""
+        resolved_adapter_id = adapter_id or default_adapter_id_for_flavor(self.config.game_flavor)
+        adapter = get_export_adapter(resolved_adapter_id)
+        staging_result = adapter.stage_build(
+            self.db,
+            self._artifact_store,
+            self.project_id,
+            self._paths.staging_dir,
+            locale=locale or self.config.locale,
+            allow_partial=allow_partial,
+            recipe_registry=self.recipe_registry,
+            known_limitations=known_limitations,
+        )
+
+        validator = StagingValidator(
+            max_package_bytes=max_package_bytes,
+            recipe_registry=self.recipe_registry,
+            tools=tools,
+        )
+        validation_report = validator.validate(
+            staging_result.staging_dir,
+            max_package_bytes=max_package_bytes,
+        )
+
+        snapshot_ids = sorted({rec.source_id for rec in staging_result.records if rec.source_id})
+        now = utc_now_iso()
+        with self.db.transaction():
+            self.db.execute(
+                """
+                INSERT INTO export_build (
+                    id, project_id, adapter_id, game_flavor, locale,
+                    corpus_snapshot_ids_json, validation_status, validation_report_json,
+                    manifest_sha256, output_path, zip_path, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                """,
+                (
+                    staging_result.build_id,
+                    self.project_id,
+                    staging_result.adapter_id,
+                    staging_result.game_flavor,
+                    staging_result.locale,
+                    canonical_json(snapshot_ids),
+                    "passed" if validation_report.passed else "failed",
+                    canonical_json(validation_report.to_dict()),
+                    staging_result.manifest_sha256,
+                    str(staging_result.staging_dir),
+                    now,
+                ),
+            )
+
+        if not validation_report.passed:
+            raise ExportValidationError(
+                f"Staged export build {staging_result.build_id!r} failed validation: "
+                f"{', '.join(validation_report.error_codes)}",
+                error_codes=validation_report.error_codes,
+            )
+
+        return {
+            **staging_result.to_dict(),
+            "validation_status": "passed",
+            "validation_report": validation_report.to_dict(),
+        }
+
+    def validate_staging(
+        self,
+        staging_dir: Path | str,
+        *,
+        max_package_bytes: int | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> ValidationReport:
+        """Run strict `StagingValidator` checks on a staged VoiceOver module directory."""
+        validator = StagingValidator(
+            max_package_bytes=max_package_bytes,
+            recipe_registry=self.recipe_registry,
+            tools=tools,
+        )
+        return validator.validate(staging_dir, max_package_bytes=max_package_bytes)
+
+    def _require_export_build(self, build_id: str) -> dict[str, Any]:
+        row = self.db.fetchone(
+            "SELECT * FROM export_build WHERE project_id = ? AND id = ?",
+            (self.project_id, build_id),
+        )
+        if row is None:
+            raise KeyError(f"Export build not found: {build_id!r}")
+        return dict(row)
+
+    def package_export(
+        self,
+        build_id: str,
+        out_zip: Path | str,
+        *,
+        max_package_bytes: int | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> Path:
+        """Validate a recorded export build and package it into a deterministic ZIP archive."""
+        build = self._require_export_build(build_id)
+        if not build["output_path"]:
+            raise RemakerError(f"Export build {build_id!r} has no staged output_path")
+        validator = StagingValidator(
+            max_package_bytes=max_package_bytes,
+            recipe_registry=self.recipe_registry,
+            tools=tools,
+        )
+        zip_path = package_export_zip(
+            Path(str(build["output_path"])),
+            Path(out_zip),
+            validator=validator,
+            max_package_bytes=max_package_bytes,
+        )
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE export_build SET zip_path = ? WHERE id = ?",
+                (str(zip_path), build_id),
+            )
+        return zip_path
+
+    def install_export(
+        self,
+        build_id: str,
+        addons_dir: Path | str,
+        *,
+        backup_dir: Path | str | None = None,
+        receipt_dir: Path | str | None = None,
+        use_symlink: bool = False,
+        keep_staging: bool = True,
+        max_package_bytes: int | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> InstallReceipt:
+        """Validate and atomically install a recorded export build into a WoW AddOns directory."""
+        build = self._require_export_build(build_id)
+        if not build["output_path"]:
+            raise RemakerError(f"Export build {build_id!r} has no staged output_path")
+
+        resolved_backup = (
+            Path(backup_dir) if backup_dir is not None else (self._paths.exports_dir / "backups")
+        )
+        resolved_receipt = (
+            Path(receipt_dir)
+            if receipt_dir is not None
+            else (self._paths.exports_dir / "receipts")
+        )
+
+        validator = StagingValidator(
+            max_package_bytes=max_package_bytes,
+            recipe_registry=self.recipe_registry,
+            tools=tools,
+        )
+        return install_addon_module(
+            Path(str(build["output_path"])),
+            Path(addons_dir),
+            resolved_backup,
+            resolved_receipt,
+            validator=validator,
+            max_package_bytes=max_package_bytes,
+            use_symlink=use_symlink,
+            build_id=build_id,
+            keep_staging=keep_staging,
+        )
+
+    def list_exports(self) -> list[dict[str, Any]]:
+        """List recorded export builds for this project ordered newest first."""
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM export_build
+            WHERE project_id = ?
+            ORDER BY created_at DESC, id DESC
+            """,
+            (self.project_id,),
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["validation_report"] = json.loads(str(item["validation_report_json"]))
+            except json.JSONDecodeError:
+                item["validation_report"] = {}
+            out.append(item)
+        return out
+
+    # ------------------------------------------------------------------
+    # Multi-engine TTS bake-off evaluation
+    # ------------------------------------------------------------------
+
+    def run_bakeoff(
+        self,
+        *,
+        eval_corpus_path: Path | str | None = None,
+        watchlist_path: Path | str | None = None,
+        engines: Mapping[str, TTSProvider] | None = None,
+        seeds: Sequence[int] = DEFAULT_BAKEOFF_SEEDS,
+        output_dir: Path | str | None = None,
+        mastering_preset_id: str | None = None,
+        asr_provider: ASRProvider | None = None,
+        max_items: int | None = None,
+        item_ids: Sequence[str] | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> BakeoffReport:
+        """Run a multi-seed evaluation bake-off and emit blind A/B HTML/JSON review bundles."""
+        repo_root = find_repo_root()
+        corpus_file = (
+            Path(eval_corpus_path)
+            if eval_corpus_path is not None
+            else repo_root / "fixtures" / "bakeoff_eval" / "eval_corpus.json"
+        )
+        wl_file = (
+            Path(watchlist_path)
+            if watchlist_path is not None
+            else repo_root / "fixtures" / "bakeoff_eval" / "entity_watchlist.json"
+        )
+        if not wl_file.is_file():
+            wl_file_opt: Path | None = None
+        else:
+            wl_file_opt = wl_file
+
+        active_engines: Mapping[str, TTSProvider]
+        if engines is not None:
+            active_engines = engines
+        else:
+            active_engines = {
+                "synthetic-44k": SyntheticTTSProvider(
+                    provider_id="synthetic-44k",
+                    model_revision="synthetic-v1-44k",
+                    sample_rate_hz=44100,
+                ),
+                "synthetic-24k": SyntheticTTSProvider(
+                    provider_id="synthetic-24k",
+                    model_revision="synthetic-v1-24k",
+                    sample_rate_hz=24000,
+                ),
+            }
+
+        preset = get_preset(mastering_preset_id or self.config.default_mastering_preset)
+        out_dir = (
+            Path(output_dir)
+            if output_dir is not None
+            else self._paths.exports_dir / f"bakeoff-{uuid.uuid4().hex[:8]}"
+        )
+        runner = BakeoffRunner(
+            preset=preset,
+            asr_provider=asr_provider,
+            tools=tools,
+        )
+        return runner.run(
+            eval_corpus_path=corpus_file,
+            engines=active_engines,
+            output_dir=out_dir,
+            watchlist_path=wl_file_opt,
+            seeds=seeds,
+            max_items=max_items,
+            item_ids=item_ids,
+        )
+
+
+__all__ = ["StudioService"]

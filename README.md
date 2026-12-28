@@ -4,7 +4,7 @@ WOW Voice Remaker is a local-first Python production studio for creating consist
 
 The application is intended to do the expensive AI work before the game starts. The WoW addon only plays packaged audio; it does not connect to a model server while the game is running.
 
-> Project status: foundation. The architecture, schemas, provider contracts, model recipes, CLI, and initial PySide6 shell are present. Corpus import, inference, audio QC, and addon export are the next implementation milestones.
+> Project status: complete model-free application foundation and end-to-end pipeline verified on CPU-only hardware (CLI, SQLite schema + migrations, content-addressed artifact store, Dec 2026 model recipes, stdio JSON-RPC worker supervisor, VRAM scheduler, synthetic/mock providers, corpus importers + reconciliation, 6-stage deterministic text normalizer, voice registry + 40 fantasy archetypes, persistent render queue, real FFmpeg mastering + signal/ASR QC, VoiceOver addon exporter + strict validator + backup installer, PySide6 7-view desktop shell, and Linux/Windows CI). Real GPU model workers and Warcraft bake-off are the next milestone on target RTX 4090 hardware.
 
 ## Goals
 
@@ -51,15 +51,23 @@ VoiceOver lookup tables + sound lengths + manifest + addon ZIP
 
 ## Recommended model stack
 
-The application must not hard-code one model. The first bake-off will compare the same Warcraft-oriented evaluation set on these engines:
+The application must not hard-code one model. The local bake-off targets single-GPU generation on an RTX 4090 (24 GB VRAM) with permissive licensing preferred for default engines, comparing the same Warcraft-oriented evaluation set across these open-weight candidates (reviewed December 2026):
 
 | Engine | Intended role | Important characteristics |
 | --- | --- | --- |
-| [Qwen3-TTS 1.7B](https://github.com/QwenLM/Qwen3-TTS) | Initial default candidate | Voice cloning, voice design, reusable clone prompts, ten languages, Apache-2.0 |
-| [OmniVoice](https://github.com/k2-fsa/OmniVoice) | Strong alternative | 0.6B, cloning, voice design, speed and pronunciation controls, Apache-2.0 |
-| [Chatterbox Multilingual V3](https://github.com/resemble-ai/chatterbox) | Expressive alternative | 0.5B, multilingual cloning, accent retention and expressiveness controls, MIT |
-| [CosyVoice 3](https://github.com/FunAudioLLM/CosyVoice) | Stable cloning alternative | 0.5B, multilingual zero-shot cloning, Apache-2.0 |
-| [MOSS-TTS v1.5](https://github.com/OpenMOSS/MOSS-TTS) | Optional high-quality/heavy tier | 8B, cloning, IPA and duration controls, Apache-2.0 |
+| [Ming-3.0-tts](https://github.com/inclusionAI/Ming-3.0-tts) | Primary default candidate (pronunciation & cloning) | `0.5B` dense (~3.5 GB VRAM) and `tiny` 7.9B MoE (1.3B active, ~18 GB BF16); voice design, zero-shot cloning, 44.1 kHz, 7 languages (incl. EN/DE/FR/ES), emotion/speed/pitch/volume controls + 14 paralinguistic tags, top open-weights pronunciation robustness & controlled-voice Elo, MIT |
+| [VoxCPM2](https://github.com/OpenBMB/VoxCPM) | Co-default candidate (fast 48 kHz studio quality) | 2B tokenizer-free diffusion-AR (~8 GB VRAM; RTF ~0.30, ~0.13 with Nano-vLLM on RTX 4090); 48 kHz output, 30 languages, Voice Design, style-guided Controllable Cloning, and Ultimate Cloning, Apache-2.0 |
+| [Qwen3-TTS 1.7B](https://github.com/QwenLM/Qwen3-TTS) | Proven baseline (reusable prompt workflow) | 0.6B/1.7B; voice cloning, VoiceDesign, reusable Base clone prompts, low WER, 10 languages, mature serving ecosystem, Apache-2.0 |
+| [MOSS-TTS v1.5](https://github.com/OpenMOSS/MOSS-TTS) | Precision pronunciation & pacing alternative | `8B` delay-pattern (24 kHz) and `Local-Transformer` (48 kHz stereo) plus `MOSS-VoiceGenerator`; 31 languages, cloning, IPA/Pinyin pronunciation, duration, and explicit `[pause]` controls, Apache-2.0 |
+| [OmniVoice](https://github.com/k2-fsa/OmniVoice) | Ultra-multilingual compact alternative | 0.6B; 600+ languages, zero-shot cloning, voice design, speed and inline pronunciation/non-verbal controls, Apache-2.0 code |
+| [Fish Audio Drama 3](https://huggingface.co/fishaudio/drama-3) ([fish-speech](https://github.com/fishaudio/fish-speech)) | Optional heavy acting / dramatic tier | 35.9B MoE (3B active), 80+ languages, natural-language acting direction (`[whispering, exasperated]`), multi-speaker scripts, top open-weights Arena Elo & pronunciation accuracy; needs INT4 (~20-21 GB) or MoE CPU offloading on 24 GB VRAM; Fish Audio Community License (free commercial use <$500k/yr, attribution, no third-party API hosting) |
+
+**Changes & exclusions from the local default stack:**
+
+- **Chatterbox Multilingual V3** was officially retired and archived by Resemble AI in August 2026 (unmaintained; weights remain MIT-archived with mandatory PerTh watermarking), so it is no longer a primary bake-off target.
+- **CosyVoice 3** ([FunAudioLLM/CosyVoice](https://github.com/FunAudioLLM/CosyVoice), 0.5B, Apache-2.0) remains a compact cloning fallback, but lacks native voice design and the fidelity/expressiveness of the newer contenders above.
+- **Non-commercial open-weight models** such as [Higgs Audio v3 (`bosonai/higgs-audio-v3-tts-4b`)](https://huggingface.co/bosonai/higgs-audio-v3-tts-4b) and [Mistral Voxtral TTS (`mistralai/Voxtral-4B-TTS-2603`)](https://huggingface.co/mistralai/Voxtral-4B-TTS-2603) (CC-BY-NC 4.0) are excluded from the permissive default stack.
+- **Optional hosted API providers** (for users opting into cloud backends via the same provider interface): late-2026 Speech Arena leaders such as **Qwen-Audio-3.1-TTS (Plus/Flash)**, **Fish Audio S3 Pro**, **StepAudio 3 TTS**, and **MOSS-TTS 2.0 Pro (Preview)** are API-only without downloadable open weights.
 
 Qwen3.8-27B is a text/image model, not a TTS model. It is an optional text-analysis provider for NPC classification, pronunciation planning, and structured delivery metadata. The current Ollama Q4 package is about 18 GB, so the 24 GB target uses sequential GPU scheduling: unload the text model before loading TTS.
 
@@ -97,12 +105,13 @@ exact NPC profile
   -> narrator
 ```
 
-For Qwen3-TTS, the preferred rights-conscious workflow is to design an original voice, approve a short reference, then use the Base model's reusable clone prompt for all of that character's lines. User-supplied cloning references must be accompanied by appropriate permission.
+For engines that support both voice design and cloning (such as Ming-3.0-tts, VoxCPM2, and Qwen3-TTS), the preferred rights-conscious workflow is to design an original voice from text, approve a short reference clip, and then reuse that locked reference (or reusable clone prompt, as in Qwen3-TTS Base) for all of that character's lines. User-supplied cloning references must be accompanied by appropriate permission.
 
-## Desktop experience
+## Desktop experience (Electron Cookbook App & PySide6 Shell)
 
-The Python GUI uses PySide6 and is organized around the actual production workflow:
+The primary desktop distribution is a **cross-platform Electron app** ([desktop/](desktop/README.md)) backed by the local-only authenticated Python API (`wow-voice-remaker serve-api`), featuring an **Odysseus-inspired Hardware-Aware Model Cookbook**:
 
+0. **Model Cookbook (One-Click Setup)** scans GPU, VRAM, disk space, and FFmpeg, recommends curated open-weight stacks from [recipes/cookbook_presets.json](recipes/cookbook_presets.json) (`Fits RTX 4090`, `Fits 8 GB`, `CPU Ready`, `INT4 Heavy`), optionally links a Hugging Face token in the OS keyring, displays mandatory upstream license/disclosure terms, and downloads pinned Hugging Face weights with live progress and SHA-256 verification.
 1. **First Run** checks GPU, VRAM, Python, FFmpeg, disk space, WoW installations, and model runtimes.
 2. **Corpus** imports and reconciles snapshots, showing coverage and conflicts.
 3. **Voice Studio** builds, auditions, assigns, versions, and locks voices.
@@ -110,6 +119,8 @@ The Python GUI uses PySide6 and is organized around the actual production workfl
 5. **Generation Queue** provides estimates, pause/resume, retries, logs, and crash-safe checkpoints.
 6. **Quality Review** combines ASR, signal checks, pronunciation flags, and human approval.
 7. **Export** validates and builds versioned VoiceOver data modules and optionally installs them.
+
+An optional lightweight **PySide6** desktop shell (`pip install -e '.[gui]'`, `wow-voice-remaker-gui`) is also included and shares the exact same `StudioService` layer.
 
 ## Technology choices
 
@@ -135,40 +146,67 @@ source .venv/bin/activate
 python -m pip install -e .
 ```
 
-Run the system doctor and initialize a project database:
+Run the system doctor, inspect hardware-matched cookbook presets, and initialize a project database:
 
 ```bash
 wow-voice-remaker doctor
+wow-voice-remaker cookbook list
 wow-voice-remaker init-db
 wow-voice-remaker list-models
 ```
 
-Install the GUI extra and start the desktop shell:
+Start the Electron desktop app locally (or download prebuilt Windows `.exe` / Linux `.AppImage` / `.deb` / macOS `.dmg` installers from GitHub Releases):
+
+```bash
+cd desktop && npm install && npm start
+```
+
+Or install the optional PySide6 shell:
 
 ```bash
 python -m pip install -e '.[gui]'
 wow-voice-remaker-gui
 ```
 
-Run the dependency-free tests:
+Run the dependency-free test suite (zero AI models, zero PyTorch, zero GPU required):
 
 ```bash
-python -m unittest discover -s tests -v
+PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 ## Repository map
 
 ```text
-docs/                         Detailed architecture and project policies
-recipes/                      Reviewed model download/runtime metadata
+.github/workflows/ci.yml      Linux + Windows model-free CI matrix
+.github/workflows/release.yml Cross-platform Electron installer + Python wheel GitHub Releases
+desktop/                      Electron desktop app (Odysseus-style Model Cookbook + 7-view Studio)
+docs/                         Architecture, model cookbook, roadmap, implementation & test plan
+fixtures/                     100% original synthetic vertical-slice & bake-off fixtures (no Blizzard IP)
+recipes/                      Reviewed model catalog, one-click cookbook presets, 40 archetypes, pronunciations
 src/wow_voice_remaker/
   cli.py                      Dependency-light command line entry point
-  config.py                   Project paths and environment discovery
-  database.py                 SQLite schema and initialization
-  domain.py                   Stable domain types
-  providers/                  Text and TTS provider contracts
-  gui/                        PySide6 desktop application
-tests/                        Foundation tests
+  config.py                   Project paths, system doctor, and WoW discovery
+  cookbook/                   Hardware-aware recipe matcher & one-click Hugging Face provisioner
+  server/                     Loopback-only authenticated JSON API for the Electron desktop app
+  database.py                 SQLite WAL connection manager and forward migrations
+  domain.py                   Stable domain types, canonical keys, and errors
+  migrations/                 Versioned SQLite migrations
+  storage/                    Content-addressed SHA-256 artifact store
+  security/                   Keyring/env secret stores, log redaction, safe archive extraction
+  recipes/                    Model/archetype recipe validation registry
+  providers/                  Capability-aware contracts + synthetic TTS, loopback text, mock ASR
+  workers/                    JSON-Lines stdio v1.0 supervisor, VRAM scheduler, synthetic worker
+  corpus/                     VoiceOver CSV, CMaNGOS, Questie Lua, SavedVariables importers & coverage
+  text/                       WoW token parser, 6-stage normalizer, pronunciation dict, LLM hook
+  voices/                     Voice registry, 5-tier fallback assignment, selective invalidation
+  queue/                      Persistent render queue, canonical cache keys, crash recovery
+  audio/                      Mastering presets, pure-Python PCM stats, real FFmpeg/ffprobe pipeline
+  qc/                         Signal QC, WER/CER/watch-list/repetition QC, approval gating
+  export/                     VoiceOver Classic/TBC/legacy adapters, strict validator, backup installer
+  eval/                       Multi-seed bake-off runner and blind A/B review bundler
+  services/                   Shared GUI-free StudioService facade
+  gui/                        Optional PySide6 7-view desktop shell
+tests/                        7-layer test suite (unit, ipc, providers, audio, e2e, gui, gpu_conformance)
 ```
 
 Runtime content is placed under a user-selected project directory and ignored by Git:
@@ -185,6 +223,7 @@ data/exports/                 Built addon modules and ZIPs
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Implementation plan and model-free test concept](docs/IMPLEMENTATION_PLAN.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Model cookbook and evaluation](docs/MODELS.md)
 - [Corpus and data sources](docs/DATA_SOURCES.md)
@@ -197,4 +236,4 @@ The existing VoiceOver player is still an appropriate target: its Classic packag
 
 ## License
 
-A project license has not been selected yet. Do not redistribute this repository or derived releases until a license is added. Third-party model, code, database, game-content, voice, and output rights remain separate and must be tracked by provenance.
+This repository's original source code, documentation, schemas, and synthetic test fixtures are licensed under the [MIT License](LICENSE). Third-party model weights, code, community databases, game content, voice references, and generated pack outputs remain subject to their own separate rights and licenses and must be tracked by provenance.

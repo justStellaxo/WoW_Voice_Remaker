@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+  />
+  <title>WOW Voice Remaker — Local Studio &amp; Model Cookbook</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Persistent Studio Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-crest" aria-hidden="true">W</div>
+        <div>
+          <div class="brand-title">WOW Voice Remaker</div>
+          <div class="brand-sub">Odysseus Model Cookbook &amp; Studio</div>
+        </div>
+      </div>
+
+      <div class="workspace-card" id="sidebar-workspace">
+        <div class="workspace-label">Active Workspace</div>
+        <div class="workspace-name" id="workspace-name">No workspace open</div>
+        <div class="workspace-meta" id="workspace-meta">Open or initialize in First Run</div>
+        <button class="btn btn-subtle btn-sm" id="btn-jump-workspace">Manage Workspace</button>
+      </div>
+
+      <nav class="nav-list" aria-label="Studio Navigation">
+        <button class="nav-item active" data-view="cookbook">
+          <span class="nav-badge">★</span> Model Cookbook
+        </button>
+        <div class="nav-divider">Studio Workflow</div>
+        <button class="nav-item" data-view="first-run">
+          <span class="nav-step">1</span> First Run &amp; Doctor
+        </button>
+        <button class="nav-item" data-view="corpus">
+          <span class="nav-step">2</span> Corpus Manager
+        </button>
+        <button class="nav-item" data-view="voices">
+          <span class="nav-step">3</span> Voice Studio
+        </button>
+        <button class="nav-item" data-view="scripts">
+          <span class="nav-step">4</span> Script Review
+        </button>
+        <button class="nav-item" data-view="queue">
+          <span class="nav-step">5</span> Generation Queue
+        </button>
+        <button class="nav-item" data-view="quality">
+          <span class="nav-step">6</span> Quality Review
+        </button>
+        <button class="nav-item" data-view="export">
+          <span class="nav-step">7</span> Export &amp; Install
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="telemetry-row">
+          <span class="telemetry-label">GPU</span>
+          <span class="telemetry-val" id="footer-gpu">Scanning…</span>
+        </div>
+        <div class="telemetry-row">
+          <span class="telemetry-label">HF Token</span>
+          <span class="pill pill-muted" id="footer-hf-status">Not set</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <main class="main-content">
+      <!-- VIEW 0: MODEL COOKBOOK HERO (DEFAULT LANDING) -->
+      <section class="view active" id="view-cookbook">
+        <header class="hero-header">
+          <div>
+            <h1>Hardware-Aware Model Cookbook</h1>
+            <p class="subtitle">
+              Automatic GPU/VRAM &amp; disk scanning with curated open-weight TTS, Text LLM, and ASR stacks.
+              One-click SHA-256 verified provisioning from Hugging Face.
+            </p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-open-hf-modal">Hugging Face Token</button>
+            <button class="btn btn-primary" id="btn-refresh-cookbook">Rescan Hardware</button>
+          </div>
+        </header>
+
+        <!-- Hardware Telemetry Strip -->
+        <div class="hardware-strip" id="hardware-strip">
+          <div class="hw-metric">
+            <span class="hw-label">Detected GPU</span>
+            <strong class="hw-value" id="hw-gpu-name">Scanning…</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">VRAM (Free / Total)</span>
+            <strong class="hw-value" id="hw-vram">—</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">Free Disk Space</span>
+            <strong class="hw-value" id="hw-disk">—</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">FFmpeg / Mastering</span>
+            <strong class="hw-value" id="hw-ffmpeg">—</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">Active Stack</span>
+            <strong class="hw-value" id="hw-active-stack">None selected</strong>
+          </div>
+        </div>
+
+        <!-- Active Download Progress Banner (hidden when idle) -->
+        <div class="progress-panel hidden" id="active-job-panel">
+          <div class="progress-header">
+            <div>
+              <strong id="job-title">Provisioning Model Stack…</strong>
+              <div class="muted" id="job-subtitle">Preparing download…</div>
+            </div>
+            <button class="btn btn-danger btn-sm" id="btn-cancel-job">Cancel Download</button>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="job-progress-bar"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="job-file-meta">0 / 0 files</span>
+            <span id="job-percent-meta">0%</span>
+          </div>
+        </div>
+
+        <!-- Curated Presets Grid -->
+        <div class="section-heading">
+          <h2>Curated One-Click Recipes</h2>
+          <span class="muted">Verified metadata only — weights download straight from Hugging Face after license review.</span>
+        </div>
+        <div class="preset-grid" id="preset-grid"></div>
+
+        <!-- Individual Model Catalog -->
+        <div class="section-heading catalog-heading">
+          <h2>Full Individual Model Catalog</h2>
+          <div class="filter-tabs" id="catalog-filter-tabs">
+            <button class="tab-btn active" data-task="all">All</button>
+            <button class="tab-btn" data-task="tts">TTS</button>
+            <button class="tab-btn" data-task="text">Text LLM</button>
+            <button class="tab-btn" data-task="asr">ASR QC</button>
+          </div>
+        </div>
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Task</th>
+                <th>VRAM</th>
+                <th>License</th>
+                <th>Hardware Fit</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="model-catalog-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 1: FIRST RUN & DIAGNOSTICS -->
+      <section class="view" id="view-first-run">
+        <header class="view-header">
+          <div>
+            <h1>1. First Run &amp; System Diagnostics</h1>
+            <p class="subtitle">Initialize or open a local voice production workspace and inspect FFmpeg, GPU, and WoW folders.</p>
+          </div>
+          <button class="btn btn-secondary" id="btn-refresh-doctor">Run Doctor</button>
+        </header>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Initialize New Workspace</h3>
+            <div class="form-group">
+              <label for="init-project-root">Workspace Folder</label>
+              <div class="input-row">
+                <input type="text" id="init-project-root" placeholder="/path/to/my-classic-voice-pack" />
+                <button class="btn btn-secondary" id="btn-pick-init-dir">Browse</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="init-project-name">Project Name</label>
+                <input type="text" id="init-project-name" value="Azeroth Voice Pack" />
+              </div>
+              <div class="form-group">
+                <label for="init-game-flavor">Game Flavor</label>
+                <select id="init-game-flavor">
+                  <option value="classic_era">Classic Era (1.15)</option>
+                  <option value="tbc_anniversary">TBC Anniversary</option>
+                  <option value="legacy_1_12_1">Legacy 1.12.1</option>
+                  <option value="legacy_2_4_3">Legacy 2.4.3</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="init-locale">Locale</label>
+                <input type="text" id="init-locale" value="enUS" />
+              </div>
+              <div class="form-group">
+                <label for="init-policy">Dynamic Variable Policy</label>
+                <select id="init-policy">
+                  <option value="strict_neutral">Strict Neutral</option>
+                  <option value="omit_dynamic">Omit Dynamic</option>
+                  <option value="variant_expand">Variant Expand</option>
+                </select>
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btn-init-project">Initialize Workspace</button>
+          </div>
+
+          <div class="card">
+            <h3>Open Existing Workspace</h3>
+            <div class="form-group">
+              <label for="open-project-root">Existing Project Directory</label>
+              <div class="input-row">
+                <input type="text" id="open-project-root" placeholder="/path/to/existing-project" />
+                <button class="btn btn-secondary" id="btn-pick-open-dir">Browse</button>
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btn-open-project">Open Workspace</button>
+
+            <h3 class="mt-lg">Detected WoW Installations</h3>
+            <ul class="simple-list" id="wow-candidates-list">
+              <li class="muted">Run Doctor to probe local WoW folders.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
+          <h3>System Doctor Report</h3>
+          <pre class="code-box" id="doctor-report-box">Loading diagnostics…</pre>
+        </div>
+      </section>
+
+      <!-- VIEW 2: CORPUS MANAGER -->
+      <section class="view" id="view-corpus">
+        <header class="view-header">
+          <div>
+            <h1>2. Corpus Import &amp; Coverage</h1>
+            <p class="subtitle">Phase 1 read-only inspect, Phase 2 transactional import with provenance &amp; conflict tracking.</p>
+          </div>
+          <button class="btn btn-secondary" id="btn-refresh-corpus">Refresh Coverage</button>
+        </header>
+
+        <div class="card">
+          <h3>Import Snapshot</h3>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="corpus-adapter">Adapter</label>
+              <select id="corpus-adapter">
+                <option value="voiceover_csv">VoiceOver CSV (voiceover_csv)</option>
+                <option value="cmangos_extract">CMaNGOS JSON Extract (cmangos_extract)</option>
+                <option value="questie_lua">Questie Lua (questie_lua)</option>
+                <option value="savedvariables_lua">SavedVariables Lua (savedvariables_lua)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="corpus-source-path">Source File / Directory</label>
+              <div class="input-row">
+                <input type="text" id="corpus-source-path" placeholder="/path/to/corpus.csv" />
+                <button class="btn btn-secondary" id="btn-pick-corpus-file">File</button>
+              </div>
+            </div>
+          </div>
+          <div class="button-row">
+            <button class="btn btn-secondary" id="btn-corpus-inspect">Phase 1: Inspect (Read-Only)</button>
+            <button class="btn btn-primary" id="btn-corpus-apply">Phase 2: Apply Import</button>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
+          <h3>Coverage &amp; Import Report</h3>
+          <pre class="code-box" id="corpus-report-box">Open a workspace to inspect corpus coverage.</pre>
+        </div>
+      </section>
+
+      <!-- VIEW 3: VOICE STUDIO -->
+      <section class="view" id="view-voices">
+        <header class="view-header">
+          <div>
+            <h1>3. Voice Studio &amp; Casting</h1>
+            <p class="subtitle">Seed original fantasy archetypes and run 5-tier deterministic NPC voice assignment.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-seed-voices">Seed Fantasy Archetypes</button>
+            <button class="btn btn-primary" id="btn-assign-voices">Auto-Assign NPCs</button>
+          </div>
+        </header>
+
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Display Name</th>
+                <th>Slug</th>
+                <th>Archetype</th>
+                <th>Provider</th>
+                <th>Method</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="voices-tbody">
+              <tr><td colspan="6" class="muted">No voice profiles loaded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 4: SCRIPT REVIEW -->
+      <section class="view" id="view-scripts">
+        <header class="view-header">
+          <div>
+            <h1>4. Script Preparation &amp; Review</h1>
+            <p class="subtitle">Deterministic 6-stage normalization keeping immutable source text separate from spoken revisions.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-prepare-text">Prepare Spoken Text</button>
+            <button class="btn btn-primary" id="btn-approve-scripts">Approve Prepared</button>
+          </div>
+        </header>
+
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>NPC</th>
+                <th>Type</th>
+                <th>Source Text</th>
+                <th>Spoken Revision</th>
+                <th>Approval</th>
+              </tr>
+            </thead>
+            <tbody id="utterances-tbody">
+              <tr><td colspan="5" class="muted">No utterances loaded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 5: GENERATION QUEUE -->
+      <section class="view" id="view-queue">
+        <header class="view-header">
+          <div>
+            <h1>5. Generation Queue</h1>
+            <p class="subtitle">Content-addressed deduplicated TTS synthesis jobs with lease recovery.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-build-queue">Build Queue</button>
+            <button class="btn btn-primary" id="btn-run-queue">Run Batch</button>
+          </div>
+        </header>
+
+        <div class="kpi-grid" id="queue-kpi-grid"></div>
+
+        <div class="card mt-lg">
+          <h3>Queue Activity</h3>
+          <pre class="code-box" id="queue-log-box">Open a workspace and click Build Queue.</pre>
+        </div>
+      </section>
+
+      <!-- VIEW 6: QUALITY REVIEW -->
+      <section class="view" id="view-quality">
+        <header class="view-header">
+          <div>
+            <h1>6. Audio Mastering &amp; Quality Review</h1>
+            <p class="subtitle">FFmpeg mastering to client specs, automated signal/text QC, and approval gating.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-master-audio">Master Audio (FFmpeg)</button>
+            <button class="btn btn-secondary" id="btn-run-qc">Run Automated QC</button>
+            <button class="btn btn-primary" id="btn-approve-qc">Approve Passing</button>
+          </div>
+        </header>
+
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Artifact ID</th>
+                <th>Format</th>
+                <th>Duration (ms)</th>
+                <th>QC Status</th>
+                <th>Approval</th>
+              </tr>
+            </thead>
+            <tbody id="qc-tbody">
+              <tr><td colspan="5" class="muted">No mastered delivery artifacts yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 7: EXPORT & INSTALL -->
+      <section class="view" id="view-export">
+        <header class="view-header">
+          <div>
+            <h1>7. Addon Export, Package &amp; Install</h1>
+            <p class="subtitle">Strict staging validator, deterministic ZIP packaging, and backup-safe WoW AddOns install.</p>
+          </div>
+          <button class="btn btn-primary" id="btn-build-export">Build Validated Export</button>
+        </header>
+
+        <div class="card">
+          <h3>Package or Install Selected Build</h3>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="export-build-id">Export Build ID</label>
+              <input type="text" id="export-build-id" placeholder="Auto-filled after Build Export" />
+            </div>
+            <div class="form-group">
+              <label for="export-addons-dir">WoW AddOns Directory</label>
+              <div class="input-row">
+                <input type="text" id="export-addons-dir" placeholder=".../Interface/AddOns" />
+                <button class="btn btn-secondary" id="btn-pick-addons-dir">Browse</button>
+              </div>
+            </div>
+          </div>
+          <div class="button-row">
+            <button class="btn btn-secondary" id="btn-package-export">Package ZIP</button>
+            <button class="btn btn-primary" id="btn-install-export">Install to AddOns</button>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
+          <h3>Export Builds History</h3>
+          <pre class="code-box" id="exports-box">No export builds yet.</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: MANDATORY UPSTREAM LICENSE GATE -->
+  <div class="modal-backdrop hidden" id="license-modal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="license-modal-title">Review Upstream License Terms</h2>
+        <button class="icon-btn" id="btn-close-license-modal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">
+          Model recipes contain metadata only and never bundle weights. Review and accept the upstream
+          terms before downloading from Hugging Face.
+        </p>
+        <div class="license-meta-box" id="license-meta-box"></div>
+        <div class="warning-box hidden" id="license-warnings-box"></div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="chk-license-accept" />
+          <span>I have reviewed and accept the upstream license terms and disclosure requirements.</span>
+        </label>
+        <label class="checkbox-row hidden" id="row-remote-code">
+          <input type="checkbox" id="chk-remote-code" />
+          <span>I explicitly acknowledge that this model executes remote upstream Python code.</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-license">Cancel</button>
+        <button class="btn btn-primary" id="btn-confirm-license" disabled>Confirm &amp; One-Click Install</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HUGGING FACE TOKEN SETUP -->
+  <div class="modal-backdrop hidden" id="hf-token-modal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Hugging Face Access Token</h2>
+        <button class="icon-btn" id="btn-close-hf-modal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">
+          Optional for public MIT/Apache models; required for gated repositories or higher Hub rate limits.
+          Stored securely in your OS keyring / SecretStore — never written to Git, SQLite, or project JSON.
+        </p>
+        <div class="form-group">
+          <label for="input-hf-token">Access Token (hf_...)</label>
+          <input type="password" id="input-hf-token" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-danger" id="btn-clear-hf-token">Clear Token</button>
+        <div class="spacer"></div>
+        <button class="btn btn-secondary" id="btn-cancel-hf-modal">Cancel</button>
+        <button class="btn btn-primary" id="btn-save-hf-token">Save Securely</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATIONS -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

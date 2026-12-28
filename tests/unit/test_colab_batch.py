@@ -1,0 +1,612 @@
+"""Layer 1 unit tests for single-file remote GPU batch script generator & result.zip ingester."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from tests.helpers import temp_workspace
+from wow_voice_remaker.config import ProjectPaths
+from wow_voice_remaker.database import ProjectDatabase
+from wow_voice_remaker.domain import (
+    ApprovalStatus,
+    ArchiveSecurityError,
+    AssignmentScope,
+    CreationMethod,
+    GameFlavor,
+    JobState,
+    ProfileStatus,
+    ProjectConfig,
+    QCStatus,
+    SecurityError,
+    sha256_file,
+    sha256_text,
+    utc_now_iso,
+)
+from wow_voice_remaker.queue import RenderQueueManager
+from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.voices.assignment import AssignmentResolver
+from wow_voice_remaker.voices.registry import VoiceRegistry
+from wow_voice_remaker.workers.colab_batch import (
+    BATCH_SCHEMA_VERSION,
+    DEFAULT_MAX_SCRIPT_BYTES,
+    BatchIngestError,
+    BatchIntegrityError,
+    BatchRenderItem,
+    BatchRequest,
+    BatchVoiceDesignItem,
+    build_batch_request_from_queue,
+    build_single_file_batch_script,
+    ingest_batch_result_zip,
+    parse_result_json_marker,
+)
+
+HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+
+
+class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._ws_ctx = temp_workspace(prefix="wvr_batch_")
+        self.paths: ProjectPaths = self._ws_ctx.__enter__()
+        self.db = ProjectDatabase(self.paths.db_path)
+        self.db.connect()
+        self.db.migrate()
+        self.project_id = self.db.ensure_project(
+            ProjectConfig(
+                project_id="proj-batch",
+                name="Remote Batch Test",
+                game_flavor=GameFlavor.CLASSIC_ERA,
+                locale="enUS",
+            ),
+            self.paths.root,
+        )
+        self.store = ArtifactStore(self.paths.data_dir)
+        self.registry = VoiceRegistry(self.db)
+        self.resolver = AssignmentResolver(self.db)
+        self.queue = RenderQueueManager(self.db, self.store)
+
+        self.source_id = "src-batch"
+        self.db.execute(
+            """
+            INSERT INTO corpus_source (
+                id, project_id, adapter_id, source_name, upstream_revision,
+                game_flavor, locale, import_sha256, license_notes,
+                stats_json, imported_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                self.source_id,
+                self.project_id,
+                "voiceover_csv",
+                "fictional_batch_fixture",
+                "v1",
+                GameFlavor.CLASSIC_ERA.value,
+                "enUS",
+                sha256_text("fictional-batch-fixture"),
+                "Original fictional test fixture",
+                "{}",
+                utc_now_iso(),
+            ),
+        )
+
+        self.profile = self.registry.create_profile(
+            self.project_id,
+            slug="osthaven_marshal",
+            display_name="Osthaven Marshal",
+            creation_method=CreationMethod.VOICE_DESIGN,
+            rights_status="original_design",
+            consent_notes="Original synthetic character voice.",
+            design_instruction="Weathered highland marshal with calm baritone cadence.",
+            status=ProfileStatus.APPROVED,
+            reviewed_by="director",
+        )
+        self.resolver.add_assignment(
+            self.project_id,
+            AssignmentScope.NARRATOR,
+            "narrator",
+            self.profile["id"],
+        )
+        self.db.execute(
+            """
+            INSERT INTO npc (
+                id, project_id, game_flavor, entity_type, entity_id, locale,
+                name, race, sex, source_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "npc-marshal",
+                self.project_id,
+                GameFlavor.CLASSIC_ERA.value,
+                "creature",
+                4101,
+                "enUS",
+                "Marshal Thorne",
+                "human",
+                "male",
+                self.source_id,
+            ),
+        )
+
+        self.preset_id = "classic_voiceover_mp3_64k"
+        self.preset_hash = sha256_text("classic_voiceover_mp3_64k:v1")
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self._ws_ctx.__exit__(None, None, None)
+
+    def _add_utterance(self, utt_id: str, text: str) -> str:
+        now = utc_now_iso()
+        rev_id = f"rev-{utt_id}-1"
+        with self.db.transaction():
+            self.db.execute(
+                """
+                INSERT INTO utterance (
+                    id, project_id, game_flavor, locale, content_type,
+                    source_identifier, npc_id, speaker_key, source_text,
+                    source_text_sha256, raw_payload_json, source_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utt_id,
+                    self.project_id,
+                    GameFlavor.CLASSIC_ERA.value,
+                    "enUS",
+                    "accept",
+                    f"quest:{utt_id}",
+                    "npc-marshal",
+                    "classic_era:creature:4101",
+                    text,
+                    sha256_text(text),
+                    "{}",
+                    self.source_id,
+                    now,
+                ),
+            )
+            self.db.execute(
+                """
+                INSERT INTO utterance_revision (
+                    id, utterance_id, revision_number, spoken_text, spoken_text_sha256,
+                    ruleset_version, delivery_plan_json, transformation_log_json,
+                    dynamic_var_status, approval_status, created_at
+                ) VALUES (?, ?, 1, ?, ?, 'v1', '{"style":"neutral","pace":1.0}', '[]',
+                          'none', 'approved', ?)
+                """,
+                (rev_id, utt_id, text, sha256_text(text), now),
+            )
+        return rev_id
+
+    def _run_standalone_script(
+        self,
+        script_path: Path,
+        output_zip: Path,
+        *extra_args: str,
+    ) -> subprocess.CompletedProcess[str]:
+        # Strip PYTHONPATH so we prove the generated script is 100% standalone.
+        clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        return subprocess.run(
+            [
+                sys.executable,
+                "-W",
+                "error",
+                str(script_path),
+                "--dry-run-synthetic",
+                "--output-zip",
+                str(output_zip),
+                "--heartbeat-interval",
+                "0.2",
+                *extra_args,
+            ],
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=60.0,
+            check=False,
+        )
+
+    def test_script_generation_size_ast_and_size_cap_enforcement(self) -> None:
+        req = BatchRequest(
+            request_id="req-ast-001",
+            task="tts_render_batch",
+            engine_id="qwen3-tts-1.7b",
+            voice_designs=(
+                BatchVoiceDesignItem(
+                    voice_profile_id="vp-marshal",
+                    description="Weathered highland marshal with calm baritone cadence",
+                    audition_text="Stand firm along the eastern ridge of Osthaven.",
+                    locale="enUS",
+                    seed=101,
+                ),
+            ),
+            items=(
+                BatchRenderItem(
+                    job_id="rjob-001",
+                    utterance_id="utt-001",
+                    cache_key=sha256_text("cache-1"),
+                    text="Lanterns flicker along the harbor wall before dusk.",
+                    locale="enUS",
+                    voice_profile_id="vp-marshal",
+                    seed=1,
+                ),
+                BatchRenderItem(
+                    job_id="rjob-002",
+                    utterance_id="utt-002",
+                    cache_key=sha256_text("cache-2"),
+                    text="Bring word to the forge master at Kaelthar.",
+                    locale="enUS",
+                    voice_profile_id="vp-marshal",
+                    seed=2,
+                ),
+            ),
+        )
+        script_path = self.paths.root / "batch_runner.py"
+        gen = build_single_file_batch_script(req, script_path)
+
+        self.assertTrue(script_path.is_file())
+        self.assertLessEqual(gen.byte_size, DEFAULT_MAX_SCRIPT_BYTES)
+        self.assertEqual(gen.sha256, sha256_file(script_path))
+        self.assertEqual(gen.item_count, 2)
+        self.assertEqual(gen.voice_design_count, 1)
+
+        source = script_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        self.assertIsNotNone(tree)
+        for lineno, line in enumerate(source.splitlines(), 1):
+            self.assertLessEqual(
+                len(line),
+                100,
+                f"Generated batch script line {lineno} exceeds 100 chars: {line!r}",
+            )
+
+        # Round-trip payload validation
+        roundtrip = BatchRequest.from_payload(req.to_payload())
+        self.assertEqual(roundtrip.request_id, req.request_id)
+        self.assertEqual(len(roundtrip.items), 2)
+
+        # Safety cap enforcement
+        with self.assertRaises(ValueError):
+            build_single_file_batch_script(
+                req,
+                self.paths.root / "too_small.py",
+                max_script_bytes=10_000,
+            )
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for lossless FLAC/WAV roundtrip")
+    def test_end_to_end_dry_run_flac_heartbeats_and_ingest(self) -> None:
+        self._add_utterance("utt-1", "Hold the northern bridge until the horn sounds.")
+        self._add_utterance("utt-2", "Three crates of iron ore await inspection at Osthaven.")
+        self._add_utterance("utt-3", "May clear winds guide your passage across the bay.")
+
+        build_rep = self.queue.build_queue(
+            self.project_id,
+            provider_id="qwen3-tts-1.7b",
+            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            mastering_preset_id=self.preset_id,
+            mastering_preset_hash=self.preset_hash,
+            generation_params={"seed": 42},
+        )
+        self.assertEqual(build_rep.created, 3)
+
+        batch_req = build_batch_request_from_queue(
+            self.db,
+            self.project_id,
+            request_id="req-e2e-001",
+            engine_id="qwen3-tts-1.7b",
+            audio_codec="flac",
+            run_asr_check=True,
+        )
+        self.assertEqual(len(batch_req.items), 3)
+        self.assertEqual(len(batch_req.voice_designs), 1)
+
+        script_path = self.paths.root / "run_e2e_batch.py"
+        build_single_file_batch_script(batch_req, script_path)
+
+        result_zip = self.paths.root / "out" / "result.zip"
+        proc = self._run_standalone_script(script_path, result_zip)
+        self.assertEqual(proc.returncode, 0, f"stderr={proc.stderr}\nstdout={proc.stdout}")
+        self.assertTrue(result_zip.is_file())
+        self.assertFalse((result_zip.parent / "result.zip.tmp").exists())
+
+        # Inspect stdout JSONL heartbeats & RESULT_JSON marker
+        heartbeats: list[dict[str, Any]] = []
+        for line in proc.stdout.splitlines():
+            if line.startswith("{"):
+                ev = json.loads(line)
+                if ev.get("event") == "heartbeat":
+                    heartbeats.append(ev)
+        self.assertGreaterEqual(len(heartbeats), 3)
+        stages = {hb["stage"] for hb in heartbeats}
+        self.assertIn("bootstrap", stages)
+        self.assertIn("packaging", stages)
+        self.assertIn("done", stages)
+
+        marker = parse_result_json_marker(proc.stdout)
+        self.assertEqual(marker["version"], BATCH_SCHEMA_VERSION)
+        self.assertEqual(marker["request_id"], "req-e2e-001")
+        self.assertEqual(marker["status"], "ok")
+        self.assertEqual(marker["completed_count"], 3)
+        self.assertEqual(marker["failed_count"], 0)
+
+        # Inspect ZIP entries & verify genuine FLAC magic header
+        with zipfile.ZipFile(result_zip, "r") as zf:
+            result_doc = json.loads(zf.read("result.json").decode("utf-8"))
+            self.assertEqual(result_doc["status"], "ok")
+            self.assertEqual(len(result_doc["results"]), 3)
+            for item in result_doc["results"]:
+                self.assertTrue(item["audio_rel_path"].endswith(".flac"))
+                flac_bytes = zf.read(item["audio_rel_path"])
+                self.assertTrue(flac_bytes.startswith(b"fLaC"))
+                self.assertEqual(item["asr_check"], {"skipped_dry_run": True})
+
+        # Ingest into real SQLite DB + ArtifactStore (real FFmpeg FLAC -> PCM WAV decode)
+        report = ingest_batch_result_zip(
+            result_zip,
+            self.db,
+            self.store,
+            project_id=self.project_id,
+            expected_request_id="req-e2e-001",
+        )
+        self.assertEqual(report.status, "ok")
+        self.assertEqual(report.ingested_count, 3)
+        self.assertEqual(report.failed_count, 0)
+        self.assertEqual(report.pending_remaining_count, 0)
+        self.assertEqual(len(report.artifact_ids), 3)
+
+        # Verify SQLite artifact rows & render_job transitions (NEVER auto-approves!)
+        jobs = self.queue.list_jobs(self.project_id)
+        self.assertEqual(len(jobs), 3)
+        for job in jobs:
+            self.assertEqual(job["state"], JobState.SUCCEEDED.value)
+            self.assertIsNotNone(job["master_artifact_id"])
+            art = self.db.fetchone(
+                "SELECT * FROM artifact WHERE id = ?", (job["master_artifact_id"],)
+            )
+            assert art is not None
+            self.assertEqual(art["kind"], "masters")
+            self.assertEqual(art["format"], "wav")
+            self.assertEqual(art["qc_status"], QCStatus.PENDING.value)
+            self.assertEqual(art["approval_status"], ApprovalStatus.DRAFT.value)
+            self.assertEqual(art["sample_rate_hz"], 24000)
+            self.assertEqual(art["channels"], 1)
+            self.assertGreater(int(art["duration_ms"]), 300)
+            self.assertTrue(self.store.verify(str(art["rel_path"]), str(art["sha256"])))
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for partial resume test")
+    def test_partial_result_resume_and_cache_deduplication(self) -> None:
+        for idx in range(1, 5):
+            self._add_utterance(f"utt-p{idx}", f"Patrol line number {idx} for Osthaven watch.")
+
+        self.queue.build_queue(
+            self.project_id,
+            provider_id="qwen3-tts-1.7b",
+            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            mastering_preset_id=self.preset_id,
+            mastering_preset_hash=self.preset_hash,
+            generation_params={"seed": 7},
+        )
+
+        # Round 1: only 2 of 4 items finish (simulating time budget or zip cap partial save)
+        req1 = build_batch_request_from_queue(
+            self.db,
+            self.project_id,
+            request_id="req-partial-1",
+            engine_id="qwen3-tts-1.7b",
+        )
+        self.assertEqual(len(req1.items), 4)
+        script1 = self.paths.root / "partial_1.py"
+        build_single_file_batch_script(req1, script1)
+
+        zip1 = self.paths.root / "partial_1.zip"
+        proc1 = self._run_standalone_script(script1, zip1, "--max-items", "2")
+        self.assertEqual(proc1.returncode, 0, proc1.stderr)
+        marker1 = parse_result_json_marker(proc1.stdout)
+        self.assertEqual(marker1["status"], "partial")
+        self.assertEqual(marker1["completed_count"], 2)
+
+        rep1 = ingest_batch_result_zip(
+            zip1,
+            self.db,
+            self.store,
+            project_id=self.project_id,
+            expected_request_id="req-partial-1",
+        )
+        self.assertEqual(rep1.status, "partial")
+        self.assertEqual(rep1.ingested_count, 2)
+        self.assertEqual(rep1.pending_remaining_count, 2)
+
+        # Rebuilding the queue sees 2 cache hits and creates 0 duplicate jobs!
+        rebuild = self.queue.build_queue(
+            self.project_id,
+            provider_id="qwen3-tts-1.7b",
+            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            mastering_preset_id=self.preset_id,
+            mastering_preset_hash=self.preset_hash,
+            generation_params={"seed": 7},
+        )
+        self.assertEqual(rebuild.cache_hits, 2)
+        self.assertEqual(rebuild.created, 0)
+
+        # Round 2: export ONLY remaining 2 pending jobs, execute, and ingest
+        req2 = build_batch_request_from_queue(
+            self.db,
+            self.project_id,
+            request_id="req-partial-2",
+            engine_id="qwen3-tts-1.7b",
+        )
+        self.assertEqual(len(req2.items), 2)
+        script2 = self.paths.root / "partial_2.py"
+        build_single_file_batch_script(req2, script2)
+
+        zip2 = self.paths.root / "partial_2.zip"
+        proc2 = self._run_standalone_script(script2, zip2)
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+
+        rep2 = ingest_batch_result_zip(
+            zip2,
+            self.db,
+            self.store,
+            project_id=self.project_id,
+            expected_request_id="req-partial-2",
+        )
+        self.assertEqual(rep2.status, "ok")
+        self.assertEqual(rep2.ingested_count, 2)
+        self.assertEqual(rep2.pending_remaining_count, 0)
+
+        status = self.queue.status(self.project_id)
+        self.assertEqual(status.counts_by_state[JobState.SUCCEEDED.value], 4)
+        self.assertEqual(status.counts_by_state[JobState.PENDING.value], 0)
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for error/negative tests")
+    def test_item_errors_and_negative_security_checks(self) -> None:
+        self._add_utterance("utt-s1", "First line succeeds cleanly.")
+        self._add_utterance("utt-s2", "Second line encounters remote OOM.")
+        self._add_utterance("utt-s3", "Third line remains untouched pending.")
+
+        self.queue.build_queue(
+            self.project_id,
+            provider_id="qwen3-tts-1.7b",
+            model_revision="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            mastering_preset_id=self.preset_id,
+            mastering_preset_hash=self.preset_hash,
+        )
+        jobs = self.queue.list_jobs(self.project_id)
+        self.assertEqual(len(jobs), 3)
+
+        # Generate a valid single-item FLAC zip first
+        req = build_batch_request_from_queue(
+            self.db,
+            self.project_id,
+            request_id="req-sec-1",
+            engine_id="qwen3-tts-1.7b",
+            limit=1,
+        )
+        script = self.paths.root / "sec_batch.py"
+        build_single_file_batch_script(req, script)
+        valid_zip = self.paths.root / "valid.zip"
+        proc = self._run_standalone_script(script, valid_zip)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        # 1. Negative: mismatched request_id
+        with self.assertRaises(BatchIngestError):
+            ingest_batch_result_zip(
+                valid_zip,
+                self.db,
+                self.store,
+                project_id=self.project_id,
+                expected_request_id="req-wrong-id",
+            )
+        self.assertEqual(self.queue.status(self.project_id).counts_by_state["pending"], 3)
+
+        # 2. Negative: tampered SHA-256 (flip 1 byte inside audio FLAC) -> zero DB mutations
+        tampered_zip = self.paths.root / "tampered.zip"
+        with zipfile.ZipFile(valid_zip, "r") as zin, zipfile.ZipFile(tampered_zip, "w") as zout:
+            for info in zin.infolist():
+                data = bytearray(zin.read(info.filename))
+                if info.filename.startswith("audio/"):
+                    data[-1] ^= 0xFF
+                zout.writestr(info.filename, bytes(data))
+
+        with self.assertRaises(BatchIntegrityError) as int_ctx:
+            ingest_batch_result_zip(
+                tampered_zip,
+                self.db,
+                self.store,
+                project_id=self.project_id,
+                expected_request_id="req-sec-1",
+            )
+        self.assertIsInstance(int_ctx.exception, SecurityError)
+        self.assertEqual(self.queue.status(self.project_id).counts_by_state["pending"], 3)
+
+        # 3. Negative: path-traversal ZIP rejected by extract_zip_safely
+        traversal_zip = self.paths.root / "traversal.zip"
+        with zipfile.ZipFile(traversal_zip, "w") as zf:
+            zf.writestr("../escape.txt", b"malicious")
+            zf.writestr("result.json", b"{}")
+        with self.assertRaises(ArchiveSecurityError):
+            ingest_batch_result_zip(
+                traversal_zip,
+                self.db,
+                self.store,
+                project_id=self.project_id,
+            )
+
+        # 4. Valid zip with 1 succeeded item + 1 recorded error + 1 untouched pending item
+        mixed_zip = self.paths.root / "mixed.zip"
+        with zipfile.ZipFile(valid_zip, "r") as zin, zipfile.ZipFile(mixed_zip, "w") as zout:
+            doc = json.loads(zin.read("result.json").decode("utf-8"))
+            doc["status"] = "partial"
+            doc["errors"] = [
+                {
+                    "job_id": jobs[1]["id"],
+                    "code": "E_CUDA_OOM",
+                    "message": "Simulated remote OOM",
+                    "retryable": True,
+                }
+            ]
+            doc["telemetry"]["failed_count"] = 1
+            zout.writestr("result.json", json.dumps(doc).encode("utf-8"))
+            for info in zin.infolist():
+                if info.filename != "result.json":
+                    zout.writestr(info.filename, zin.read(info.filename))
+
+        mixed_report = ingest_batch_result_zip(
+            mixed_zip,
+            self.db,
+            self.store,
+            project_id=self.project_id,
+            expected_request_id="req-sec-1",
+        )
+        self.assertEqual(mixed_report.ingested_count, 1)
+        self.assertEqual(mixed_report.failed_count, 1)
+        self.assertEqual(mixed_report.pending_remaining_count, 1)
+
+        j0 = self.queue.get_job(jobs[0]["id"])
+        j1 = self.queue.get_job(jobs[1]["id"])
+        j2 = self.queue.get_job(jobs[2]["id"])
+        assert j0 and j1 and j2
+        self.assertEqual(j0["state"], JobState.SUCCEEDED.value)
+        self.assertEqual(j1["state"], JobState.FAILED.value)
+        self.assertEqual(j1["error_code"], "E_CUDA_OOM")
+        self.assertEqual(j2["state"], JobState.PENDING.value)
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg/ffprobe required for zip cap & voice design tests")
+    def test_voice_design_batch_and_zip_size_cap_cutoff(self) -> None:
+        req = BatchRequest(
+            request_id="req-vd-01",
+            task="voice_design_batch",
+            engine_id="voxcpm2",
+            voice_designs=(
+                BatchVoiceDesignItem(
+                    voice_profile_id="vp-elder-1",
+                    description="Gravelly aged sage with warm cadence",
+                    audition_text="Listen closely to the whisper of the pines.",
+                ),
+                BatchVoiceDesignItem(
+                    voice_profile_id="vp-scout-2",
+                    description="Brisk youthful ranger with bright clarity",
+                    audition_text="Tracks lead north across the frozen brook.",
+                ),
+            ),
+            max_zip_bytes=48_000,  # Tight cap triggers partial cutoff cleanly
+        )
+        script = self.paths.root / "vd_batch.py"
+        build_single_file_batch_script(req, script)
+        out_zip = self.paths.root / "vd_result.zip"
+
+        proc = self._run_standalone_script(script, out_zip)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        marker = parse_result_json_marker(proc.stdout)
+        self.assertEqual(marker["request_id"], "req-vd-01")
+        self.assertIn(marker["status"], ("ok", "partial"))
+        self.assertLessEqual(out_zip.stat().st_size, 64_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

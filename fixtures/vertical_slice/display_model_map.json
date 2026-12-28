@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "game_flavor": "classic_era",
+  "map_version": "classic_era_synthetic_v1",
+  "source_notes": "100% original synthetic display_id -> race/sex lookup table for vertical-slice testing.",
+  "models": [
+    {"display_id": 30001, "race": "human", "sex": "male"},
+    {"display_id": 30002, "race": "human", "sex": "female"},
+    {"display_id": 30003, "race": "human", "sex": "male"},
+    {"display_id": 30004, "race": "elf", "sex": "female"},
+    {"display_id": 30005, "race": "human", "sex": "male"},
+    {"display_id": 30006, "race": "elf", "sex": "female"},
+    {"display_id": 30007, "race": "orc", "sex": "male"},
+    {"display_id": 30008, "race": "orc", "sex": "female"},
+    {"display_id": 30009, "race": "orc", "sex": "male"},
+    {"display_id": 30010, "race": "undead", "sex": "female"},
+    {"display_id": 30011, "race": "undead", "sex": "male"},
+    {"display_id": 30012, "race": "undead", "sex": "female"},
+    {"display_id": 30013, "race": "gnome", "sex": "male"},
+    {"display_id": 30014, "race": "gnome", "sex": "female"},
+    {"display_id": 30015, "race": "goblin", "sex": "female"},
+    {"display_id": 30016, "race": "elf", "sex": "male"},
+    {"display_id": 30017, "race": "elf", "sex": "female"},
+    {"display_id": 30018, "race": "dwarf", "sex": "male"},
+    {"display_id": 30019, "race": "dwarf", "sex": "female"},
+    {"display_id": 30021, "race": "dwarf", "sex": "female"},
+    {"display_id": 30022, "race": "human", "sex": "male"},
+    {"display_id": 30023, "race": "human", "sex": "male"},
+    {"display_id": 30024, "race": "human", "sex": "male"},
+    {"display_id": 30104, "race": "elf", "sex": "female"},
+    {"display_id": 30113, "race": "gnome", "sex": "male"}
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "schema_version": "1.0",
+  "source_name": "cmangos_synthetic_classic_extract",
+  "upstream_revision": "cmangos-synthetic-2026.12",
+  "game_flavor": "classic_era",
+  "locale": "enUS",
+  "license_notes": "100% original synthetic CMaNGOS-shaped test fixture for WOW Voice Remaker (zero Blizzard IP).",
+  "copyright_notes": "Format modeled after CMaNGOS world extracts. Note: for real user-supplied CMaNGOS databases, upstream notes that Blizzard-copyrighted game material inside the database is not granted under the database project's GPL and must not be redistributed without authorization.",
+  "creatures": [
+    {
+      "entry": 1001,
+      "name": "Marshal Aldric Stonehelm",
+      "subname": "Lord Commander of Osthaven",
+      "display_ids": [30001],
+      "race": "human",
+      "sex": "male",
+      "faction": "Sunreach Watch",
+      "rank": "commander",
+      "zones": ["Osthaven", "Kaelthar"],
+      "role": "military_commander"
+    },
+    {
+      "entry": 1007,
+      "name": "Quartermaster Vorgak Ironjaw",
+      "subname": "Warband Requisitions",
+      "display_ids": [30007],
+      "race": "orc",
+      "sex": "male",
+      "faction": "Ironbark Syndicate",
+      "rank": "quartermaster",
+      "zones": ["Drakmoor"],
+      "role": "quartermaster"
+    },
+    {
+      "entry": 1021,
+      "name": "Quartermistress Edda Slatebridge",
+      "subname": "Saltwind Supply",
+      "display_ids": [30021],
+      "race": "dwarf",
+      "sex": "female",
+      "faction": "Deepforge Compact",
+      "rank": "officer",
+      "zones": ["Saltwind Cove"],
+      "role": "harbor_quartermaster"
+    },
+    {
+      "entry": 1022,
+      "name": "Scout Kaelen Brookstride",
+      "subname": "Marsh Outrider",
+      "display_ids": [30022],
+      "race": "human",
+      "sex": "male",
+      "faction": "Sunreach Watch",
+      "rank": "scout",
+      "zones": ["Drakmoor"],
+      "role": "frontier_scout"
+    }
+  ],
+  "gameobjects": [
+    {
+      "entry": 2001,
+      "name": "Osthaven Harbor Ledger",
+      "zones": ["Saltwind Cove"],
+      "role": "notice_board"
+    }
+  ],
+  "quests": [
+    {
+      "quest_id": 9101,
+      "title": "Shards Along the Kaelthar Ridge",
+      "zone": "Osthaven",
+      "starter_entity_type": "creature",
+      "starter_entity_id": 1001,
+      "ender_entity_type": "creature",
+      "ender_entity_id": 1001,
+      "accept_text": "Stand ready, $N! Sgt. Garrick spotted raiders above Osthaven. Recover x12 |Hitem:9001|h[Sunstone Shard]|h from |cffffd100Kaelthar|r before dusk for 4g 25s 10c."
+    },
+    {
+      "quest_id": 9102,
+      "title": "Cedar for the Watchfires",
+      "zone": "Osthaven",
+      "starter_entity_type": "creature",
+      "starter_entity_id": 1001,
+      "ender_entity_type": "creature",
+      "ender_entity_id": 1001,
+      "accept_text": "Our watchfires along the Veylshade road are running low on dry cedar, $R. Gather x8 resin bundles from the southern timber camp and deliver them to Osthaven before nightfall."
+    },
+    {
+      "quest_id": 9201,
+      "title": "Saltwind Beacon Oil",
+      "zone": "Saltwind Cove",
+      "starter_entity_type": "creature",
+      "starter_entity_id": 1021,
+      "ender_entity_type": "creature",
+      "ender_entity_id": 1021,
+      "accept_text": "Listen closely, $N. The Saltwind Cove beacon sputters every time an eastern squall rolls in from Cinderhollow. Fetch x6 casks of refined lantern oil from the cliffside depot so our night cutters find safe moorings.",
+      "progress_text": "Still waiting on those oil casks, $C? The harbor fog will not wait for either of us.",
+      "complete_text": "Fine hauling! That oil burns bright enough to guide ships past every reef in Saltwind Cove. Take these 3g 15s 0c for your trouble."
+    }
+  ],
+  "gossip": [
+    {
+      "gossip_id": 5021,
+      "entity_type": "creature",
+      "entity_id": 1021,
+      "text": "Every crate leaving Saltwind Cove gets weighed twice and chalked once. Keeps the captains honest."
+    },
+    {
+      "gossip_id": 5022,
+      "entity_type": "creature",
+      "entity_id": 1022,
+      "text": "Keep your boots laced tight in Drakmoor, traveler. The peat swallows careless riders whole."
+    }
+  ],
+  "scripted_texts": [
+    {
+      "script_id": 7001,
+      "entity_type": "creature",
+      "entity_id": 1022,
+      "chat_type": "yell",
+      "text": "Signal flares over the eastern causeway! Hold the bridge until the vanguard arrives!"
+    }
+  ]
+}
