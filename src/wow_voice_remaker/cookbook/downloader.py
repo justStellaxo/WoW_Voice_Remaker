@@ -1,6 +1,6 @@
 """Pure-Python stdlib one-click Hugging Face model provisioner & offline mock server.
 
-Zero third-party dependencies. Downloads pinned model files atomically with
+Zero third-party dependencies. Downloads and stages model files with
 SHA-256 verification, live progress callbacks, cooperative cancellation,
 mandatory upstream license gating, strict path-traversal rejection, and
 automatic SecretStore token redaction.
@@ -15,6 +15,8 @@ import logging
 import os
 import posixpath
 import re
+import shutil
+import tempfile
 import threading
 import time
 import urllib.error
@@ -35,6 +37,7 @@ from wow_voice_remaker.cookbook.model_files import (
     WEIGHT_EXTENSIONS,
     model_directory,
     model_file_path,
+    model_installation_lock,
     require_offline_files,
 )
 from wow_voice_remaker.domain import (
@@ -225,6 +228,53 @@ def _atomic_write_json(target: Path, payload: Mapping[str, Any]) -> Path:
             tmp_path.unlink(missing_ok=True)
         raise RemakerError(f"Failed to write JSON file {target}: {exc}") from exc
     return target
+
+
+def _publish_download(
+    folder: Path,
+    staging: Path,
+    records: Sequence[ProvisionedFileRecord],
+    receipt: Mapping[str, Any],
+) -> None:
+    """Replace verified files together, publishing the receipt last as the commit point."""
+    backups = Path(tempfile.mkdtemp(prefix=".previous-", dir=folder.parent))
+    installed: list[tuple[Path, Path | None]] = []
+    preserve = False
+    try:
+        for record in records:
+            if record.skipped:
+                continue
+            target = model_file_path(folder, record.path)
+            backup = None
+            if target.exists():
+                if not target.is_file():
+                    raise SecurityError("Model file destination is not a regular file")
+                backup = backups / str(len(installed))
+                try:
+                    os.link(target, backup)
+                except OSError:
+                    # Some removable filesystems do not support hard links.
+                    shutil.copy2(target, backup)
+            os.replace(staging / record.path, target)
+            installed.append((target, backup))
+        _atomic_write_json(model_file_path(folder, RECEIPT_NAME), receipt)
+    except BaseException as exc:
+        for target, backup in reversed(installed):
+            try:
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, target)
+            except OSError:
+                preserve = True
+        if preserve:
+            raise RemakerError(
+                f"Model rollback incomplete. Recovery files retained at {backups}"
+            ) from exc
+        raise
+    finally:
+        if not preserve:
+            shutil.rmtree(backups, ignore_errors=True)
 
 
 def save_cookbook_state(project_root: Path | str, state: Mapping[str, Any]) -> Path:
@@ -467,6 +517,7 @@ class HuggingFaceProvisioner:
         revision: str,
         rel_path: str,
         target_path: Path,
+        staging: Path,
         expected_sha256: str | None,
         expected_size: int | None,
         token: str | None,
@@ -550,7 +601,9 @@ class HuggingFaceProvisioner:
                 f"expected {expected_sha256}, got {actual_sha256}"
             )
 
-        os.replace(part_path, target_path)
+        staged = model_file_path(staging, rel_path)
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(part_path, staged)
         return actual_size, actual_sha256
 
     def provision_recipe(
@@ -749,118 +802,124 @@ class HuggingFaceProvisioner:
                 dry_run=True,
             )
 
-        records: list[ProvisionedFileRecord] = []
-        downloaded_files = 0
-        skipped_files = 0
-        bytes_done = 0
-        files_done = 0
+        with (
+            model_installation_lock(target_dir),
+            tempfile.TemporaryDirectory(prefix=".staged-", dir=target_dir.parent) as tmp,
+        ):
+            staging = Path(tmp)
+            records: list[ProvisionedFileRecord] = []
+            downloaded_files = 0
+            skipped_files = 0
+            bytes_done = 0
+            files_done = 0
 
-        for item in repo_files:
-            if cancel_event is not None and cancel_event.is_set():
-                _emit(
-                    str(item["path"]),
-                    files_done,
-                    files_total,
-                    bytes_done,
-                    bytes_total,
-                    "cancelled",
-                )
-                raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
-
-            rel_path = str(item["path"])
-            expected_sha = item["sha256"]
-            target_path = model_file_path(target_dir, rel_path)
-
-            # A local receipt cannot establish that an unhashed upstream file
-            # stayed the same on a moving branch. Refresh those files.
-            if expected_sha is not None and target_path.is_file():
-                current_size = target_path.stat().st_size
-                current_sha = sha256_file(target_path)
-                if current_sha == expected_sha and item["size"] in (None, current_size):
-                    skipped_files += 1
-                    files_done += 1
-                    bytes_done += current_size
-                    records.append(
-                        ProvisionedFileRecord(
-                            path=rel_path,
-                            size=current_size,
-                            sha256=current_sha,
-                            skipped=True,
-                        )
+            for item in repo_files:
+                if cancel_event is not None and cancel_event.is_set():
+                    _emit(
+                        str(item["path"]),
+                        files_done,
+                        files_total,
+                        bytes_done,
+                        bytes_total,
+                        "cancelled",
                     )
-                    _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "skipped")
-                    continue
+                    raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
 
-            _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "downloading")
-            file_bytes_before = bytes_done
+                rel_path = str(item["path"])
+                expected_sha = item["sha256"]
+                target_path = model_file_path(target_dir, rel_path)
 
-            def _on_chunk(
-                chunk_len: int,
-                _rel: str = rel_path,
-                _done: int = files_done,
-            ) -> None:
-                nonlocal bytes_done
-                bytes_done += chunk_len
-                _emit(_rel, _done, files_total, bytes_done, bytes_total, "downloading")
+                # A local receipt cannot establish that an unhashed upstream file
+                # stayed the same on a moving branch. Refresh those files.
+                if expected_sha is not None and target_path.is_file():
+                    current_size = target_path.stat().st_size
+                    current_sha = sha256_file(target_path)
+                    if current_sha == expected_sha and item["size"] in (None, current_size):
+                        skipped_files += 1
+                        files_done += 1
+                        bytes_done += current_size
+                        records.append(
+                            ProvisionedFileRecord(
+                                path=rel_path,
+                                size=current_size,
+                                sha256=current_sha,
+                                skipped=True,
+                            )
+                        )
+                        _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "skipped")
+                        continue
 
-            try:
-                actual_size, actual_sha = self._download_single_file(
-                    recipe=recipe,
-                    revision=resolved_revision,
-                    rel_path=rel_path,
-                    target_path=target_path,
-                    expected_sha256=expected_sha,
-                    expected_size=item["size"],
-                    token=token,
-                    cancel_event=cancel_event,
-                    on_chunk=_on_chunk,
+                _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "downloading")
+                file_bytes_before = bytes_done
+
+                def _on_chunk(
+                    chunk_len: int,
+                    _rel: str = rel_path,
+                    _done: int = files_done,
+                ) -> None:
+                    nonlocal bytes_done
+                    bytes_done += chunk_len
+                    _emit(_rel, _done, files_total, bytes_done, bytes_total, "downloading")
+
+                try:
+                    actual_size, actual_sha = self._download_single_file(
+                        recipe=recipe,
+                        revision=resolved_revision,
+                        rel_path=rel_path,
+                        target_path=target_path,
+                        staging=staging,
+                        expected_sha256=expected_sha,
+                        expected_size=item["size"],
+                        token=token,
+                        cancel_event=cancel_event,
+                        on_chunk=_on_chunk,
+                    )
+                except DownloadCancelledError:
+                    _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "cancelled")
+                    raise
+                except Exception:
+                    _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "failed")
+                    raise
+
+                bytes_done = file_bytes_before + actual_size
+                downloaded_files += 1
+                files_done += 1
+                records.append(
+                    ProvisionedFileRecord(
+                        path=rel_path,
+                        size=actual_size,
+                        sha256=actual_sha,
+                        skipped=False,
+                    )
                 )
-            except DownloadCancelledError:
-                _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "cancelled")
-                raise
-            except Exception:
-                _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "failed")
-                raise
+                _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "verifying")
 
-            bytes_done = file_bytes_before + actual_size
-            downloaded_files += 1
-            files_done += 1
-            records.append(
-                ProvisionedFileRecord(
-                    path=rel_path,
-                    size=actual_size,
-                    sha256=actual_sha,
-                    skipped=False,
-                )
-            )
-            _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "verifying")
-
-        if cancel_event is not None and cancel_event.is_set():
-            raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
-        total_actual_bytes = sum(rec.size for rec in records)
-        require_offline_files(recipe, {rec.path for rec in records if rec.size > 0})
-        receipt_payload = {
-            "schema_version": "1.0",
-            "status": "verified",
-            "recipe_id": recipe.id,
-            "model_identifier": recipe.model_identifier,
-            "revision": resolved_revision,
-            "provisioned_at": utc_now_iso(),
-            "license": {
-                "license_id": recipe.license_id,
-                "license_url": recipe.license_url,
-                "commercial_allowed": recipe.commercial_allowed,
-                "requires_remote_code": recipe.requires_remote_code,
-                "disclosure_requirements": list(recipe.disclosure_requirements),
-                "license_accepted": True,
-                "remote_code_acknowledged": bool(remote_code_acknowledged),
-            },
-            "files": [
-                {"path": rec.path, "size": rec.size, "sha256": rec.sha256} for rec in records
-            ],
-            "total_bytes": total_actual_bytes,
-        }
-        _atomic_write_json(receipt_path, receipt_payload)
+            if cancel_event is not None and cancel_event.is_set():
+                raise DownloadCancelledError(f"Provisioning cancelled for {recipe.id}")
+            total_actual_bytes = sum(rec.size for rec in records)
+            require_offline_files(recipe, {rec.path for rec in records if rec.size > 0})
+            receipt_payload = {
+                "schema_version": "1.0",
+                "status": "verified",
+                "recipe_id": recipe.id,
+                "model_identifier": recipe.model_identifier,
+                "revision": resolved_revision,
+                "provisioned_at": utc_now_iso(),
+                "license": {
+                    "license_id": recipe.license_id,
+                    "license_url": recipe.license_url,
+                    "commercial_allowed": recipe.commercial_allowed,
+                    "requires_remote_code": recipe.requires_remote_code,
+                    "disclosure_requirements": list(recipe.disclosure_requirements),
+                    "license_accepted": True,
+                    "remote_code_acknowledged": bool(remote_code_acknowledged),
+                },
+                "files": [
+                    {"path": rec.path, "size": rec.size, "sha256": rec.sha256} for rec in records
+                ],
+                "total_bytes": total_actual_bytes,
+            }
+            _publish_download(target_dir, staging, records, receipt_payload)
         _emit("", files_done, files_total, total_actual_bytes, total_actual_bytes, "completed")
 
         return ProvisionResult(

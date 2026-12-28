@@ -6,7 +6,7 @@ import math
 import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from wow_voice_remaker.cookbook.model_files import (
     WHISPER_RECIPE_ID,
     has_verified_receipt,
     model_directory,
+    model_installation_lock,
 )
 from wow_voice_remaker.domain import ConfigError, ModelRecipe, WorkerError
 from wow_voice_remaker.recipes.registry import RecipeRegistry
@@ -97,10 +98,13 @@ def worker_spec(provider_id: str) -> LocalWorkerSpec | None:
     return None
 
 
-def _installed_folder(root: Path, recipe: ModelRecipe) -> Path:
+def _installed_folder(root: Path, recipe: ModelRecipe, locks: ExitStack) -> Path:
+    folder = model_directory(root, recipe, recipe.download_revision or "main")
+    if folder.is_dir():
+        locks.enter_context(model_installation_lock(folder, reading=True))
     if not has_verified_receipt(recipe, root):
         raise ConfigError(f"Install and verify {recipe.id} in the model catalog before use")
-    return model_directory(root, recipe, recipe.download_revision or "main")
+    return folder
 
 
 def _worker_command(spec: LocalWorkerSpec) -> list[str]:
@@ -177,13 +181,14 @@ def local_asr_session(
     spec = ASR_WORKER
     recipe = registry.get(spec.recipe_id)
     root = models_root.resolve() if models_root else default_models_root()
-    checkpoint = _installed_folder(root, recipe)
-    command = [*_worker_command(spec), "--checkpoint", str(checkpoint)]
-    with _local_supervisor(
-        spec, recipe, command, kind=GpuWorkloadKind.ASR,
-        required_gb=recipe.vram_estimate_gb, timeout_s=timeout_s,
-    ) as supervisor:
-        yield SubprocessASRProvider(supervisor)
+    with ExitStack() as locks:
+        checkpoint = _installed_folder(root, recipe, locks)
+        command = [*_worker_command(spec), "--checkpoint", str(checkpoint)]
+        with _local_supervisor(
+            spec, recipe, command, kind=GpuWorkloadKind.ASR,
+            required_gb=recipe.vram_estimate_gb, timeout_s=timeout_s,
+        ) as supervisor:
+            yield SubprocessASRProvider(supervisor)
 
 
 @contextmanager
@@ -201,21 +206,23 @@ def local_tts_session(
         raise ConfigError(f"No bundled local worker for {provider_id!r}. Supply a custom worker.")
     recipe = registry.get(spec.recipe_id)
     root = models_root.resolve() if models_root else default_models_root()
-    checkpoint = _installed_folder(root, recipe)
-    command = _worker_command(spec)
-    required_gb = recipe.vram_estimate_gb
-    if spec.recipe_id == "qwen3-tts-1.7b-base":
-        command.extend(["--base-checkpoint", str(checkpoint)])
-        design = registry.get("qwen3-tts-1.7b-voicedesign")
-        if needs_voice_design or has_verified_receipt(design, root):
-            command.extend(["--voicedesign-checkpoint", str(_installed_folder(root, design))])
-            required_gb = max(required_gb, design.vram_estimate_gb)
-    else:
-        command.extend(["--checkpoint", str(checkpoint)])
-    command.extend(["--engine-id", spec.recipe_id, "--model-revision", recipe.model_identifier])
+    with ExitStack() as locks:
+        checkpoint = _installed_folder(root, recipe, locks)
+        command = _worker_command(spec)
+        required_gb = recipe.vram_estimate_gb
+        if spec.recipe_id == "qwen3-tts-1.7b-base":
+            command.extend(["--base-checkpoint", str(checkpoint)])
+            design = registry.get("qwen3-tts-1.7b-voicedesign")
+            if needs_voice_design or has_verified_receipt(design, root):
+                design_folder = _installed_folder(root, design, locks)
+                command.extend(["--voicedesign-checkpoint", str(design_folder)])
+                required_gb = max(required_gb, design.vram_estimate_gb)
+        else:
+            command.extend(["--checkpoint", str(checkpoint)])
+        command.extend(["--engine-id", spec.recipe_id, "--model-revision", recipe.model_identifier])
 
-    with _local_supervisor(
-        spec, recipe, command, kind=GpuWorkloadKind.TTS,
-        required_gb=required_gb, timeout_s=timeout_s,
-    ) as supervisor:
-        yield SubprocessTTSProvider(supervisor)
+        with _local_supervisor(
+            spec, recipe, command, kind=GpuWorkloadKind.TTS,
+            required_gb=required_gb, timeout_s=timeout_s,
+        ) as supervisor:
+            yield SubprocessTTSProvider(supervisor)

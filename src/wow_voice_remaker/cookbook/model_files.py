@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
-from wow_voice_remaker.domain import ModelRecipe, SecurityError, sha256_file, strict_json_loads
+from wow_voice_remaker.domain import (
+    ConfigError,
+    ModelRecipe,
+    SecurityError,
+    sha256_file,
+    sha256_text,
+    strict_json_loads,
+)
 from wow_voice_remaker.security.paths import is_link, portable_name
 
 WEIGHT_EXTENSIONS = frozenset({".safetensors", ".bin", ".gguf", ".onnx"})
@@ -53,6 +64,37 @@ def model_directory(root: Path, recipe: ModelRecipe, revision: str) -> Path:
     ):
         raise SecurityError("Invalid model revision")
     return model_file_path(root, f"{recipe.id}/{quote(revision, safe='')}")
+
+
+@contextmanager
+def model_installation_lock(folder: Path, *, reading: bool = False) -> Iterator[None]:
+    """Keep a model revision stable during use and serialize its installers."""
+    if not reading:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+    lock = model_file_path(folder.parent, f".install-{sha256_text(folder.name.casefold())}.sqlite3")
+    if reading and not lock.exists() and not os.access(folder.parent, os.W_OK):
+        # Older installations may live on a read-only volume without a lock file.
+        yield
+        return
+    try:
+        if reading and lock.exists():
+            db = sqlite3.connect(
+                lock.resolve().as_uri() + "?mode=ro", uri=True, timeout=0, isolation_level=None,
+            )
+        else:
+            db = sqlite3.connect(lock, timeout=0, isolation_level=None)
+    except sqlite3.Error as exc:
+        raise ConfigError("Cannot open model installation lock") from exc
+    with closing(db):
+        try:
+            if reading:
+                db.execute("BEGIN")
+                db.execute("SELECT COUNT(*) FROM sqlite_schema").fetchone()
+            else:
+                db.execute("BEGIN EXCLUSIVE")
+        except sqlite3.Error as exc:
+            raise ConfigError("Cannot lock the model revision. It may be busy.") from exc
+        yield
 
 
 @lru_cache(maxsize=2048)

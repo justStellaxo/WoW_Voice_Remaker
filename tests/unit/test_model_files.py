@@ -4,19 +4,30 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import threading
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.helpers import temp_dir
 from wow_voice_remaker.cookbook.downloader import (
     HF_TOKEN_SECRET_KEY,
+    DownloadCancelledError,
     HuggingFaceProvisioner,
     load_cookbook_state,
     save_cookbook_state,
 )
 from wow_voice_remaker.cookbook.matcher import is_recipe_installed
-from wow_voice_remaker.domain import ProvenanceError, RemakerError, SecurityError, sha256_bytes
+from wow_voice_remaker.cookbook.model_files import model_installation_lock
+from wow_voice_remaker.domain import (
+    ConfigError,
+    ProvenanceError,
+    RemakerError,
+    SecurityError,
+    sha256_bytes,
+)
 from wow_voice_remaker.security.secrets import MemorySecretStore
 
 
@@ -113,6 +124,85 @@ class TestModelFiles(unittest.TestCase):
         self.assertTrue(result.external_runtime_note)
         self.assertFalse(is_recipe_installed(external, self.models))
         self.http.assert_not_called()
+
+    def test_failed_or_cancelled_refresh_keeps_the_whole_model(self) -> None:
+        original = self.payload
+        self.tree.append({"path": "config.json", "size": len(original)})
+        first = self._provision()
+        folder = first.target_dir
+        marker = folder / "local-note.txt"
+        marker.write_text("keep", "utf-8")
+        previous = {p.name: p.read_bytes() for p in folder.iterdir()}
+        self.payload = b"z" * len(original)
+        self.entry["sha256"] = sha256_bytes(b"incomplete")
+        for cancel in (False, True):
+            event = threading.Event()
+            observations = []
+
+            def progress(update, observations=observations, cancel=cancel, event=event):
+                if update.status == "verifying" and update.files_done == 1:
+                    observations.append(is_recipe_installed(self.recipe, self.models))
+                    if cancel:
+                        event.set()
+
+            with self.subTest(cancel=cancel):
+                with self.assertRaises(DownloadCancelledError if cancel else SecurityError):
+                    self._provision(cancel_event=event, progress_callback=progress)
+                self.assertEqual(observations, [True])
+                self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, previous)
+                self.assertTrue(is_recipe_installed(self.recipe, self.models))
+        self.entry["sha256"] = sha256_bytes(self.payload)
+        self._provision()
+        self.assertEqual((folder / "config.json").read_bytes(), self.payload)
+        self.assertEqual((folder / "model.safetensors").read_bytes(), self.payload)
+        self.assertEqual(marker.read_text("utf-8"), "keep")
+        self.assertTrue(is_recipe_installed(self.recipe, self.models))
+
+    def test_receipt_write_failure_restores_every_previous_file(self) -> None:
+        self.tree.append({"path": "config.json", "size": len(self.payload)})
+        folder = self._provision().target_dir
+        old = {p.name: p.read_bytes() for p in folder.iterdir()}
+        self.payload = b"R" * len(self.payload)
+        self.entry["sha256"] = sha256_bytes(self.payload)
+        real_replace = os.replace
+
+        def fail_receipt(src, dst):
+            if Path(dst) == folder / "provision_receipt.json":
+                raise OSError("receipt busy")
+            return real_replace(src, dst)
+
+        with patch("os.replace", side_effect=fail_receipt), self.assertRaisesRegex(
+            (OSError, RemakerError), "receipt busy"
+        ):
+            self._provision()
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, old)
+        self.assertTrue(is_recipe_installed(self.recipe, self.models))
+
+    def test_interleaved_download_cannot_share_partials_or_replace_an_active_model(self) -> None:
+        folder = self._provision().target_dir
+        previous = (folder / "model.safetensors").read_bytes()
+        self.payload = b"v" * len(previous)
+        self.entry["sha256"] = sha256_bytes(self.payload)
+        with model_installation_lock(folder, reading=True):
+            with self.assertRaisesRegex(ConfigError, "busy"):
+                self._provision()
+            self.assertEqual((folder / "model.safetensors").read_bytes(), previous)
+
+        calls = []
+
+        def reenter(update):
+            if update.status == "downloading" and not calls:
+                calls.append(update.current_file)
+                with self.assertRaisesRegex(ConfigError, "busy"):
+                    self._provision()
+                with self.assertRaisesRegex(ConfigError, "busy"):
+                    with model_installation_lock(folder, reading=True):
+                        self.fail("model opened during refresh")
+
+        self._provision(progress_callback=reenter)
+        self.assertEqual(calls, ["model.safetensors"])
+        self.assertEqual((folder / "model.safetensors").read_bytes(), self.payload)
+        self.assertTrue(is_recipe_installed(self.recipe, self.models))
 
     def test_wrong_size_without_remote_digest_keeps_previous_model(self) -> None:
         result = self._provision()

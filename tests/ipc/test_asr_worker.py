@@ -10,7 +10,11 @@ import unittest
 from unittest.mock import patch
 
 from tests.helpers import run_cli_capture, temp_dir
-from wow_voice_remaker.cookbook.model_files import RECEIPT_NAME, WHISPER_FILES
+from wow_voice_remaker.cookbook.model_files import (
+    RECEIPT_NAME,
+    WHISPER_FILES,
+    model_installation_lock,
+)
 from wow_voice_remaker.domain import ConfigError, InsufficientVramError, WorkerError, sha256_file
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.security.secrets import MemorySecretStore
@@ -136,6 +140,9 @@ with _local_model_slot():
 
     def test_isolated_worker_receives_only_audio_and_reuses_one_model(self) -> None:
         with local_asr_session(self.registry) as provider:
+            with self.assertRaisesRegex(ConfigError, "busy"):
+                with model_installation_lock(self.folder):
+                    self.fail("model replacement while recognizer is active")
             self.assertFalse(self.events.exists())
             with self.assertRaises(ValueError):
                 provider.transcribe(self.audio, "enUS", reference_text_hint="The answer")
@@ -150,6 +157,10 @@ with _local_model_slot():
                          ["load", "transcribe en", "transcribe de"])
         self.assertFalse(provider._supervisor.is_running)
         self.assertEqual(provider._supervisor.last_returncode, 0)
+        with model_installation_lock(self.folder):
+            with self.assertRaisesRegex(ConfigError, "busy"):
+                with local_asr_session(self.registry):
+                    self.fail("started an ASR worker during a model refresh")
 
     def test_model_load_and_vram_preflight_happen_in_the_right_order(self) -> None:
         with patch.object(LocalWorkerSpec, "command", return_value=None):

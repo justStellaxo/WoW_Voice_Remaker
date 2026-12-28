@@ -770,3 +770,18 @@ cleanup and explicitly configured substitutions. When no neutral wording is
 available, the script requires review and the variant metadata no longer
 claims a fallback. In a German test project, one static line was approved,
 one player field was flagged, and the coverage report counted that field.
+
+## Multi-file model updates
+
+A refresh could replace the configuration before detecting bad weights.
+Cancellation or a receipt write failure also left the previous receipt out
+of sync. The installer now stages changed files on the destination volume,
+checks the full download and publishes the receipt last. It restores previous
+files on a publication failure. If restoration itself fails, it reports the
+location of the recovery files. Unchanged weights need no second copy.
+
+A revision lock prevents competing installers from appending to the same
+partial file. Bundled speech workers hold read access until shutdown. Tests
+with invented files cover a bad digest on file two, cancellation between
+files, a failed receipt write, a successful replacement and overlapping
+readers and writers. The checks include an active recognition subprocess.
