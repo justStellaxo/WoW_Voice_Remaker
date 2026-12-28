@@ -97,7 +97,7 @@ jobs:
             script: dist:win
             artifact_name: electron-windows
             artifact_path: desktop/dist/*.exe
-          - os: macos-latest
+          - os: macos-15
             script: dist:mac
             artifact_name: electron-macos
             artifact_path: desktop/dist/*.dmg

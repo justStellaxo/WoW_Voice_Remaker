@@ -134,7 +134,7 @@ def package_export_zip(
                 info.external_attr = 0o100644 << 16
                 zf.writestr(info, file_path.read_bytes())
 
-        with tmp_zip.open("rb") as handle:
+        with tmp_zip.open("r+b") as handle:
             os.fsync(handle.fileno())
         os.replace(tmp_zip, out_zip)
         _fsync_dir(out_zip.parent)
