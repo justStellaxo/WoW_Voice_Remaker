@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from tests.helpers import temp_dir
 from wow_voice_remaker.cookbook.downloader import HuggingFaceProvisioner, load_cookbook_state
-from wow_voice_remaker.domain import ConfigError
+from wow_voice_remaker.domain import ConfigError, RemakerError
 from wow_voice_remaker.security.secrets import MemorySecretStore
 from wow_voice_remaker.server.api import StudioAPIServer
 from wow_voice_remaker.services import StudioService
@@ -47,6 +47,32 @@ class TestProjectAPI(unittest.TestCase):
                 "POST", "/api/project/open", {"project_root": str(self.root / name)}
             )
             self.assertEqual(bool(payload["cookbook_state"]), active)
+
+    def test_edit_requires_the_displayed_revision_and_only_saves_a_draft(self) -> None:
+        csv = self.root / "lines.csv"
+        csv.write_text("source,quest,text,id,name\naccept,1,Look for $Z.,2,Guard\n")
+        with StudioService.open(self.root / "first") as svc:
+            svc.apply_corpus("voiceover_csv", csv)
+            svc.prepare_text()
+            row, = svc.list_utterances()
+        endpoint = "/api/utterances/edit"
+        body = {
+            "utterance_id": row["id"], "revision_id": row["latest_revision_id"],
+            "spoken_text": "Look for the bridge.", "approve": True,
+        }
+        for field in ("utterance_id", "revision_id", "spoken_text"):
+            for value in (None, {}, " "):
+                with self.subTest(field=field, value=value), self.assertRaises(ConfigError):
+                    self.server._dispatch("POST", endpoint, {**body, field: value})
+        _, response = self.server._dispatch("POST", endpoint, body)
+        self.assertEqual(response["approval_status"], "draft")
+        with self.assertRaisesRegex(RemakerError, "Script changed"):
+            self.server._dispatch("POST", endpoint, body)
+        with StudioService.open(self.root / "first") as svc:
+            result, = svc.list_utterances()
+            self.assertEqual(result["latest_revision_id"], response["revision_id"])
+            self.assertEqual(result["latest_revision_number"], 2)
+            self.assertEqual(result["source_text"], "Look for $Z.")
 
     def test_install_without_activation_leaves_state_untouched(self) -> None:
         self._finish(self._job(activate=False))

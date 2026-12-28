@@ -32,6 +32,14 @@ install their isolated test dependencies with
 real Python loopback service. They write to temporary workspaces and
 simulate the AddOns folder.
 
+## Correcting a script
+
+In Script Review, choose **Edit** beside a prepared line. The selected
+source stays read-only. Save the new spoken text as a draft, check it
+and choose **Approve this revision**. A stale edit keeps the unsaved
+text visible so you can copy it before reloading. Rebuild the queue,
+master the changed audio and run quality review before exporting.
+
 ## Building Cross-Platform Installers
 
 ```bash

@@ -13,6 +13,8 @@
     reads: new Map(),
     writes: new Set(),
     scriptOffset: 0,
+    scriptRows: new Map(),
+    editing: null,
     draftIds: [],
     activeJobId: null,
     jobPollTimer: null,
@@ -138,6 +140,8 @@
     if (paths || state.activeProject?.project_id !== project?.project_id) {
       state.reads.clear();
       state.scriptOffset = 0;
+      state.scriptRows.clear();
+      closeScriptEditor();
       state.draftIds = [];
       for (const id of ["use-local-glimmer", "allow-partial-export", "allow-warning-qc"]) {
         $(id).checked = false;
@@ -656,6 +660,7 @@
 
   async function refreshUtterances(offset = state.scriptOffset) {
     state.draftIds = [];
+    state.scriptRows.clear();
     $("btn-approve-scripts").disabled = true;
     const tbody = $("utterances-tbody");
     tbody.replaceChildren();
@@ -672,6 +677,11 @@
         tbody.innerHTML = '<tr><td colspan="5" class="muted">No utterances imported yet.</td></tr>';
         return;
       }
+      for (const row of rows) {
+        if (row.latest_revision_id && row.dynamic_var_status !== "excluded_dynamic") {
+          state.scriptRows.set(row.latest_revision_id, row);
+        }
+      }
       state.draftIds = rows.filter((u) =>
         u.latest_revision_id && u.revision_approval_status === "draft" &&
         u.dynamic_var_status !== "excluded_dynamic"
@@ -679,8 +689,11 @@
       $("btn-approve-scripts").disabled = !state.draftIds.length;
       tbody.innerHTML = rows
         .map((u) => {
-          const canReview = u.latest_revision_id && u.revision_approval_status === "needs_review"
-            && u.dynamic_var_status !== "excluded_dynamic";
+          const canEdit = state.scriptRows.has(u.latest_revision_id);
+          const canReview = canEdit && ["draft", "needs_review"].includes(u.revision_approval_status);
+          const edit = canEdit
+            ? `<button class="btn btn-secondary btn-sm" data-edit="${escapeHtml(u.latest_revision_id)}">Edit</button>`
+            : "";
           const button = canReview
             ? `<button class="btn btn-secondary btn-sm" data-review="${escapeHtml(u.latest_revision_id)}">Approve this revision</button>`
             : "";
@@ -690,12 +703,54 @@
             <td><span class="pill pill-muted">${escapeHtml(u.content_type)}</span></td>
             <td>${escapeHtml(u.effective_source_text || u.source_text || "")}</td>
             <td>${escapeHtml(u.latest_spoken_text || "—")}</td>
-            <td><span class="pill pill-blue">${escapeHtml(u.revision_approval_status || "unprepared")}</span>${button}</td>
+            <td><span class="pill pill-blue">${escapeHtml(u.dynamic_var_status === "excluded_dynamic" ? "excluded" : u.revision_approval_status || "unprepared")}</span><div class="button-row">${edit}${button}</div></td>
           </tr>`;
         })
         .join("");
     } catch (err) {
       showToast(`Load utterances failed: ${err.message}`, "error");
+    }
+  }
+
+  function openScriptEditor(id) {
+    const row = state.scriptRows.get(id);
+    if (!row) return;
+    state.editing = row;
+    $("script-source").textContent = row.effective_source_text || row.source_text || "";
+    $("script-text").value = row.latest_spoken_text || "";
+    $("script-edit-error").textContent = "";
+    $("script-editor").showModal();
+  }
+
+  function closeScriptEditor() {
+    state.editing = null;
+    if ($("script-editor").open) $("script-editor").close();
+    $("script-source").textContent = $("script-text").value = $("script-edit-error").textContent = "";
+  }
+
+  async function saveScriptDraft() {
+    const row = state.editing;
+    if (!row) return;
+    const spoken = $("script-text").value.trim();
+    if (!spoken || spoken === row.latest_spoken_text) {
+      $("script-edit-error").textContent = "Enter revised spoken text before saving.";
+      return;
+    }
+    const controls = [$("btn-save-script"), $("btn-cancel-script"), $("script-text")];
+    controls.forEach((c) => { c.disabled = true; });
+    try {
+      const saved = await apiPost("/api/utterances/edit", {
+        utterance_id: row.id, revision_id: row.latest_revision_id, spoken_text: spoken,
+      });
+      closeScriptEditor();
+      showToast(saved.approval_status === "needs_review"
+        ? "Draft saved. Check the remaining placeholders."
+        : "Draft saved for review.", "success");
+      await refreshUtterances();
+    } catch (err) {
+      $("script-edit-error").textContent = err.message;
+    } finally {
+      controls.forEach((c) => { c.disabled = false; });
     }
   }
 
@@ -942,9 +997,18 @@
     $("btn-scripts-next").addEventListener("click", () =>
       refreshUtterances(state.scriptOffset + scriptPageSize));
     $("btn-approve-scripts").addEventListener("click", () => approveScripts(state.draftIds));
+    $("btn-cancel-script").addEventListener("click", closeScriptEditor);
+    $("btn-save-script").addEventListener("click", saveScriptDraft);
+    $("script-editor").addEventListener("cancel", (event) => {
+      event.preventDefault();
+      if (!$("btn-cancel-script").disabled) closeScriptEditor();
+    });
     $("utterances-tbody").addEventListener("click", (event) => {
-      const id = event.target.closest("button[data-review]")?.dataset.review;
-      if (id) approveScripts([id], true);
+      const button = event.target.closest("button");
+      if (!button) return;
+      const { review, edit } = button.dataset;
+      if (edit) openScriptEditor(edit);
+      if (review) approveScripts([review], state.scriptRows.get(review)?.revision_approval_status === "needs_review");
     });
 
     // Queue

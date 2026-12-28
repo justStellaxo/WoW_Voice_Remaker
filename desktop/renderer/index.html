@@ -319,7 +319,7 @@
         <header class="view-header">
           <div>
             <h1>4. Script Preparation &amp; Review</h1>
-            <p class="subtitle">Deterministic 6-stage normalization keeping immutable source text separate from spoken revisions.</p>
+            <p class="subtitle">Preparation approves lines that pass the rules. Glimmer suggestions and edits are saved for review.</p>
           </div>
           <div class="header-actions">
             <label><input id="use-local-glimmer" type="checkbox"> Local Glimmer drafts</label>
@@ -467,6 +467,23 @@
       </section>
     </main>
   </div>
+
+  <dialog id="script-editor" class="modal-card" aria-labelledby="script-editor-title">
+    <div class="modal-header">
+      <h2 id="script-editor-title">Edit spoken revision</h2>
+    </div>
+    <div class="modal-body">
+      <strong>Selected source</strong>
+      <p id="script-source"></p>
+      <label for="script-text">Spoken text</label>
+      <textarea id="script-text" rows="6" autofocus></textarea>
+      <p id="script-edit-error" role="alert"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="btn-cancel-script">Cancel</button>
+      <button class="btn btn-primary" id="btn-save-script">Save draft</button>
+    </div>
+  </dialog>
 
   <!-- MODAL: MANDATORY UPSTREAM LICENSE GATE -->
   <div class="modal-backdrop hidden" id="license-modal" role="dialog" aria-modal="true">

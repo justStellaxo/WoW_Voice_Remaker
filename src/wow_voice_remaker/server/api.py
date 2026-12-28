@@ -667,6 +667,26 @@ class StudioAPIServer:
             )
             return 200, {"ok": True, "utterances": rows, "count": len(rows)}
 
+        if method == "POST" and path == "/api/utterances/edit":
+            for name in ("utterance_id", "revision_id", "spoken_text"):
+                value = body.get(name)
+                if not isinstance(value, str) or not value.strip():
+                    raise ConfigError(f"Field {name!r} must be a non-empty string")
+            revision = self._with_service(
+                lambda svc: svc.update_revision_text(
+                    body["utterance_id"],
+                    body["spoken_text"],
+                    reviewed_by="studio-user",
+                    expected_revision_id=body["revision_id"],
+                    approve=False,
+                )
+            )
+            return 200, {
+                "ok": True,
+                "revision_id": revision["id"],
+                "approval_status": revision["approval_status"],
+            }
+
         if method == "POST" and path == "/api/utterances/approve":
             approved = self._with_service(
                 lambda svc: svc.approve_revisions(

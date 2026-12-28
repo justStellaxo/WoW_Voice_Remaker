@@ -518,6 +518,10 @@ recheck placeholders and compare the displayed source and revision within
 the write transaction. An explicit omission policy stays in effect until
 the next preparation pass. Qt saves a draft and requires a separate
 approval. Unsaved changes can no longer approve the older stored text.
+Electron previously offered only approval for a flagged script. Its
+editor now saves a draft against the displayed revision. The renderer
+test corrects a placeholder through the real loopback service and
+approves the new words before rendering and installing the pack.
 
 The 200-line fixture produced 200 synthetic clips with eight CPU workers,
 real FFmpeg mastering, signal QC and simulated ASR. The export correctly

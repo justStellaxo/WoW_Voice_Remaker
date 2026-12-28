@@ -674,6 +674,7 @@ label {
 
 input[type="text"],
 input[type="password"],
+textarea,
 select {
   width: 100%;
   background: var(--bg-input);
@@ -689,6 +690,7 @@ select {
 }
 
 input:focus,
+textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--gold);
@@ -718,6 +720,32 @@ select:focus {
 }
 
 /* Modals */
+#script-editor {
+  margin: auto;
+  padding: 0;
+  color: var(--text-main);
+}
+
+#script-editor::backdrop {
+  background: rgba(5, 8, 15, 0.78);
+}
+
+#script-text {
+  min-height: 7em;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+#script-source {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--text-muted);
+}
+
+#script-edit-error:empty {
+  display: none;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

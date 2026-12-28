@@ -18,6 +18,9 @@ async function render(t, invoke) {
   });
   const { window } = dom;
   const { document } = window;
+  // jsdom 26 provides dialog elements without the native open/close methods.
+  window.HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close ??= function () { this.open = false; };
   t.after(() => window.close());
   const pending = new Set();
   const calls = [];
@@ -58,7 +61,7 @@ async function render(t, invoke) {
 
 test("package, synthetic render and install via the actual UI and Python API", { timeout: 60000 }, async (t) => {
   const { s, win, temp } = await packagedStudio(t);
-  const { get, click, calls } = await render(t, (name, args) => s.invoke(win, name, args));
+  const { get, click, calls, document, idle } = await render(t, (name, args) => s.invoke(win, name, args));
   assert.ok(get("preset-grid").children.length > 0);
   assert.ok(get("model-catalog-tbody").children.length > 0);
   const csv = path.join(temp, "speech.csv");
@@ -67,7 +70,7 @@ test("package, synthetic render and install via the actual UI and Python API", {
   fs.mkdirSync(addons, { recursive: true });
   fs.writeFileSync(csv, [
     "source,quest,text,display_id,race,sex,name,type,id",
-    "accept,123,The crown is in the castle.,90,human,male,Greg,creature,12",
+    "accept,123,The crown is in the $Z castle.,90,human,male,Greg,creature,12",
     "complete,123,Thank you for your service.,90,human,male,Greg,creature,12",
   ].join("\n"));
   get("init-project-root").value = workspace;
@@ -80,6 +83,22 @@ test("package, synthetic render and install via the actual UI and Python API", {
   await click("btn-prepare-text");
   assert.equal(get("utterances-tbody").children.length, 2);
   assert.match(get("utterances-tbody").textContent, /approved/);
+  const flagged = document.querySelector("button[data-review]").closest("tr");
+  assert.match(flagged.textContent, /needs_review/);
+  flagged.querySelector("button[data-edit]").click();
+  assert.equal(get("script-editor").open, true);
+  assert.match(get("script-source").textContent, /\$Z/);
+  get("script-text").value = "The crown is in the castle.";
+  await click("btn-save-script");
+  assert.equal(get("script-editor").open, false);
+  assert.equal(get("script-text").value, "");
+  const edited = document.querySelector("button[data-review]").closest("tr");
+  assert.match(edited.textContent, /draft/);
+  assert.match(edited.cells[2].textContent, /\$Z/);
+  assert.equal(edited.cells[3].textContent, "The crown is in the castle.");
+  edited.querySelector("button[data-review]").click();
+  await idle();
+  assert.equal(document.querySelector("button[data-review]"), null);
   get("cpu-workers").value = "4";
   await click("btn-build-queue");
   await click("btn-run-queue");
@@ -100,6 +119,43 @@ test("package, synthetic render and install via the actual UI and Python API", {
   const quit = once(s.app, "quit");
   s.app.quit();
   await quit;
+});
+
+test("a stale editor keeps the unsaved text, and cancel clears it", async (t) => {
+  const row = {
+    id: "utt1", latest_revision_id: "r1", revision_approval_status: "needs_review",
+    effective_source_text: "Meet $P.", latest_spoken_text: "Meet $P.",
+  };
+  const { document, get, click, idle, calls } = await render(t, async (_name, req) => {
+    if (req.endpoint === "/api/utterances/edit") {
+      return { ok: false, status: 400, data: { error: "Script changed." } };
+    }
+    if (req.endpoint === "/api/text/prepare") {
+      return { ok: true, data: { result: { prepared_count: 1 } } };
+    }
+    if (req.endpoint.startsWith("/api/utterances?")) {
+      return { ok: true, data: { utterances: [row] } };
+    }
+    return { ok: true, data: {} };
+  });
+  await click("btn-prepare-text");
+  document.querySelector("button[data-edit]").click();
+  get("script-text").value = "   ";
+  get("btn-save-script").click();
+  await idle();
+  assert.equal(calls.filter((r) => r.endpoint === "/api/utterances/edit").length, 0);
+  get("script-text").value = "Meet the captain.";
+  get("btn-save-script").click();
+  await idle();
+  const sent = calls.find((r) => r.endpoint === "/api/utterances/edit");
+  assert.equal(sent.body.utterance_id, "utt1");
+  assert.equal(sent.body.revision_id, "r1");
+  assert.equal(get("script-editor").open, true);
+  assert.match(get("script-edit-error").textContent, /Script changed/);
+  assert.equal(get("script-text").value, "Meet the captain.");
+  get("btn-cancel-script").click();
+  assert.equal(get("script-editor").open, false);
+  assert.equal(get("script-text").value, "");
 });
 
 function fakeApi(custom) {
