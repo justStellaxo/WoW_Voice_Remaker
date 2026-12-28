@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
 import runpy
@@ -10,10 +11,13 @@ import shutil
 import subprocess
 import sys
 import unittest
+import weakref
 import zipfile
 from collections.abc import Callable
+from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -407,6 +411,92 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         self.assertEqual(self._ingest(archive, expected_request=request).skipped_count, 1)
         self.assertFalse(self.db.fetchall("SELECT * FROM artifact"))
         self.assertEqual(len(self.queue.list_jobs(self.project_id, state="pending")), 1)
+
+    def test_interactive_kernel_does_not_receive_a_successful_system_exit(self) -> None:
+        _, archive = self._render_fixture(1)
+        script = self.paths.root / "fixture.py"
+        stream = io.StringIO()
+        with (
+            patch.object(sys, "argv", [str(script), "--output-zip", str(archive)]),
+            redirect_stdout(stream),
+        ):
+            runpy.run_path(str(script), run_name="__main__")
+        self.assertEqual(parse_result_json_marker(stream.getvalue())["status"], "ok")
+
+    def test_real_batch_requires_cuda_before_any_installation_or_model_access(self) -> None:
+        self._render_fixture(1, real_engine=True)
+        main = runpy.run_path(str(self.paths.root / "fixture.py"))["main"]
+        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+        with (
+            patch.dict(sys.modules, {"torch": torch}),
+            patch.dict(main.__globals__, ensure_packages=lambda specs: self.fail("installed")),
+            redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(RuntimeError, "CUDA"),
+        ):
+            main(["--output-zip", str(self.paths.root / "no-gpu.zip")])
+
+    def test_real_qwen_batch_hands_off_to_asr_without_overlapping_models(self) -> None:
+        request, archive = self._render_fixture(1, real_engine=True)
+        script = self.paths.root / "fixture.py"
+        build_single_file_batch_script(replace(request, run_asr_check=True), script)
+        main = runpy.run_path(str(script))["main"]
+        active = weakref.WeakSet()
+        loads = []
+        spoken = request.items[0].text
+
+        class FakeModel:
+            def __init__(self, checkpoint, **settings):
+                if active:
+                    raise AssertionError("Previous model is still active")
+                loads.append((checkpoint, settings))
+                active.add(self)
+
+            def generate_voice_design(self, **kwargs):
+                return [[0.05, -0.05] * 1200], 24000
+
+            def create_voice_clone_prompt(self, **kwargs):
+                if not Path(kwargs["ref_audio"]).is_file() or not kwargs["ref_text"]:
+                    raise AssertionError("Missing voice design")
+                return ["synthetic-prompt"]
+
+            def generate_voice_clone(self, **kwargs):
+                if kwargs["voice_clone_prompt"] != ["synthetic-prompt"]:
+                    raise AssertionError("Missing clone prompt")
+                return [[0.1, -0.1] * 12000], 24000
+
+            def transcribe(self, audio, **kwargs):
+                if not Path(audio).is_file():
+                    raise AssertionError("Missing clip for ASR")
+                return [SimpleNamespace(text=spoken, avg_logprob=-0.1)], None
+
+        modules = {
+            "torch": SimpleNamespace(
+                bfloat16="bfloat16", cuda=SimpleNamespace(is_available=lambda: True)
+            ),
+            "qwen_tts": SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=FakeModel)),
+            "faster_whisper": SimpleNamespace(WhisperModel=FakeModel),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.dict(main.__globals__, ensure_packages=lambda specs: None,
+                       query_nvidia_smi=lambda: ("test", 700, 12000)),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main(["--output-zip", str(archive)]), 0)
+        self.assertFalse(active)
+        self.assertEqual([x[0] for x in loads], [
+            "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+            "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            request.asr_model,
+        ])
+        self.assertEqual(loads[0][1]["device_map"], "cuda:0")
+        self.assertEqual(loads[2][1]["device"], "cuda")
+        with zipfile.ZipFile(archive) as result:
+            payload = json.loads(result.read("result.json"))
+        self.assertEqual(payload["results"][0]["asr_check"]["text"], spoken)
+        self.assertEqual(payload["telemetry"]["vram_before_asr_mb"], 700)
+        self.assertEqual(payload["telemetry"]["vram_after_cleanup_mb"], 700)
+        self.assertFalse(payload["dry_run"])
 
     def test_time_and_item_limits_stop_before_synthesis(self) -> None:
         req, _ = self._render_fixture(1)

@@ -738,6 +738,17 @@ def map_qwen_lang(locale: str) -> str:
 
 __MING_RUNTIME__
 
+def require_cuda() -> Any:
+    """Only an explicitly selected synthetic run may execute on the CPU."""
+    try:
+        import torch
+    except ImportError as exc:
+        raise RuntimeError("The GPU batch runner requires PyTorch with CUDA") from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA unavailable. Use --dry-run-synthetic for CPU verification.")
+    return torch
+
+
 def ensure_packages(specs: list[tuple[str, str]]) -> None:
     missing: list[str] = []
     for mod_name, pip_pkg in specs:
@@ -921,13 +932,15 @@ def run_optional_asr_check(
             entry["asr_check"] = {"skipped_dry_run": True}
         return
 
+    require_cuda()
     ensure_packages([("faster_whisper", "faster-whisper")])
-    import torch  # type: ignore[import-not-found]
     from faster_whisper import WhisperModel  # type: ignore[import-not-found]
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    compute_type = "float16" if device == "cuda" else "int8"
-    model = WhisperModel(asr_model_id, device=device, compute_type=compute_type)
+    if time.monotonic() >= deadline:
+        for entry in results:
+            entry["asr_check"] = {"skipped_budget": True}
+        return
+    model = WhisperModel(asr_model_id, device="cuda", compute_type="float16")
     try:
         for entry in results:
             if time.monotonic() >= deadline:
@@ -1126,6 +1139,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ref_clips: dict[str, tuple[Path, str]] = {}
 
+        if total_work and not dry_run and _can_continue(0):
+            heartbeat.emit("cuda_preflight")
+            torch = require_cuda()
+            device_label = "cuda:0"
+
         if not total_work or not _can_continue(0):
             pass
         elif dry_run:
@@ -1195,20 +1213,15 @@ def main(argv: list[str] | None = None) -> int:
                     heartbeat.emit("synthesis_progress")
 
         elif engine_id == "qwen3-tts-1.7b":
-            ensure_packages([("torch", "torch"), ("soundfile", "soundfile"),
-                             ("qwen_tts", "qwen-tts")])
-            import torch  # type: ignore[import-not-found]
+            ensure_packages([("soundfile", "soundfile"), ("qwen_tts", "qwen-tts")])
             from qwen_tts import Qwen3TTSModel  # type: ignore[import-not-found]
 
-            device_label = "cuda:0" if torch.cuda.is_available() else "cpu"
-            torch_dtype = torch.bfloat16 if device_label.startswith("cuda") else torch.float32
-
-            if voice_designs:
+            if voice_designs and _can_continue(0):
                 heartbeat.emit("model_load:qwen3-voicedesign")
                 design_model = Qwen3TTSModel.from_pretrained(
                     "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
                     device_map=device_label,
-                    dtype=torch_dtype,
+                    dtype=torch.bfloat16,
                 )
                 try:
                     _record_vram()
@@ -1250,7 +1263,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_model = Qwen3TTSModel.from_pretrained(
                     "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
                     device_map=device_label,
-                    dtype=torch_dtype,
+                    dtype=torch.bfloat16,
                 )
                 clone_prompts: dict[str, Any] = {}
                 try:
@@ -1330,12 +1343,9 @@ def main(argv: list[str] | None = None) -> int:
                     cleanup_gpu_memory()
 
         elif engine_id == "voxcpm2":
-            ensure_packages([("torch", "torch"), ("soundfile", "soundfile"),
-                             ("voxcpm", "voxcpm")])
-            import torch  # type: ignore[import-not-found]
+            ensure_packages([("soundfile", "soundfile"), ("voxcpm", "voxcpm")])
             from voxcpm import VoxCPM  # type: ignore[import-not-found]
 
-            device_label = "cuda:0" if torch.cuda.is_available() else "cpu"
             model_revision = "openbmb/VoxCPM2"
             heartbeat.emit("model_load:voxcpm2")
             model = VoxCPM.from_pretrained(
@@ -1423,9 +1433,6 @@ def main(argv: list[str] | None = None) -> int:
         elif engine_id in ("ming-3.0-tts-0.5b", "ming-3.0-tts-tiny"):
             # The two official reference runtimes have incompatible pinned
             # dependencies. Use the selected pre-provisioned runtime only.
-            import torch
-
-            device_label = "cuda:0" if torch.cuda.is_available() else "cpu"
             heartbeat.emit(f"model_load:{engine_id}")
             model = MingRuntime(
                 model_revision, device=device_label, tiny=engine_id == "ming-3.0-tts-tiny"
@@ -1511,7 +1518,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             raise ValueError(f"Unsupported engine_id in batch runner: {engine_id!r}")
 
+        vram_before_asr_mb = None
         if run_asr and results:
+            if not dry_run:
+                vram_before_asr_mb = query_nvidia_smi()[1]
             if time.monotonic() >= deadline:
                 for entry in results:
                     entry["asr_check"] = {"skipped_budget": True}
@@ -1544,6 +1554,8 @@ def main(argv: list[str] | None = None) -> int:
         telemetry = {
             "duration_s": duration_s,
             "gpu_name": gpu_name,
+            "vram_at_start_mb": int(vram_start),
+            "vram_before_asr_mb": vram_before_asr_mb,
             "vram_peak_mb": int(vram_peak_mb),
             "vram_after_cleanup_mb": int(vram_after_cleanup_mb),
             "completed_count": len(results),
@@ -1600,7 +1612,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exit_code = main()
+    if exit_code:
+        sys.exit(exit_code)
 '''
 
 

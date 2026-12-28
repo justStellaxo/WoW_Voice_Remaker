@@ -593,3 +593,13 @@ omitted fields from malformed selections and checks limits before work
 begins. The loopback tests also verify that duplicate fields and
 non-finite numbers leave the project unchanged. Installation now
 honors the caller's package size limit.
+
+## Standalone inference in a notebook kernel
+
+The runner attempted to install packages even on a CPU-only machine,
+then silently selected CPU for a real GPU job. Real batches now require
+CUDA-enabled PyTorch up front. Use `--dry-run-synthetic` for a local
+verification. A successful script returns normally to the host kernel.
+An isolated test runs the generated Qwen design, clone and transcription
+branches with stand-ins, verifies the previous model has been released
+at each handoff and checks the new pre-ASR memory reading.

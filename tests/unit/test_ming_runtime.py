@@ -127,12 +127,16 @@ class TestMingRuntime(unittest.TestCase):
                 output = directory / (variant + ".zip")
                 main = runpy.run_path(str(script))["main"]
                 stdout = io.StringIO()
-                with contextlib.redirect_stdout(stdout):
+                with (
+                    contextlib.redirect_stdout(stdout),
+                    patch.object(sys.modules["torch"].cuda, "is_available", return_value=True),
+                ):
                     result = main(["--output-zip", str(output)])
                 self.assertEqual(result, 0)
                 self.assertEqual(parse_result_json_marker(stdout.getvalue())["status"], "ok")
                 with zipfile.ZipFile(output) as zf:
                     doc = json.loads(zf.read("result.json"))
+                    self.assertEqual(doc["device"], "cuda:0")
                     self.assertEqual(doc["model_revision"], request.model_revision)
                     self.assertEqual(doc["results"][0]["sample_rate_hz"], 44100)
                     self.assertTrue(zf.read("audio/job.wav").startswith(b"RIFF"))
