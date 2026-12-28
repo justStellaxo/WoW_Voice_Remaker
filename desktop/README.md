@@ -4,7 +4,7 @@ Sleek, local-first desktop frontend for **WOW Voice Remaker**, pairing an **Odys
 
 ## Architecture
 
-- **Electron Main Process (`main.js`)**: Spawns the pure-Python stdlib loopback API server (`python3 -m wow_voice_remaker.server.api --host 127.0.0.1 --port 0`), reads its deterministic JSON bootstrap line (`{status, host, port, token}`), and proxies all renderer calls over IPC using `Authorization: Bearer <token>`.
+- **Electron Main Process (`main.js`)**: Spawns the pure-Python stdlib loopback API server (`python3 -P -m wow_voice_remaker.server.api --host 127.0.0.1 --port 0`), reads its deterministic JSON bootstrap line (`{status, host, port, token}`), and proxies all renderer calls over IPC using `Authorization: Bearer <token>`.
 - **Isolated Renderer (`renderer/`)**: Runs with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`, communicating solely through the typed `window.wvrApi` bridge exposed by `preload.js`.
 - **Backend Facade (`wow_voice_remaker.server.api`)**: Wraps `StudioService`, hardware-aware cookbook matching (`cookbook/matcher.py`), and the atomic SHA-256 verified Hugging Face provisioner (`cookbook/downloader.py`).
 
@@ -21,6 +21,11 @@ cd desktop
 npm install
 npm start
 ```
+
+From the repository root, `node --test tests/desktop/main.test.cjs` checks
+the main process without installing Electron. It exercises lifecycle events
+with simulated windows and starts a real Python service in a temporary
+directory matching the packaged layout.
 
 ## Building Cross-Platform Installers
 
@@ -39,4 +44,4 @@ Installers are written to `desktop/dist/`. The release workflow verifies matchin
 - **Loopback-Only API**: Server binds strictly to `127.0.0.1` and requires a random per-session Bearer token on every endpoint except `/api/health`.
 - **Safe External Links**: `shell:openExternal` strictly permits `https://` URLs only.
 - **No Weights in Git**: Recipes contain reviewed metadata only. Every one-click Hugging Face download requires explicit upstream license (and, where applicable, remote-code) confirmation.
-- **Secure HF Token Storage**: Optional Hugging Face access tokens are saved to the OS keyring / environment `SecretStore`, never written to `project.json`, SQLite, or Git, and automatically redacted from logs.
+- **Secure HF Token Storage**: The studio uses the OS keyring when available. Otherwise new tokens stay in memory until the backend exits. Inherited environment settings remain unchanged.

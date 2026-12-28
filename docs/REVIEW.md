@@ -299,3 +299,19 @@ the configured local Glimmer client. The CLI, local API and real offscreen
 Qt tests use an ephemeral loopback server and check the request, review
 gate, fallback counts and handling of an unavailable model. An unavailable
 service receives one request per run. No model or cloud job is started.
+
+## Desktop startup and shutdown
+
+All eight new main-process regression cases failed on the original code.
+Rapid activation could launch two Python processes. Closing and reopening
+on macOS left the app with stale connection state. A sent signal counted
+as a finished shutdown, so even a hung child escaped forced termination.
+
+The main process now tracks the child throughout startup, waits for exit
+before reusing its slot and checks the ready address and port. Only the
+Studio window's top frame may invoke the bridge. Truncated and malformed
+API replies fail the operation. Loading the server package no longer imports
+the CLI module twice. A ninth test starts a real Python process with
+warnings treated as errors, checks authenticated catalog loading using the
+packaged directory layout, and observes a clean shutdown. The window and OS
+events are simulated. Native app tests still need platform runners.

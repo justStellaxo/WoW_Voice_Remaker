@@ -6,12 +6,18 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 
+const { pathToFileURL } = require("node:url");
+
 const BACKEND_BOOT_TIMEOUT_MS = 15000;
+const BACKEND_STOP_TIMEOUT_MS = 3000;
+const STUDIO_PAGE = path.join(__dirname, "renderer", "index.html");
+const STUDIO_URL = pathToFileURL(STUDIO_PAGE).href;
 
 let mainWindow = null;
-let backendProcess = null;
+let backend = null;
 let backendConnection = null;
-let isShuttingDown = false;
+let opening = null;
+let quitting = false;
 
 function resolveBackendPaths() {
   if (app.isPackaged) {
@@ -50,6 +56,7 @@ function trySpawnBackend(candidate, backendPaths) {
   return new Promise((resolve, reject) => {
     const args = [
       ...candidate.prefixArgs,
+      "-P",
       "-m",
       "wow_voice_remaker.server.api",
       "--host",
@@ -77,76 +84,88 @@ function trySpawnBackend(candidate, backendPaths) {
     });
 
     let stdoutBuffer = "";
-    let stderrBuffer = "";
     let settled = false;
+    let bootTimer;
+    let forceTimer;
+    let finish;
+    const exited = new Promise((done) => { finish = done; });
+    const instance = {
+      stopping: false,
+      exited,
+      stop() {
+        if (instance.stopping || backend !== instance) return exited;
+        instance.stopping = true;
+        backendConnection = null;
+        clearTimeout(bootTimer);
+        // ChildProcess.killed only means a signal was sent, not that Python exited.
+        forceTimer = setTimeout(() => {
+          if (backend === instance) child.kill("SIGKILL");
+        }, BACKEND_STOP_TIMEOUT_MS);
+        child.kill("SIGTERM");
+        return exited;
+      },
+    };
+    backend = instance;
 
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        child.kill();
-        reject(new Error(`Timed out waiting for Python API bootstrap (${candidate.command})`));
+    function fail(message) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(bootTimer);
+      reject(new Error(message));
+    }
+
+    function onExit(code, signal) {
+      clearTimeout(forceTimer);
+      if (backend === instance) {
+        backend = null;
+        backendConnection = null;
       }
+      fail(`Python API exited early (code=${code}, signal=${signal})`);
+      finish();
+    }
+
+    bootTimer = setTimeout(() => {
+      fail(`Timed out waiting for Python API bootstrap (${candidate.command})`);
+      instance.stop();
     }, BACKEND_BOOT_TIMEOUT_MS);
 
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
-      if (settled) {
-        return;
-      }
+      if (settled || instance.stopping) return;
       stdoutBuffer += chunk;
       const lines = stdoutBuffer.split(/\r?\n/);
-      stdoutBuffer = lines.pop() || "";
+      stdoutBuffer = (lines.pop() || "").slice(-65536);
       for (const rawLine of lines) {
         const line = rawLine.trim();
-        if (!line.startsWith("{")) {
+        if (!line.startsWith("{")) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(line);
+        } catch (_err) {
           continue;
         }
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed && parsed.status === "ready" && parsed.port && parsed.token) {
-            settled = true;
-            clearTimeout(timer);
-            resolve({
-              process: child,
-              host: parsed.host || "127.0.0.1",
-              port: Number(parsed.port),
-              token: String(parsed.token),
-            });
-            return;
-          }
-        } catch (_err) {
-          // Ignore non-JSON preamble lines
+        if (
+          parsed.status === "ready" && parsed.host === "127.0.0.1" &&
+          Number.isInteger(parsed.port) && parsed.port > 0 && parsed.port <= 65535 &&
+          typeof parsed.token === "string" && /^[A-Za-z0-9_-]+$/.test(parsed.token)
+        ) {
+          settled = true;
+          clearTimeout(bootTimer);
+          backendConnection = { host: parsed.host, port: parsed.port, token: parsed.token };
+          resolve();
+          return;
         }
       }
     });
 
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => {
-      stderrBuffer = (stderrBuffer + chunk).slice(-4000);
-    });
-
+    // Drain diagnostics, but never forward process output or session tokens to the renderer.
+    child.stderr.resume();
     child.on("error", (err) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      }
+      fail(`Python API process error (${err.code || "unknown"})`);
     });
-
-    child.on("exit", (code, signal) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(
-          new Error(
-            `Python API exited early (code=${code}, signal=${signal}): ${stderrBuffer.trim()}`
-          )
-        );
-      } else if (!isShuttingDown) {
-        backendProcess = null;
-        backendConnection = null;
-      }
-    });
+    child.once("exit", onExit);
+    // Failed spawns emit error and close without an exit event.
+    child.once("close", onExit);
   });
 }
 
@@ -155,53 +174,21 @@ async function startBackend() {
   if (!fs.existsSync(backendPaths.srcDir)) {
     throw new Error(`Bundled Python backend not found at ${backendPaths.srcDir}`);
   }
-
-  const candidates = getPythonCandidates();
   const errors = [];
-  for (const candidate of candidates) {
+  for (const candidate of getPythonCandidates()) {
+    if (quitting) return;
     try {
-      const booted = await trySpawnBackend(candidate, backendPaths);
-      backendProcess = booted.process;
-      backendConnection = {
-        host: booted.host,
-        port: booted.port,
-        token: booted.token,
-      };
-      return backendConnection;
+      await trySpawnBackend(candidate, backendPaths);
+      if (backendConnection) return;
+      throw new Error("Python API stopped during startup");
     } catch (err) {
       errors.push(`${candidate.command}: ${err.message}`);
+      if (backend) await backend.stop();
     }
   }
   throw new Error(
     `Failed to launch Python 3.11+ backend. Ensure Python 3.11+ is installed.\n${errors.join("\n")}`
   );
-}
-
-function stopBackend() {
-  isShuttingDown = true;
-  if (!backendProcess) {
-    return;
-  }
-  const proc = backendProcess;
-  backendProcess = null;
-  backendConnection = null;
-
-  try {
-    proc.kill("SIGTERM");
-  } catch (_err) {
-    // Process may already have exited
-  }
-
-  const forceKillTimer = setTimeout(() => {
-    try {
-      if (!proc.killed) {
-        proc.kill("SIGKILL");
-      }
-    } catch (_err) {
-      // Ignore cleanup errors
-    }
-  }, 2000);
-  forceKillTimer.unref();
 }
 
 function callBackendApi({ method = "GET", endpoint = "/api/health", body = null }) {
@@ -247,18 +234,24 @@ function callBackendApi({ method = "GET", endpoint = "/api/health", body = null 
       },
       (res) => {
         const chunks = [];
+        res.on("aborted", () => reject(new Error("Local studio response was interrupted.")));
+        res.on("error", () => reject(new Error("Local studio response failed.")));
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () => {
           const text = Buffer.concat(chunks).toString("utf8");
           let parsed = null;
           try {
-            parsed = text ? JSON.parse(text) : {};
+            parsed = JSON.parse(text);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error();
+            }
           } catch (_err) {
-            parsed = { ok: false, error: text || "Invalid JSON response from backend" };
+            reject(new Error("Invalid JSON response from backend."));
+            return;
           }
           resolve({
             status: res.statusCode || 500,
-            ok: (res.statusCode || 500) >= 200 && (res.statusCode || 500) < 300,
+            ok: res.statusCode >= 200 && res.statusCode < 300 && parsed.ok !== false,
             data: parsed,
           });
         });
@@ -282,18 +275,31 @@ function isSafeHttpsUrl(rawUrl) {
   }
   try {
     const parsed = new URL(rawUrl.trim());
-    return parsed.protocol === "https:";
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
   } catch (_err) {
     return false;
   }
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle("api:request", async (_event, params) => {
+  function handle(channel, handler) {
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (
+        !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        event.senderFrame.url !== STUDIO_URL
+      ) {
+        throw new Error("Only the Studio window may use this operation.");
+      }
+      return handler(event, ...args);
+    });
+  }
+
+  handle("api:request", async (_event, params) => {
     return callBackendApi(params || {});
   });
 
-  ipcMain.handle("dialog:pickDirectory", async (_event, options = {}) => {
+  handle("dialog:pickDirectory", async (_event, options = {}) => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: options.title || "Select Folder",
       defaultPath: options.defaultPath || undefined,
@@ -305,7 +311,7 @@ function registerIpcHandlers() {
     return result.filePaths[0];
   });
 
-  ipcMain.handle("dialog:pickFile", async (_event, options = {}) => {
+  handle("dialog:pickFile", async (_event, options = {}) => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: options.title || "Select File",
       defaultPath: options.defaultPath || undefined,
@@ -318,7 +324,7 @@ function registerIpcHandlers() {
     return result.filePaths[0];
   });
 
-  ipcMain.handle("shell:openExternal", async (_event, rawUrl) => {
+  handle("shell:openExternal", async (_event, rawUrl) => {
     if (!isSafeHttpsUrl(rawUrl)) {
       throw new Error("Blocked external URL: only https:// links are permitted.");
     }
@@ -326,7 +332,7 @@ function registerIpcHandlers() {
     return true;
   });
 
-  ipcMain.handle("app:getInfo", async () => {
+  handle("app:getInfo", async () => {
     return {
       version: app.getVersion(),
       platform: process.platform,
@@ -360,7 +366,7 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("file://")) {
+    if (url !== STUDIO_URL) {
       event.preventDefault();
       if (isSafeHttpsUrl(url)) {
         shell.openExternal(url);
@@ -368,39 +374,47 @@ function createMainWindow() {
     }
   });
 
-  mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+  mainWindow.loadFile(STUDIO_PAGE);
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
 }
 
-app.whenReady().then(async () => {
+function openStudio() {
+  if (quitting || mainWindow || opening) return;
+  opening = (async () => {
+    if (backend?.stopping) await backend.exited;
+    if (!backendConnection) await startBackend();
+    if (!quitting && !mainWindow) createMainWindow();
+  })().catch((err) => {
+    if (!quitting) {
+      dialog.showErrorBox("WOW Voice Remaker — Backend Startup Error", err.message);
+      app.quit();
+    }
+  }).finally(() => { opening = null; });
+}
+
+app.whenReady().then(() => {
   registerIpcHandlers();
-  try {
-    await startBackend();
-    createMainWindow();
-  } catch (err) {
-    dialog.showErrorBox("WOW Voice Remaker — Backend Startup Error", err.message);
-    app.quit();
-  }
+  openStudio();
 });
 
-app.on("before-quit", () => {
-  stopBackend();
+app.on("before-quit", (event) => {
+  if (backend) {
+    event.preventDefault();
+    if (!quitting) backend.stop().then(() => app.quit());
+  }
+  quitting = true;
 });
 
 app.on("window-all-closed", () => {
-  stopBackend();
-  if (process.platform !== "darwin") {
+  if (process.platform === "darwin") {
+    backend?.stop();
+  } else {
     app.quit();
   }
 });
 
-app.on("activate", async () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    if (!backendConnection) {
-      await startBackend();
-    }
-    createMainWindow();
-  }
+app.on("activate", () => {
+  if (app.isReady()) openStudio();
 });
