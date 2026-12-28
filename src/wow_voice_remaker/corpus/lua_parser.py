@@ -7,11 +7,12 @@ Designed for untrusted QuestieDB supplements and WoW SavedVariables files.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wow_voice_remaker.domain import RemakerError
+from wow_voice_remaker.domain import RemakerError, sha256_bytes
 
 _LUA_RESERVED_KEYWORDS: frozenset[str] = frozenset(
     {
@@ -194,12 +195,20 @@ class _LuaTokenizer:
     def _read_quoted_string(self) -> _Token:
         start_line, start_col = self._line, self._col
         quote = self._advance()
-        chars: list[str] = []
+        # Decimal and hexadecimal escapes encode individual bytes. Adjacent
+        # escapes can form a single UTF-8 character.
+        chars = bytearray()
 
         while self._pos < self._len:
             ch = self._advance()
             if ch == quote:
-                return _Token("STRING", "".join(chars), start_line, start_col)
+                try:
+                    value = chars.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise LuaParseError(
+                        "String escapes do not form valid UTF-8", line=start_line, column=start_col
+                    ) from exc
+                return _Token("STRING", value, start_line, start_col)
             if ch in ("\n", "\r"):
                 raise LuaParseError(
                     "Unescaped newline in quoted string",
@@ -207,7 +216,7 @@ class _LuaTokenizer:
                     column=start_col,
                 )
             if ch != "\\":
-                chars.append(ch)
+                chars.extend(ch.encode("utf-8"))
                 continue
 
             if self._pos >= self._len:
@@ -219,13 +228,13 @@ class _LuaTokenizer:
 
             esc = self._advance()
             if esc in _SIMPLE_ESCAPES:
-                chars.append(_SIMPLE_ESCAPES[esc])
+                chars.extend(_SIMPLE_ESCAPES[esc].encode("ascii"))
             elif esc == "\n":
-                chars.append("\n")
+                chars.extend(b"\n")
             elif esc == "\r":
                 if self._peek() == "\n":
                     self._advance()
-                chars.append("\n")
+                chars.extend(b"\n")
             elif esc == "z":
                 while self._pos < self._len and self._peek() in " \t\r\n\f\v":
                     self._advance()
@@ -237,7 +246,7 @@ class _LuaTokenizer:
                     and all(c in "0123456789abcdefABCDEF" for c in (h1, h2))
                 ):
                     self._advance(2)
-                    chars.append(chr(int(h1 + h2, 16)))
+                    chars.append(int(h1 + h2, 16))
                 else:
                     raise LuaParseError(
                         "Invalid hexadecimal escape sequence",
@@ -252,7 +261,8 @@ class _LuaTokenizer:
                         column=self._col,
                     )
                 self._advance()
-                hex_digits: list[str] = []
+                codepoint = 0
+                digit_start = self._pos
                 while self._pos < self._len and self._peek() != "}":
                     d = self._advance()
                     if d not in "0123456789abcdefABCDEF":
@@ -261,26 +271,29 @@ class _LuaTokenizer:
                             line=self._line,
                             column=self._col,
                         )
-                    hex_digits.append(d)
-                if self._peek() != "}" or not hex_digits:
+                    codepoint = codepoint * 16 + int(d, 16)
+                    if codepoint > 0x10FFFF:
+                        raise LuaParseError(
+                            "Unicode escape out of range", line=self._line, column=self._col
+                        )
+                if self._peek() != "}" or self._pos == digit_start:
                     raise LuaParseError(
                         "Unterminated or empty \\u{...} escape",
                         line=self._line,
                         column=self._col,
                     )
                 self._advance()
-                codepoint = int("".join(hex_digits), 16)
-                if codepoint > 0x10FFFF:
+                if 0xD800 <= codepoint <= 0xDFFF:
                     raise LuaParseError(
-                        f"Unicode escape out of range: 0x{codepoint:X}",
+                        "Unicode escape cannot encode a surrogate",
                         line=self._line,
                         column=self._col,
                     )
-                chars.append(chr(codepoint))
-            elif esc.isdigit():
+                chars.extend(chr(codepoint).encode("utf-8"))
+            elif "0" <= esc <= "9":
                 digits = [esc]
                 for _ in range(2):
-                    if self._peek().isdigit():
+                    if "0" <= self._peek() <= "9":
                         digits.append(self._advance())
                     else:
                         break
@@ -291,7 +304,7 @@ class _LuaTokenizer:
                         line=self._line,
                         column=self._col,
                     )
-                chars.append(chr(byte_val))
+                chars.append(byte_val)
             else:
                 raise LuaParseError(
                     f"Unsupported escape sequence '\\{esc}'",
@@ -312,7 +325,7 @@ class _LuaTokenizer:
         if self._peek() == "0" and self._peek(1) in ("x", "X"):
             self._advance(2)
             hex_start = self._pos
-            while self._peek() in "0123456789abcdefABCDEF":
+            while self._pos < self._len and self._peek() in "0123456789abcdefABCDEF":
                 self._advance()
             if self._pos == hex_start:
                 raise LuaParseError(
@@ -320,8 +333,8 @@ class _LuaTokenizer:
                     line=start_line,
                     column=start_col,
                 )
-            raw = self._src[start_pos : self._pos]
-            return _Token("NUMBER", int(raw, 16), start_line, start_col)
+            raw = self._src[hex_start : self._pos]
+            return self._number_token(raw, start_line, start_col, base=16)
 
         is_float = False
         while self._peek().isdigit():
@@ -353,15 +366,19 @@ class _LuaTokenizer:
                 line=start_line,
                 column=start_col,
             )
+        return self._number_token(raw, start_line, start_col, base=None if is_float else 10)
+
+    @staticmethod
+    def _number_token(raw: str, line: int, column: int, *, base: int | None) -> _Token:
         try:
-            value: int | float = float(raw) if is_float else int(raw, 10)
-        except ValueError as exc:
+            value = float(raw) if base is None else int(raw, base)
+            if not math.isfinite(value):
+                raise ValueError("nonfinite")
+        except (ValueError, OverflowError) as exc:
             raise LuaParseError(
-                f"Invalid number literal {raw!r}",
-                line=start_line,
-                column=start_col,
+                "Invalid or out-of-range number literal", line=line, column=column,
             ) from exc
-        return _Token("NUMBER", value, start_line, start_col)
+        return _Token("NUMBER", value, line, column)
 
     def _read_ident(self) -> _Token:
         start_line, start_col = self._line, self._col
@@ -577,8 +594,8 @@ class _LuaParser:
             )
 
         try:
-            explicit_entries: dict[Any, Any] = {}
-            array_entries: list[Any] = []
+            entries: dict[Any, Any] = {}
+            boolean_entries: dict[bool, Any] = {}
             has_explicit_key = False
             next_array_index = 1
 
@@ -609,9 +626,6 @@ class _LuaParser:
                     key = self._parse_table_key()
                     self._consume("PUNCT", "]")
                     self._consume("PUNCT", "=")
-                    val = self._parse_value()
-                    if val is not None:
-                        explicit_entries[key] = val
                 elif (
                     tok.kind == "IDENT"
                     and self._peek(1).kind == "PUNCT"
@@ -624,20 +638,18 @@ class _LuaParser:
                             column=tok.column,
                         )
                     has_explicit_key = True
-                    key_name = str(self._consume("IDENT").value)
+                    key = str(self._consume("IDENT").value)
                     self._consume("PUNCT", "=")
-                    val = self._parse_value()
-                    if val is not None:
-                        explicit_entries[key_name] = val
                 else:
-                    val = self._parse_value()
-                    if has_explicit_key:
-                        if val is not None:
-                            explicit_entries[next_array_index] = val
-                        next_array_index += 1
-                    else:
-                        array_entries.append(val)
-                        next_array_index += 1
+                    key = next_array_index
+                    next_array_index += 1
+
+                val = self._parse_value()
+                target = boolean_entries if isinstance(key, bool) else entries
+                if val is None:
+                    target.pop(key, None)
+                else:
+                    target[key] = val
 
                 sep = self._current()
                 if sep.kind == "PUNCT" and sep.value in (",", ";"):
@@ -652,31 +664,32 @@ class _LuaParser:
                     )
 
             if not has_explicit_key:
-                if not array_entries:
+                if next_array_index == 1:
                     return {}
-                return array_entries
-
-            if array_entries:
-                merged: dict[Any, Any] = {}
-                for idx, item in enumerate(array_entries, start=1):
-                    if item is not None:
-                        merged[idx] = item
-                merged.update(explicit_entries)
-                return merged
-            return explicit_entries
+                return [entries.get(i) for i in range(1, next_array_index)]
+            # Lua distinguishes true from 1 and false from 0. Python dicts
+            # cannot represent both at once. Never silently drop a field.
+            if any(key in entries for key in boolean_entries):
+                raise LuaParseError(
+                    "Cannot combine equivalent boolean and numeric keys",
+                    line=open_tok.line, column=open_tok.column,
+                )
+            entries.update(boolean_entries)
+            return entries
         finally:
             self._depth -= 1
 
 
 def _prepare_source(text: str, limits: LuaParserLimits) -> str:
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    byte_len = len(text.encode("utf-8"))
+    try:
+        byte_len = len(text.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise LuaParseError("Lua input is not valid UTF-8") from exc
     if byte_len > limits.max_bytes:
         raise LuaParseError(
             f"Lua input size ({byte_len} bytes) exceeds safety limit ({limits.max_bytes} bytes)"
         )
-    return text
+    return text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def parse_lua_value(
@@ -709,6 +722,14 @@ def parse_lua_file(
     limits: LuaParserLimits | None = None,
 ) -> dict[str, Any]:
     """Read a local Lua data file within byte limits and parse top-level assignments."""
+    data, _ = parse_lua_snapshot(path, limits=limits)
+    return data
+
+
+def parse_lua_snapshot(
+    path: Path | str, *, limits: LuaParserLimits | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Return parsed data and the digest of the same bounded input bytes."""
     active_limits = limits or DEFAULT_LUA_LIMITS
     file_path = Path(path)
     if not file_path.is_file():
@@ -719,11 +740,28 @@ def parse_lua_file(
             f"Lua file size ({file_size} bytes) exceeds safety limit "
             f"({active_limits.max_bytes} bytes)"
         )
+    with file_path.open("rb") as stream:
+        raw = stream.read(active_limits.max_bytes + 1)
+    if len(raw) > active_limits.max_bytes:
+        raise LuaParseError("Lua file grew beyond the byte limit during import")
     try:
-        content = file_path.read_text(encoding="utf-8")
+        content = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise LuaParseError(f"Lua file is not valid UTF-8: {exc}") from exc
-    return parse_lua_assignments(content, limits=active_limits)
+    return parse_lua_assignments(content, limits=active_limits), sha256_bytes(raw)
+
+
+def lua_json_value(value: Any) -> Any:
+    """Convert Lua metadata to sortable JSON after the adapter has read typed keys."""
+    if isinstance(value, list):
+        return [lua_json_value(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    names = [str(key).lower() if isinstance(key, bool) else str(key) for key in value]
+    if len(set(names)) != len(names):
+        # Keep both the numeric and string forms of a key in raw metadata.
+        return {"__lua_entries__": [[k, lua_json_value(v)] for k, v in value.items()]}
+    return {k: lua_json_value(v) for k, v in zip(names, value.values(), strict=True)}
 
 
 def lua_table_values(table: Any) -> list[Any]:

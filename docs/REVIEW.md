@@ -428,3 +428,15 @@ in 120.9 seconds. All 198 samples passed the signal checks. The JSON, HTML
 and FFprobe tags of all clips were checked for provider and seed disclosures.
 ASR was simulated. A separate serial versus parallel test checks identical
 MP3 hashes and candidate order. Real and third-party providers stay serial.
+
+## Lua corpus data
+
+A Lua file ending in a hexadecimal literal stalled the reader at EOF. A
+subprocess test now covers both a valid number and an incomplete prefix.
+The importers hash the bounded byte buffer they parsed, including any BOM
+and original line endings. Decimal and hex byte escapes combine into UTF-8.
+Malformed Unicode and nonfinite numbers give a parse error. Later nil fields
+remove earlier values. Mixed numeric and string fields remain available in
+JSON metadata, with typed pairs where stringification would lose a key.
+Round trips through both database importers verify the dialogue, metadata
+and exact digest of the original file.

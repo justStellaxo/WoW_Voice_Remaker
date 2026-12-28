@@ -17,10 +17,11 @@ from wow_voice_remaker.corpus.base import (
 )
 from wow_voice_remaker.corpus.lua_parser import (
     LuaParserLimits,
+    lua_json_value,
     lua_table_values,
-    parse_lua_file,
+    parse_lua_snapshot,
 )
-from wow_voice_remaker.domain import SpeakerKey, sha256_file, sha256_text
+from wow_voice_remaker.domain import SpeakerKey, sha256_text
 
 
 class QuestieLuaImporter:
@@ -36,8 +37,7 @@ class QuestieLuaImporter:
         if not path.is_file():
             raise FileNotFoundError(f"Questie Lua supplement not found: {path}")
 
-        file_hash = sha256_file(path)
-        assignments = parse_lua_file(path, limits=self.limits)
+        assignments, file_hash = parse_lua_snapshot(path, limits=self.limits)
         if not assignments:
             raise CorpusImportError(f"Questie Lua file contains no top-level tables: {path}")
 
@@ -52,7 +52,7 @@ class QuestieLuaImporter:
 
         lua_meta = root_table.get("meta")
         if isinstance(lua_meta, dict):
-            extra_metadata["questie_meta"] = lua_meta
+            extra_metadata["questie_meta"] = lua_json_value(lua_meta)
             file_flavor = lua_meta.get("gameFlavor") or lua_meta.get("game_flavor")
             if (
                 isinstance(file_flavor, str)
@@ -280,7 +280,9 @@ class QuestieLuaImporter:
                             entity_id=entity_id,
                         ),
                         source_text=text.strip(),
-                        raw_payload={"record_kind": "questie_utterance", "entry": item},
+                        raw_payload={
+                            "record_kind": "questie_utterance", "entry": lua_json_value(item),
+                        },
                     )
                 )
 

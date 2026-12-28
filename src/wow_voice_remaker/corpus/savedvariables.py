@@ -21,10 +21,11 @@ from wow_voice_remaker.corpus.base import (
 )
 from wow_voice_remaker.corpus.lua_parser import (
     LuaParserLimits,
+    lua_json_value,
     lua_table_values,
-    parse_lua_file,
+    parse_lua_snapshot,
 )
-from wow_voice_remaker.domain import ContentType, SpeakerKey, sha256_file, sha256_text
+from wow_voice_remaker.domain import ContentType, SpeakerKey, sha256_text
 
 
 class SavedVariablesImporter:
@@ -46,8 +47,7 @@ class SavedVariablesImporter:
         if not path.is_file():
             raise FileNotFoundError(f"SavedVariables file not found: {path}")
 
-        file_hash = sha256_file(path)
-        assignments = parse_lua_file(path, limits=self.limits)
+        assignments, file_hash = parse_lua_snapshot(path, limits=self.limits)
         if not assignments:
             raise CorpusImportError(
                 f"SavedVariables file contains no top-level assignments: {path}"
@@ -76,7 +76,7 @@ class SavedVariablesImporter:
                 "licenseNote",
             ):
                 if raw_meta.get(key) is not None:
-                    provenance[key] = raw_meta[key]
+                    provenance[key] = lua_json_value(raw_meta[key])
 
             file_flavor = raw_meta.get("gameFlavor")
             if (
@@ -228,7 +228,7 @@ class SavedVariablesImporter:
                         raw_payload={
                             "record_kind": "savedvariables_discovery",
                             "provenance": dict(provenance),
-                            "entry": entry,
+                            "entry": lua_json_value(entry),
                         },
                     )
                 )
