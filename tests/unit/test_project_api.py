@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 import threading
 import unittest
 from unittest.mock import patch
@@ -143,8 +145,68 @@ class TestProjectAPI(unittest.TestCase):
             self.server._dispatch("POST", "/api/cookbook/hf-token", {"clear": "false"})
         self.assertFalse(self.server._jobs)
 
+    def test_invalid_selection_or_reviewer_cannot_expand_to_the_whole_project(self) -> None:
+        csv = self.root / "lines.csv"
+        csv.write_text("source,quest,text,id,name\naccept,1,Look for the bridge.,2,Guard\n")
+        with StudioService.open(self.root / "first") as svc:
+            svc.apply_corpus("voiceover_csv", csv)
+            svc.prepare_text()
+        for endpoint, body in (
+            ("text/prepare", {"utterance_ids": None, "auto_approve_deterministic": True}),
+            ("utterances/approve", {"reviewed_by": None}),
+            ("qc/approve-passing", {"reviewed_by": False}),
+            ("audio/master", {"job_ids": None, "force_remaster": True}),
+            ("qc/run", {"artifact_ids": None}),
+            ("qc/run", {"watchlist": "bridge"}),
+            ("queue/build", {"max_attempts": True}),
+            ("queue/build", {"generation_params": []}),
+            ("queue/run", {"batch_size": 1.5}),
+            ("queue/run", {"max_jobs": False}),
+            ("export/build", {"known_limitations": "unfinished"}),
+            ("export/install", {"addons_dir": [], "build_id": "test"}),
+            ("export/install", {"addons_dir": "folder", "build_id": "id", "max_package_bytes": -1}),
+        ):
+            with self.subTest(endpoint=endpoint, body=body), self.assertRaises(ConfigError):
+                self.server._dispatch("POST", f"/api/{endpoint}", body)
+        with StudioService.open(self.root / "first") as svc:
+            line, = svc.list_utterances()
+            self.assertEqual(line["latest_revision_number"], 1)
+            self.assertEqual(line["revision_approval_status"], "draft")
+
+    def test_numeric_query_fields_reject_invalid_previews_and_limits(self) -> None:
+        for endpoint in (
+            "cookbook?disk_gb=nan", "cookbook?cpu_only=no&vram_gb=inf",
+            "cookbook?cpu_only=unknown", "cookbook?disk_gb=-1",
+            "utterances?limit=-1", "utterances?offset=999999999999999999999",
+        ):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ConfigError):
+                self.server._dispatch("GET", f"/api/{endpoint}", {})
+
+    def test_ambiguous_request_json_cannot_change_a_workspace(self) -> None:
+        self.server.start()
+        for value in (
+            b'{"auto_approve":false,"auto_approve":true}',
+            b'{"settings":{"seed":1,"seed":2}}',
+            b'{"unused":NaN}', b'{"unused":1e999}',
+        ):
+            with self.subTest(value=value):
+                conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+                try:
+                    conn.request("POST", "/api/voices/seed", value, {
+                        "Authorization": f"Bearer {self.server.token}",
+                        "Content-Type": "application/json",
+                    })
+                    response = conn.getresponse()
+                    result = json.loads(response.read())
+                    self.assertEqual(response.status, 400)
+                    self.assertEqual(result["code"], "BAD_REQUEST")
+                finally:
+                    conn.close()
+        with StudioService.open(self.root / "first") as svc:
+            self.assertEqual(svc.list_voice_profiles(), [])
+
     def test_partial_or_empty_preset_cannot_be_activated(self) -> None:
-        for choices in ([], ["  "], ["synthetic-tts-local"], ["ming-3.0-tts-0.5b"]):
+        for choices in (None, [], ["  "], ["synthetic-tts-local"], ["ming-3.0-tts-0.5b"]):
             with self.subTest(choices=choices), self.assertRaises(ConfigError):
                 self._job(preset_id="rtx4090-balanced-fantasy", recipe_ids=choices)
         self.assertFalse(self.server._jobs)

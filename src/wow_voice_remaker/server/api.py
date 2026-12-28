@@ -12,6 +12,7 @@ import hmac
 import http.server
 import json
 import logging
+import math
 import secrets
 import signal
 import sys
@@ -55,6 +56,7 @@ from wow_voice_remaker.domain import (
     RecipeValidationError,
     RemakerError,
     SecurityError,
+    strict_json_loads,
     utc_now_iso,
 )
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
@@ -78,12 +80,30 @@ def _boolean(body: Mapping[str, Any], key: str, default: bool = False) -> bool:
     return value
 
 
-def _selected_ids(body: Mapping[str, Any], key: str) -> list[str] | None:
+def _text(body: Mapping[str, Any], key: str, default: str | None = None) -> str:
+    value = body.get(key, default)
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"Field {key!r} must be a non-empty string")
+    return value.strip()
+
+
+def _integer(body: Mapping[str, Any], key: str, default: int, minimum: int = 1) -> int:
+    value = body.get(key, default)
+    if type(value) is not int or value < minimum or value > 2**63 - 1:
+        raise ConfigError(f"Field {key!r} must be an integer of at least {minimum}")
+    return value
+
+
+def _optional_limit(body: Mapping[str, Any], key: str) -> int | None:
+    return _integer(body, key, 0, minimum=0) if key in body else None
+
+
+def _strings(body: Mapping[str, Any], key: str) -> list[str] | None:
     if key not in body:
         return None
     ids = body[key]
     if not isinstance(ids, list) or not all(isinstance(i, str) and i.strip() for i in ids):
-        raise ConfigError(f"Field {key!r} must be an array of non-empty IDs")
+        raise ConfigError(f"Field {key!r} must be an array of non-empty strings")
     return ids
 
 
@@ -426,9 +446,12 @@ class StudioAPIServer:
             if raw is None:
                 return default
             try:
-                return int(raw)
+                result = int(raw)
             except ValueError as exc:
                 raise ConfigError(f"Query parameter {name!r} must be an integer") from exc
+            if result < 0 or result > 2**63 - 1:
+                raise ConfigError(f"Query parameter {name!r} is out of range")
+            return result
 
         # 1. Health & Diagnostics
         if method == "GET" and path == "/api/health":
@@ -461,6 +484,13 @@ class StudioAPIServer:
             sim_disk = _qstr("disk_gb")
             sim_cpu = _qstr("cpu_only")
             if sim_vram is not None or sim_disk is not None or sim_cpu is not None:
+                if sim_cpu and sim_cpu.lower() not in ("0", "1", "true", "false", "yes", "no"):
+                    raise ConfigError("Invalid CPU-only setting")
+                for capacity in (sim_vram, sim_disk):
+                    if capacity is not None:
+                        mb = float(capacity) * 1024
+                        if not math.isfinite(mb) or mb < 0:
+                            raise ConfigError("Expected finite non-negative capacities")
                 cpu_only = (
                     sim_cpu.lower() in ("1", "true", "yes")
                     if sim_cpu is not None
@@ -590,20 +620,18 @@ class StudioAPIServer:
             return 200, res
 
         if method == "POST" and path == "/api/corpus/inspect":
-            adapter_id = str(body.get("adapter_id", "")).strip()
-            source_path = str(body.get("source_path", "")).strip()
-            if not adapter_id or not source_path:
-                raise ConfigError("Fields 'adapter_id' and 'source_path' are required")
+            adapter_id = _text(body, "adapter_id")
+            source_path = _text(body, "source_path")
             report = self._with_service(
                 lambda svc: svc.inspect_corpus(
                     adapter_id,
                     source_path,
                     source_name=body.get("source_name"),
-                    upstream_revision=str(body.get("upstream_revision", "local")),
+                    upstream_revision=_text(body, "upstream_revision", "local"),
                     game_flavor=body.get("game_flavor"),
                     locale=body.get("locale"),
-                    license_notes=str(
-                        body.get("license_notes", "Local user-supplied corpus snapshot")
+                    license_notes=_text(
+                        body, "license_notes", "Local user-supplied corpus snapshot"
                     ),
                     source_url=body.get("source_url"),
                     copyright_notes=body.get("copyright_notes"),
@@ -613,20 +641,18 @@ class StudioAPIServer:
             return 200, {"ok": True, "report": report}
 
         if method == "POST" and path == "/api/corpus/apply":
-            adapter_id = str(body.get("adapter_id", "")).strip()
-            source_path = str(body.get("source_path", "")).strip()
-            if not adapter_id or not source_path:
-                raise ConfigError("Fields 'adapter_id' and 'source_path' are required")
+            adapter_id = _text(body, "adapter_id")
+            source_path = _text(body, "source_path")
             report = self._with_service(
                 lambda svc: svc.apply_corpus(
                     adapter_id,
                     source_path,
                     source_name=body.get("source_name"),
-                    upstream_revision=str(body.get("upstream_revision", "local")),
+                    upstream_revision=_text(body, "upstream_revision", "local"),
                     game_flavor=body.get("game_flavor"),
                     locale=body.get("locale"),
-                    license_notes=str(
-                        body.get("license_notes", "Local user-supplied corpus snapshot")
+                    license_notes=_text(
+                        body, "license_notes", "Local user-supplied corpus snapshot"
                     ),
                     source_url=body.get("source_url"),
                     copyright_notes=body.get("copyright_notes"),
@@ -643,11 +669,11 @@ class StudioAPIServer:
                 lambda svc: svc.prepare_text(
                     policy=body.get("policy"),
                     locale=body.get("locale"),
-                    utterance_ids=body.get("utterance_ids"),
+                    utterance_ids=_strings(body, "utterance_ids"),
                     use_llm=_boolean(body, "use_llm"),
                     auto_approve_deterministic=_boolean(body, "auto_approve_deterministic"),
-                    reviewed_by=str(body.get("reviewed_by", "studio-user")),
-                    max_chunk_chars=int(body.get("max_chunk_chars", 280)),
+                    reviewed_by=_text(body, "reviewed_by", "studio-user"),
+                    max_chunk_chars=_integer(body, "max_chunk_chars", 280),
                 )
             )
             return 200, {"ok": True, "result": result}
@@ -668,16 +694,12 @@ class StudioAPIServer:
             return 200, {"ok": True, "utterances": rows, "count": len(rows)}
 
         if method == "POST" and path == "/api/utterances/edit":
-            for name in ("utterance_id", "revision_id", "spoken_text"):
-                value = body.get(name)
-                if not isinstance(value, str) or not value.strip():
-                    raise ConfigError(f"Field {name!r} must be a non-empty string")
             revision = self._with_service(
                 lambda svc: svc.update_revision_text(
-                    body["utterance_id"],
-                    body["spoken_text"],
+                    _text(body, "utterance_id"),
+                    _text(body, "spoken_text"),
                     reviewed_by="studio-user",
-                    expected_revision_id=body["revision_id"],
+                    expected_revision_id=_text(body, "revision_id"),
                     approve=False,
                 )
             )
@@ -690,10 +712,10 @@ class StudioAPIServer:
         if method == "POST" and path == "/api/utterances/approve":
             approved = self._with_service(
                 lambda svc: svc.approve_revisions(
-                    str(body.get("reviewed_by", "studio-user")),
+                    _text(body, "reviewed_by", "studio-user"),
                     include_needs_review=_boolean(body, "include_needs_review"),
-                    utterance_ids=_selected_ids(body, "utterance_ids"),
-                    revision_ids=_selected_ids(body, "revision_ids"),
+                    utterance_ids=_strings(body, "utterance_ids"),
+                    revision_ids=_strings(body, "revision_ids"),
                 )
             )
             return 200, {"ok": True, "approved_count": approved}
@@ -705,7 +727,7 @@ class StudioAPIServer:
                     provider_id=body.get("provider_id"),
                     model_revision=body.get("model_revision"),
                     auto_approve=_boolean(body, "auto_approve", True),
-                    reviewed_by=str(body.get("reviewed_by", "studio-user")),
+                    reviewed_by=_text(body, "reviewed_by", "studio-user"),
                 )
             )
             return 200, {
@@ -747,13 +769,15 @@ class StudioAPIServer:
             return 200, res
 
         if method == "POST" and path == "/api/queue/build":
+            if "generation_params" in body and not isinstance(body["generation_params"], dict):
+                raise ConfigError("Field 'generation_params' must be a JSON object")
             report = self._with_service(
                 lambda svc: svc.build_render_queue(
                     provider_id=body.get("provider_id"),
                     model_revision=body.get("model_revision"),
                     mastering_preset_id=body.get("mastering_preset_id"),
                     generation_params=body.get("generation_params"),
-                    max_attempts=int(body.get("max_attempts", 3)),
+                    max_attempts=_integer(body, "max_attempts", 3),
                     only_approved_revisions=_boolean(body, "only_approved_revisions"),
                 ).to_dict()
             )
@@ -766,15 +790,15 @@ class StudioAPIServer:
                 type(max_workers) is not int or max_workers != 1
             ):
                 raise ValueError("In-process synthesis requires max_workers=1")
-            batch_size = int(body.get("batch_size", 16))
-            max_jobs = body.get("max_jobs")
+            batch_size = _integer(body, "batch_size", 16)
+            max_jobs = _optional_limit(body, "max_jobs")
             if use_subprocess:
                 report = self._with_service(
                     lambda svc: svc.run_render_queue_subprocess(
                         models_root=self._models_root,
                         max_workers=max_workers,
                         batch_size=batch_size,
-                        max_jobs=int(max_jobs) if max_jobs is not None else None,
+                        max_jobs=max_jobs,
                     ).to_dict()
                 )
             else:
@@ -782,7 +806,7 @@ class StudioAPIServer:
                     lambda svc: svc.run_render_queue(
                         tts_provider=SyntheticTTSProvider(),
                         batch_size=batch_size,
-                        max_jobs=int(max_jobs) if max_jobs is not None else None,
+                        max_jobs=max_jobs,
                     ).to_dict()
                 )
             return 200, {"ok": True, "report": report}
@@ -792,7 +816,7 @@ class StudioAPIServer:
             result = self._with_service(
                 lambda svc: svc.master_succeeded_jobs(
                     preset_id=body.get("preset_id"),
-                    job_ids=body.get("job_ids"),
+                    job_ids=_strings(body, "job_ids"),
                     force_remaster=_boolean(body, "force_remaster"),
                     max_workers=body.get("max_workers"),
                 )
@@ -802,8 +826,8 @@ class StudioAPIServer:
         if method == "POST" and path == "/api/qc/run":
             result = self._with_service(
                 lambda svc: svc.run_qc(
-                    watchlist=tuple(body.get("watchlist", ())),
-                    artifact_ids=body.get("artifact_ids"),
+                    watchlist=_strings(body, "watchlist") or (),
+                    artifact_ids=_strings(body, "artifact_ids"),
                     include_already_checked=_boolean(body, "include_already_checked"),
                     max_workers=body.get("max_workers"),
                 )
@@ -822,7 +846,7 @@ class StudioAPIServer:
         if method == "POST" and path == "/api/qc/approve-passing":
             result = self._with_service(
                 lambda svc: svc.approve_passing_artifacts(
-                    str(body.get("reviewed_by", "studio-user")),
+                    _text(body, "reviewed_by", "studio-user"),
                     allow_warning=_boolean(body, "allow_warning", True),
                 )
             )
@@ -839,29 +863,27 @@ class StudioAPIServer:
                     adapter_id=body.get("adapter_id"),
                     locale=body.get("locale"),
                     allow_partial=_boolean(body, "allow_partial"),
-                    max_package_bytes=body.get("max_package_bytes"),
-                    known_limitations=tuple(body.get("known_limitations", ())),
+                    max_package_bytes=_optional_limit(body, "max_package_bytes"),
+                    known_limitations=_strings(body, "known_limitations") or (),
                 )
             )
             return 200, {"ok": True, "build": build}
 
         if method == "POST" and path == "/api/export/package":
-            build_id = str(body.get("build_id", "")).strip()
-            if not build_id:
-                raise ConfigError("Field 'build_id' is required")
-            raw_out = body.get("out_zip")
+            build_id = _text(body, "build_id")
+            raw_out = _text(body, "out_zip") if "out_zip" in body else None
 
             def _pkg(svc: StudioService) -> str:
                 out_path = (
-                    Path(str(raw_out)).expanduser()
-                    if isinstance(raw_out, str) and raw_out.strip()
+                    Path(raw_out).expanduser()
+                    if raw_out
                     else svc.paths.exports_dir / f"{build_id}.zip"
                 )
                 return str(
                     svc.package_export(
                         build_id,
                         out_path,
-                        max_package_bytes=body.get("max_package_bytes"),
+                        max_package_bytes=_optional_limit(body, "max_package_bytes"),
                     )
                 )
 
@@ -869,15 +891,14 @@ class StudioAPIServer:
             return 200, {"ok": True, "build_id": build_id, "zip_path": zip_path}
 
         if method == "POST" and path == "/api/export/install":
-            build_id = str(body.get("build_id", "")).strip()
-            addons_dir = str(body.get("addons_dir", "")).strip()
-            if not build_id or not addons_dir:
-                raise ConfigError("Fields 'build_id' and 'addons_dir' are required")
+            build_id = _text(body, "build_id")
+            addons_dir = _text(body, "addons_dir")
             receipt = self._with_service(
                 lambda svc: svc.install_export(
                     build_id,
                     addons_dir,
                     use_symlink=_boolean(body, "use_symlink"),
+                    max_package_bytes=_optional_limit(body, "max_package_bytes"),
                 ).to_dict()
             )
             return 200, {"ok": True, "receipt": receipt}
@@ -887,7 +908,7 @@ class StudioAPIServer:
     def _handle_cookbook_install(self, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         preset_id = body.get("preset_id")
         recipe_id = body.get("recipe_id")
-        recipe_ids_raw = body.get("recipe_ids")
+        recipe_ids_raw = _strings(body, "recipe_ids")
         license_accepted = _boolean(body, "license_accepted")
         remote_code_acknowledged = _boolean(body, "remote_code_acknowledged")
         activate = _boolean(body, "activate", True)
@@ -901,9 +922,7 @@ class StudioAPIServer:
         provisioner = self._build_provisioner(registry)
 
         if recipe_ids_raw is not None:
-            if not isinstance(recipe_ids_raw, list) or not recipe_ids_raw or not all(
-                isinstance(r, str) and r.strip() for r in recipe_ids_raw
-            ):
+            if not recipe_ids_raw:
                 raise ConfigError("recipe_ids must be a non-empty list of recipe IDs")
             recipe_ids_raw = list(dict.fromkeys(r.strip() for r in recipe_ids_raw))
         if recipe_id is not None and (preset_id is not None or recipe_ids_raw is not None):
@@ -1115,22 +1134,24 @@ class StudioAPIServer:
                 return hmac.compare_digest(supplied.encode("utf-8"), api.token.encode("utf-8"))
 
             def _read_json_body(self) -> dict[str, Any]:
-                length_raw = self.headers.get("Content-Length", "0").strip()
-                if not length_raw:
-                    return {}
-                try:
-                    length = int(length_raw)
-                except ValueError as exc:
-                    raise ConfigError("Invalid Content-Length header") from exc
-                if length < 0 or length > _MAX_REQUEST_BODY_BYTES:
+                lengths = self.headers.get_all("Content-Length", ["0"])
+                if len(lengths) != 1 or "Transfer-Encoding" in self.headers:
+                    raise ConfigError("Expected one request body with a known length")
+                length_raw = lengths[0].strip()
+                if not length_raw.isascii() or not length_raw.isdecimal():
+                    raise ConfigError("Invalid Content-Length header")
+                length = int(length_raw)
+                if length > _MAX_REQUEST_BODY_BYTES:
                     raise ConfigError("Request body exceeds allowed size limit")
                 if length == 0:
                     return {}
                 raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ConfigError("Incomplete JSON request body")
                 try:
-                    parsed = json.loads(raw.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise ConfigError(f"Malformed JSON request body: {exc}") from exc
+                    parsed = strict_json_loads(raw.decode("utf-8"))
+                except (ValueError, RecursionError) as exc:
+                    raise ConfigError("Malformed or ambiguous JSON request body") from exc
                 if not isinstance(parsed, dict):
                     raise ConfigError("JSON request body must be an object")
                 return parsed

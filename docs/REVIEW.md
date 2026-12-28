@@ -583,3 +583,13 @@ references and contradictory completion counts. It now compares the
 metadata with the model catalog, per-file links and actual Lua events.
 The rebuilt 200-event pack passed these checks, the golden JSON Schema
 and a second ZIP, installation and Lua playback lookup test.
+
+## Studio API selections
+
+An explicit JSON `null` selection could run text preparation or
+mastering across the entire project. Some reviewer IDs and limits were
+silently converted from booleans or nulls. The API now distinguishes
+omitted fields from malformed selections and checks limits before work
+begins. The loopback tests also verify that duplicate fields and
+non-finite numbers leave the project unchanged. Installation now
+honors the caller's package size limit.
