@@ -780,10 +780,14 @@ class HuggingFaceProvisioner:
             _emit(rel_path, files_done, files_total, bytes_done, bytes_total, "downloading")
             file_bytes_before = bytes_done
 
-            def _on_chunk(chunk_len: int, _rel: str = rel_path) -> None:
+            def _on_chunk(
+                chunk_len: int,
+                _rel: str = rel_path,
+                _done: int = files_done,
+            ) -> None:
                 nonlocal bytes_done
                 bytes_done += chunk_len
-                _emit(_rel, files_done, files_total, bytes_done, bytes_total, "downloading")
+                _emit(_rel, _done, files_total, bytes_done, bytes_total, "downloading")
 
             try:
                 actual_size, actual_sha = self._download_single_file(

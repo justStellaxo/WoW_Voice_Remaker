@@ -157,7 +157,7 @@ class BaseStdioWorker(ABC):
         """Return `(vram_used_mb, vram_free_mb)`. Override in GPU workers."""
         return (0, 0)
 
-    def on_shutdown(self) -> None:
+    def on_shutdown(self) -> None:  # noqa: B027
         """Optional subclass cleanup hook invoked during clean shutdown."""
 
     # ------------------------------------------------------------------
