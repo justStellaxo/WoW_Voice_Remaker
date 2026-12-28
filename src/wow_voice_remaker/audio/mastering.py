@@ -552,8 +552,16 @@ class AudioMasteringPipeline:
         preset: MasteringPreset,
     ) -> list[str]:
         args = ["-i", str(input_path), "-vn"]
+        af_parts: list[str] = []
         if loudnorm_filter:
-            args.extend(["-af", loudnorm_filter])
+            af_parts.append(loudnorm_filter)
+            # loudnorm upsamples internally to 192 kHz; explicitly resample back inside the
+            # filtergraph before encoder setup (avoids FFmpeg 9+ FLAC blocksize overflow).
+            af_parts.append(f"aresample={preset.sample_rate_hz}")
+        if preset.codec == "flac":
+            af_parts.append("asetnsamples=n=4096:p=0")
+        if af_parts:
+            args.extend(["-af", ",".join(af_parts)])
         args.extend(
             [
                 "-ar",
@@ -564,6 +572,8 @@ class AudioMasteringPipeline:
                 preset.codec,
             ]
         )
+        if preset.codec == "flac":
+            args.extend(["-frame_size", "4096"])
         if preset.bitrate_kbps is not None:
             args.extend(["-b:a", f"{preset.bitrate_kbps}k"])
         if preset.vbr_quality is not None:
