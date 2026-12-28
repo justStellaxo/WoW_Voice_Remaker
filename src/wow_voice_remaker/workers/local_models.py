@@ -39,6 +39,7 @@ class LocalWorkerSpec:
     venv_dir_name: str
     default_module: str
     args: tuple[str, ...] = ()
+    codec_recipe_id: str | None = None
 
     def command(self) -> list[str] | None:
         """Locate a worker Python, keeping the venv path even when it is a link."""
@@ -88,6 +89,31 @@ BUNDLED_WORKERS = (
         "qwen3-tts",
         f"{_MODULES}.qwen3_tts_worker",
     ),
+    LocalWorkerSpec(
+        "moss-tts-local-v1.5",
+        "moss-tts-local-v1.5",
+        "moss-tts",
+        f"{_MODULES}.moss_tts_worker",
+        ("--variant", "local"),
+        codec_recipe_id="moss-audio-tokenizer-v2",
+    ),
+    LocalWorkerSpec(
+        "moss-tts-8b-v1.5",
+        "moss-tts-8b-v1.5",
+        "moss-tts",
+        f"{_MODULES}.moss_tts_worker",
+        ("--variant", "8b"),
+        codec_recipe_id="moss-audio-tokenizer",
+    ),
+    LocalWorkerSpec(
+        "moss-voice-generator",
+        "moss-voice-generator",
+        "moss-tts",
+        f"{_MODULES}.moss_tts_worker",
+        ("--variant", "voice-generator"),
+        codec_recipe_id="moss-audio-tokenizer",
+    ),
+    LocalWorkerSpec("omnivoice", "omnivoice", "omnivoice", f"{_MODULES}.omnivoice_worker"),
 )
 
 
@@ -219,6 +245,10 @@ def local_tts_session(
                 required_gb = max(required_gb, design.vram_estimate_gb)
         else:
             command.extend(["--checkpoint", str(checkpoint)])
+        if spec.codec_recipe_id is not None:
+            # The engine estimate already includes the memory of its codec.
+            codec_folder = _installed_folder(root, registry.get(spec.codec_recipe_id), locks)
+            command.extend(["--codec-checkpoint", str(codec_folder)])
         command.extend(["--engine-id", spec.recipe_id, "--model-revision", recipe.model_identifier])
 
         with _local_supervisor(

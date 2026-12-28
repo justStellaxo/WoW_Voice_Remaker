@@ -30,24 +30,6 @@ DEFAULT_VRAM_CLEANUP_TOLERANCE_MB = 500
 
 GPU_WORKER_SPECS: dict[str, GpuWorkerSpec] = {
     **{spec.worker_id: spec for spec in BUNDLED_WORKERS},
-    "moss-tts-local-v1.5": GpuWorkerSpec(
-        worker_id="moss-tts-local-v1.5",
-        recipe_id="moss-tts-local-v1.5",
-        venv_dir_name="moss-tts",
-        default_module="wow_voice_remaker_worker_moss",
-    ),
-    "moss-tts-8b-v1.5": GpuWorkerSpec(
-        worker_id="moss-tts-8b-v1.5",
-        recipe_id="moss-tts-8b-v1.5",
-        venv_dir_name="moss-tts",
-        default_module="wow_voice_remaker_worker_moss",
-    ),
-    "omnivoice": GpuWorkerSpec(
-        worker_id="omnivoice",
-        recipe_id="omnivoice",
-        venv_dir_name="omnivoice",
-        default_module="wow_voice_remaker_worker_omnivoice",
-    ),
     "fish-drama-3": GpuWorkerSpec(
         worker_id="fish-drama-3",
         recipe_id="fish-audio-drama-3",

@@ -27,15 +27,17 @@ class TestPackagedModelCommands(unittest.TestCase):
         registry = RecipeRegistry.load_default()
         with tempfile.TemporaryDirectory() as tmp:
             for spec in BUNDLED_WORKERS:
+                # Variants of one engine may share an environment.
+                root = Path(tmp) / spec.worker_id
                 suffix = "".join(c if c.isalnum() else "_" for c in spec.worker_id).upper()
                 env = {
-                    WORKER_VENVS_DIR_ENV_VAR: tmp,
+                    WORKER_VENVS_DIR_ENV_VAR: str(root),
                     GPU_WORKER_COMMANDS_ENV_VAR: "",
                     f"WOW_VR_WORKER_CMD_{suffix}": "",
                 }
                 with self.subTest(worker=spec.worker_id), patch.dict(os.environ, env):
                     self.assertIsNone(resolve_worker_command(spec.worker_id))
-                    candidate = Path(tmp) / spec.venv_dir_name / "bin" / "python"
+                    candidate = root / spec.venv_dir_name / "bin" / "python"
                     candidate.parent.mkdir(parents=True)
                     candidate.touch()
                     cmd = resolve_worker_command(spec.worker_id)
