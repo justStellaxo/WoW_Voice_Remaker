@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -439,6 +439,31 @@ class CultureCasting:
             "newer_catalog_available": self._own_path.is_file()
             and read_catalog_json(self._own_path) != read_catalog_json(self._shipped_path),
         }
+
+    def text_context(self, *, dialect_wording: bool) -> Callable[[str], dict[str, str]] | None:
+        """Return what a text model may know about a speaker, if the project uses cultures."""
+        if not AssignmentResolver(self.db).list_assignments(
+            self.project_id, scope_type=AssignmentScope.CULTURE
+        ):
+            return None
+        catalog = self.catalog()
+
+        def describe(npc_id: str) -> dict[str, str]:
+            row = self.db.fetchone("SELECT * FROM npc WHERE id = ?", (npc_id,))
+            match = identify_culture(catalog, dict(row)) if row is not None else None
+            if match is None or match.culture_id is None:
+                return {}
+            culture = catalog.cultures[match.culture_id]
+            context = {"speech_culture": f"{culture.name}. {culture.manner}"}
+            if dialect_wording:
+                phrases = ", ".join(repr(phrase) for phrase in culture.phrases)
+                context["dialect_wording"] = " ".join(filter(None, (
+                    culture.accent, f"Typical phrases: {phrases}." if phrases else "",
+                    f"Avoid: {culture.avoid}",
+                )))
+            return context
+
+        return describe
 
     def explain(self, speaker_key: str, *, locale: str | None = None) -> dict[str, Any]:
         """Say which culture one speaker has, which facts decided it, and who speaks."""

@@ -30,6 +30,7 @@ from wow_voice_remaker.queue.cache_key import normalize_generation_params, revis
 from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.cultures import culture_delivery
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN, anchored_delivery
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
 
@@ -755,11 +756,17 @@ class RenderQueueManager:
             raise SecurityError("Voice reference is missing or has changed")
         if job_ctx.get("reusable_prompt_sha256") and prompt_path is None:
             raise SecurityError("Reusable voice prompt is missing or has changed")
-        if ref_audio_path is None and prompt_path is None:
-            design = str(job_ctx.get("design_instruction") or "").strip()
-            if design and job_ctx["provider_id"] != "synthetic-tts-local":
-                instruction = " ".join((design, delivery.instruction.strip())).strip()
-                delivery = replace(delivery, instruction=instruction)
+        design = str(job_ctx.get("design_instruction") or "").strip()
+        style = delivery.instruction.strip()
+        if ref_audio_path is not None or prompt_path is not None:
+            # The recording already carries the accent. Engines that clone from its transcript
+            # would lose that by receiving a style text, so only remind the others.
+            design = (
+                culture_delivery(job_ctx.get("archetype_id"), design)
+                if style or not job_ctx.get("reference_transcript") else ""
+            )
+        if design and job_ctx["provider_id"] != "synthetic-tts-local":
+            delivery = replace(delivery, instruction=" ".join((design, style)).strip())
 
         return SynthesisRequest(
             job_id=str(job_ctx["job_id"]),

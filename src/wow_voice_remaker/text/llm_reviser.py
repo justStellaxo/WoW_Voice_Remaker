@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from wow_voice_remaker.database import ProjectDatabase
+from wow_voice_remaker.dialect import added_dialect
 from wow_voice_remaker.domain import (
     ApprovalStatus,
     CastingBrief,
@@ -134,6 +136,7 @@ class LLMReviser:
         policy: DynamicVarPolicy = DynamicVarPolicy.STRICT_NEUTRAL,
         normalizer: TextNormalizer | None = None,
         max_chunk_chars: int = 280,
+        speech_context: Callable[[str], Mapping[str, str]] | None = None,
     ) -> None:
         if isinstance(confidence_threshold, bool) or not isinstance(
             confidence_threshold, int | float
@@ -153,6 +156,8 @@ class LLMReviser:
         )
         self._explicit_normalizer = normalizer
         self.max_chunk_chars = max_chunk_chars
+        # Describes how an NPC speaks. The caller derives it, so text stays free of voices.
+        self._speech_context = speech_context
 
     def probe_provider(self) -> bool:
         """Verify optional TextProvider readiness without touching corpus or voice profiles."""
@@ -227,6 +232,8 @@ class LLMReviser:
             zones = _parse_json_or_none(npc_row["zones_json"])
             if isinstance(zones, list) and zones and isinstance(zones[0], str):
                 raw_context["zone"] = zones[0]
+            if self._speech_context is not None:
+                raw_context.update(self._speech_context(str(npc_row["id"])))
 
         # Reuse actual matches so the prompt respects word boundaries and overlaps.
         hints = {
@@ -501,10 +508,17 @@ class LLMReviser:
 
         # Step 3b: Persist validated LLM revision with strict confidence gating
         remaining = unresolved_spoken_fields(proposal.spoken_text)
+        # Changed wording no longer matches the text on screen, so a person has to agree.
+        dialect = added_dialect(det_result.spoken_text, proposal.spoken_text)
+        reworded = (
+            "dialect_wording" in context_facts and proposal.spoken_text != det_result.spoken_text
+        )
         needs_review = (
             proposal.confidence < self.confidence_threshold
             or bool(det_result.unsupported_tokens)
             or bool(remaining)
+            or bool(dialect)
+            or reworded
         )
         approval_status = (
             ApprovalStatus.NEEDS_REVIEW.value if needs_review else ApprovalStatus.DRAFT.value
@@ -521,6 +535,10 @@ class LLMReviser:
             combined_log.append({
                 "stage": "llm", "rule_id": "unresolved_spoken_field",
                 "unsupported_token": field_name,
+            })
+        if dialect:
+            combined_log.append({
+                "stage": "llm", "rule_id": "added_dialect_wording", "words": list(dialect),
             })
         if proposal.changes:
             for change in proposal.changes:

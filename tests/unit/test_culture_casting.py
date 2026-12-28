@@ -23,7 +23,9 @@ accept,4,Who am I?,14,Nobody,enUS,,,,Westfall
 """
 
 
-class CultureCastingTests(unittest.TestCase):
+class CultureWorkspace(unittest.TestCase):
+    """A project with five lines whose speakers come from known places."""
+
     def setUp(self) -> None:
         self.tmp = self.enterContext(temp_dir("culture-casting-"))
         self.svc = self.enterContext(StudioService.init_project(self.tmp / "workspace"))
@@ -80,6 +82,8 @@ class CultureCastingTests(unittest.TestCase):
             )
         }
 
+
+class CultureCastingTests(CultureWorkspace):
     def test_seeding_creates_drafts_that_share_the_accent_sentence(self) -> None:
         report = self.seed()
         self.assertEqual(len(report["created"]), 11)

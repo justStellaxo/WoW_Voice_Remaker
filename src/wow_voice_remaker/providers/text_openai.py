@@ -105,6 +105,8 @@ ALLOWED_REVISION_CONTEXT_KEYS: frozenset[str] = frozenset(
         "archetype_id",
         "pronunciation_hints",
         "delivery_hint",
+        "speech_culture",
+        "dialect_wording",
     }
 )
 
@@ -1271,6 +1273,16 @@ class OpenAICompatibleTextProvider:
             "single JSON object containing exact keys: spoken_text, delivery_labels, changes, "
             "confidence (0.0..1.0), evidence (non-empty list of strings). No prose or extra keys."
         )
+        if "dialect_wording" in scoped:
+            system_prompt += (
+                " The project allows light dialect wording for this speaker. dialect_wording "
+                "describes it. Keep every fact and name, and list each reworded phrase in changes."
+            )
+        elif "speech_culture" in scoped:
+            system_prompt += (
+                " speech_culture describes the voice that will read the line. The voice carries "
+                "the dialect, so keep the wording and never add or remove dialect spellings."
+            )
         content = self._post_chat_completion(
             system_prompt=system_prompt,
             user_payload={

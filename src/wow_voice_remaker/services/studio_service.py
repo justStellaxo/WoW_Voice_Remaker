@@ -590,13 +590,18 @@ class StudioService:
         locale: str | None = None,
         utterance_ids: Sequence[str] | None = None,
         use_llm: bool = False,
+        dialect_wording: bool = False,
         text_provider: TextProvider | None = None,
         llm_base_url: str | None = None,
         auto_approve_deterministic: bool = False,
         reviewed_by: str = "system",
         max_chunk_chars: int = 280,
     ) -> dict[str, Any]:
-        """Run deterministic 6-stage text preparation (plus optional LLM revision hook)."""
+        """Run deterministic 6-stage text preparation (plus optional LLM revision hook).
+
+        The wording stays as it is on screen. `dialect_wording` lets the text model suggest
+        light dialect for speakers with a known culture; every such line needs a review.
+        """
         eff_policy = (
             self.config.dynamic_var_policy
             if policy is None
@@ -611,7 +616,14 @@ class StudioService:
         )
         if type(use_llm) is not bool:
             raise ValueError("use_llm must be a boolean")
+        if type(dialect_wording) is not bool:
+            raise ValueError("dialect_wording must be a boolean")
+        if dialect_wording and not use_llm:
+            raise ValueError("Dialect wording needs the text model. Enable use_llm as well.")
         if use_llm:
+            speech_context = self._culture_casting().text_context(dialect_wording=dialect_wording)
+            if dialect_wording and speech_context is None:
+                raise ValueError("Add the speech culture voices before using dialect wording.")
             target_ids = prep_service.select_utterances(
                 self.project_id, locale=eff_locale, utterance_ids=utterance_ids
             )
@@ -619,7 +631,8 @@ class StudioService:
             if local:
                 text_provider = local_glimmer_provider(llm_base_url)
             reviser = LLMReviser(
-                self.db, text_provider, policy=eff_policy, max_chunk_chars=max_chunk_chars
+                self.db, text_provider, policy=eff_policy, max_chunk_chars=max_chunk_chars,
+                speech_context=speech_context,
             )
             pronunciations = PronunciationDictionary.load_from_db(
                 self.db, self.project_id, locale=eff_locale

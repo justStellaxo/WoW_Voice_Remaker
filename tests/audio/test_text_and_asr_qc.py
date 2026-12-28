@@ -50,6 +50,22 @@ class TestTextQCMetrics(unittest.TestCase):
             self.assertGreater(analyzer.analyze_transcript("twelve", incorrect).wer, 0)
         self.assertGreater(analyzer.analyze_transcript("one two", "1.2").wer, 0)
 
+    def test_dialect_spellings_in_the_script_are_not_reading_errors(self) -> None:
+        analyzer = TextQCAnalyzer()
+        for script, heard in (
+            ("Aye, ye'll need yer axe.", "Aye, ye'll need your axe."),
+            ("Hey mon, da spirits be watchin' ya.", "Hey man, the spirits be watching you."),
+            ("Bring 'em th' ol' keg o' ale.", "Bring them the old keg of ale."),
+            ("'Tis gonna be cold.", "It is going to be cold."),
+            ("The hunt is over.", "Da hunt is over."),
+        ):
+            with self.subTest(script=script):
+                report = analyzer.analyze_transcript(script, heard)
+                self.assertEqual((report.wer, report.hypothesis_text), (0.0, heard))
+                self.assertGreater(compute_wer(script, heard), 0)
+        self.assertGreater(analyzer.analyze_transcript("ye mon", "your moon").wer, 0.9)
+        self.assertGreater(analyzer.analyze_transcript("Hol da", "Hol the", locale="deDE").wer, 0)
+
     def test_nonfinite_thresholds_cannot_silence_a_transcription_error(self) -> None:
         for invalid in [float("nan"), float("inf")]:
             with self.assertRaises(ValueError):

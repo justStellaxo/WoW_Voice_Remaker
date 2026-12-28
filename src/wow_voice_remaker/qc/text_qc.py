@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import math
+import operator
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from wow_voice_remaker.dialect import expand_contractions, same_spoken_word
 from wow_voice_remaker.domain import QCStatus
 from wow_voice_remaker.providers.contracts import ASRProvider, ASRTranscript
 from wow_voice_remaker.qc.signal_qc import QCCheckItem
@@ -103,12 +105,20 @@ def _tokenize_words(text: str) -> list[str]:
     return normalized.split() if normalized else []
 
 
-def _levenshtein(seq_a: Sequence[Any], seq_b: Sequence[Any]) -> int:
+def _levenshtein(
+    seq_a: Sequence[Any], seq_b: Sequence[Any],
+    same: Callable[[Any, Any], bool] = operator.eq,
+) -> int:
     """Compute exact Levenshtein edit distance in O(min(len(a), len(b))) memory."""
     if seq_a == seq_b:
         return 0
     if len(seq_a) < len(seq_b):
         seq_a, seq_b = seq_b, seq_a
+        given = same
+
+        def same(a: Any, b: Any) -> bool:
+            return given(b, a)
+
     if not seq_b:
         return len(seq_a)
 
@@ -116,7 +126,7 @@ def _levenshtein(seq_a: Sequence[Any], seq_b: Sequence[Any]) -> int:
     for i, item_a in enumerate(seq_a, start=1):
         curr_row = [i]
         for j, item_b in enumerate(seq_b, start=1):
-            cost = 0 if item_a == item_b else 1
+            cost = 0 if same(item_a, item_b) else 1
             curr_row.append(
                 min(
                     prev_row[j] + 1,       # deletion
@@ -135,6 +145,16 @@ def compute_wer(reference: str, hypothesis: str) -> float:
     if not ref_words:
         return 0.0 if not hyp_words else 1.0
     return _levenshtein(ref_words, hyp_words) / len(ref_words)
+
+
+def compute_dialect_wer(reference: str, hypothesis: str) -> float:
+    """WER for English lines that does not punish dialect spellings such as "ye" or "mon"."""
+    ref_words, hyp_words = (
+        expand_contractions(_tokenize_words(text)) for text in (reference, hypothesis)
+    )
+    if not ref_words:
+        return 0.0 if not hyp_words else 1.0
+    return _levenshtein(ref_words, hyp_words, same_spoken_word) / len(ref_words)
 
 
 def compute_cer(reference: str, hypothesis: str) -> float:
@@ -335,7 +355,9 @@ class TextQCAnalyzer:
         if locale.casefold().replace("-", "").replace("_", "") in {"en", "enus", "engb"}:
             score_ref = _SMALL_INTEGER_RE.sub(_spoken_integer, ref)
             score_hyp = _SMALL_INTEGER_RE.sub(_spoken_integer, hyp)
-        wer = compute_wer(score_ref, score_hyp)
+            wer = compute_dialect_wer(score_ref, score_hyp)
+        else:
+            wer = compute_wer(score_ref, score_hyp)
         cer = compute_cer(score_ref, score_hyp)
         combined_watchlist = self._merge_watchlist(watchlist)
         missing_entities = check_entity_watchlist(ref, hyp, combined_watchlist)
@@ -519,6 +541,7 @@ __all__ = [
     "TextQCReport",
     "check_entity_watchlist",
     "compute_cer",
+    "compute_dialect_wer",
     "compute_wer",
     "detect_repetitions",
     "normalize_for_comparison",

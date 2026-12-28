@@ -425,6 +425,7 @@ def _cmd_text_prepare(args: argparse.Namespace) -> int:
         result = svc.prepare_text(
             policy=args.policy,
             use_llm=args.use_llm,
+            dialect_wording=args.dialect_wording,
             llm_base_url=args.llm_base_url,
             auto_approve_deterministic=args.auto_approve,
             reviewed_by=args.reviewer,
@@ -1085,6 +1086,11 @@ def build_parser() -> argparse.ArgumentParser:
     t_prep.add_argument(
         "--use-llm", action="store_true",
         help="Request draft revisions from the local glimmer-local service. No auto-approval.",
+    )
+    t_prep.add_argument(
+        "--dialect-wording", action="store_true",
+        help="With --use-llm: allow light dialect wording that differs from the text on screen. "
+             "Every changed line waits for a script review.",
     )
     t_prep.add_argument(
         "--llm-base-url", default=None,

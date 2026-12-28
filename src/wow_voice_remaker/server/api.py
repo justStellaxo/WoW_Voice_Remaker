@@ -727,6 +727,7 @@ class StudioAPIServer:
                     locale=body.get("locale"),
                     utterance_ids=_strings(body, "utterance_ids"),
                     use_llm=_boolean(body, "use_llm"),
+                    dialect_wording=_boolean(body, "dialect_wording"),
                     auto_approve_deterministic=_boolean(body, "auto_approve_deterministic"),
                     reviewed_by=_text(body, "reviewed_by", "studio-user"),
                     max_chunk_chars=_integer(body, "max_chunk_chars", 280),
