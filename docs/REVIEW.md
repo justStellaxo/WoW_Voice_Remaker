@@ -356,3 +356,11 @@ The importer checks the parsed hash against the file being archived before
 publishing a source record. A changed snapshot rolls back the import even
 when raw copying is off. Tests also cover an invalid or duplicate source ID
 and a failed reconciliation leaving no new raw file.
+
+Three-source tests exposed order-dependent conflict handling. With B ranked
+above C and A, importing C last could replace B's name and dialogue. Source
+priority now compares each pair's winner with the current source, preserves
+an unranked manual selection and commits all decisions together. An injected
+failure during the second decision leaves both conflicts open. Newly enriched
+NPC fields record the contributing source. Old enrichment records without
+that attribution cannot be reconstructed from their current values alone.

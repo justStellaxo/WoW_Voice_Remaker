@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -134,6 +134,9 @@ def _npc_effective_field_source(row: Any, field_name: str) -> str:
         entry = resolutions.get(field_name)
         if isinstance(entry, dict) and isinstance(entry.get("winning_source_id"), str):
             return str(entry["winning_source_id"])
+    sources = meta.get("field_sources")
+    if isinstance(sources, dict) and isinstance(sources.get(field_name), str):
+        return sources[field_name]
     return str(row["source_id"])
 
 
@@ -479,17 +482,17 @@ def reconcile_batch_apply(
             if merged_zones != existing_zones:
                 enrich_updates["zones_json"] = canonical_json(merged_zones)
 
-        # Merge non-conflicting factual_meta keys
+        # A field filled by a supplement belongs to that source, even when the
+        # NPC row was originally created by another import.
         existing_meta = _parse_json_dict(existing["factual_meta_json"])
-        if npc.factual_meta:
-            merged_meta = dict(existing_meta)
-            meta_changed = False
-            for mk, mv in npc.factual_meta.items():
-                if mk not in merged_meta:
-                    merged_meta[mk] = mv
-                    meta_changed = True
-            if meta_changed:
-                enrich_updates["factual_meta_json"] = canonical_json(merged_meta)
+        merged_meta = {**npc.factual_meta, **existing_meta}
+        added_fields = set(enrich_updates).intersection(NPC_CONFLICT_FIELDS)
+        if added_fields:
+            field_sources = dict(existing_meta.get("field_sources", {}))
+            field_sources.update(dict.fromkeys(added_fields, source_id))
+            merged_meta["field_sources"] = field_sources
+        if merged_meta != existing_meta:
+            enrich_updates["factual_meta_json"] = canonical_json(merged_meta)
 
         if enrich_updates:
             set_clauses = ", ".join(f"{col} = ?" for col in enrich_updates)
@@ -764,8 +767,17 @@ def resolve_conflict(
     *,
     resolution_note: str | None = None,
     project_id: str | None = None,
+    _priority: Mapping[str, int] | None = None,
 ) -> ConflictRecord:
     """Resolve an open conflict by explicitly choosing the authoritative source."""
+
+    def should_select(current: str) -> bool:
+        # A pending pair can predate a third, higher-ranked or manually chosen
+        # source. Record the pairwise decision without displacing that source.
+        return _priority is None or (
+            current in _priority and _priority[winning_source_id] <= _priority[current]
+        )
+
     reviewer = resolved_by.strip()
     if not reviewer:
         raise ValueError("resolved_by must be non-empty")
@@ -807,7 +819,7 @@ def resolve_conflict(
             speaker_key, locale = _parse_npc_canonical_key(canonical_key)
             npc_row = db.fetchone(
                 """
-                SELECT id, factual_meta_json FROM npc
+                SELECT id, source_id, factual_meta_json FROM npc
                 WHERE project_id = ?
                   AND game_flavor = ?
                   AND entity_type = ?
@@ -826,20 +838,21 @@ def resolve_conflict(
                 raise CorpusImportError(
                     f"Target NPC for conflict {conflict_id!r} not found: {canonical_key!r}"
                 )
-            meta_dict = _parse_json_dict(npc_row["factual_meta_json"])
-            resolutions = dict(meta_dict.get("conflict_resolutions", {}))
-            resolutions[field_name] = {
-                "conflict_id": conflict_id,
-                "winning_source_id": winning_source_id,
-                "resolved_value": resolved_value,
-                "resolved_by": reviewer,
-                "resolved_at": now,
-            }
-            meta_dict["conflict_resolutions"] = resolutions
-            db.execute(
-                f"UPDATE npc SET {field_name} = ?, factual_meta_json = ? WHERE id = ?",
-                (resolved_value, canonical_json(meta_dict), npc_row["id"]),
-            )
+            if should_select(_npc_effective_field_source(npc_row, field_name)):
+                meta_dict = _parse_json_dict(npc_row["factual_meta_json"])
+                resolutions = dict(meta_dict.get("conflict_resolutions", {}))
+                resolutions[field_name] = {
+                    "conflict_id": conflict_id,
+                    "winning_source_id": winning_source_id,
+                    "resolved_value": resolved_value,
+                    "resolved_by": reviewer,
+                    "resolved_at": now,
+                }
+                meta_dict["conflict_resolutions"] = resolutions
+                db.execute(
+                    f"UPDATE npc SET {field_name} = ?, factual_meta_json = ? WHERE id = ?",
+                    (resolved_value, canonical_json(meta_dict), npc_row["id"]),
+                )
         elif entity_kind == "utterance":
             flavor, locale, content_type, src_id, speaker_str = _parse_utterance_canonical_key(
                 canonical_key
@@ -865,7 +878,7 @@ def resolve_conflict(
                 raise CorpusImportError(
                     f"Unsupported utterance conflict field for resolution: {field_name!r}"
                 )
-            if (
+            if should_select(str(utt_row["effective_source_id"])) and (
                 utt_row["effective_source_id"] != winning_source_id
                 or utt_row["effective_source_text"] != resolved_value
             ):
@@ -908,25 +921,31 @@ def apply_source_priority(
     resolution_note: str | None = None,
 ) -> list[ConflictRecord]:
     """Resolve open conflicts where both sources appear in `source_priority` (highest first)."""
-    rank_by_source = {src_id: idx for idx, src_id in enumerate(source_priority)}
+    rank_by_source: dict[str, int] = {}
+    for idx, source_id in enumerate(source_priority):
+        rank_by_source.setdefault(source_id, idx)
     resolved: list[ConflictRecord] = []
-    for conflict in list_conflicts(db, project_id, status="open"):
-        ex_rank = rank_by_source.get(conflict.existing_source_id)
-        in_rank = rank_by_source.get(conflict.incoming_source_id)
-        if ex_rank is None or in_rank is None:
-            continue
-        winner = (
-            conflict.existing_source_id if ex_rank <= in_rank else conflict.incoming_source_id
-        )
-        resolved.append(
-            resolve_conflict(
-                db,
-                conflict.id,
-                winner,
-                resolved_by,
-                resolution_note=resolution_note or "Resolved via explicit source priority policy",
+    note = resolution_note or "Resolved via explicit source priority policy"
+    with db.transaction():
+        for conflict in list_conflicts(db, project_id, status="open"):
+            ex_rank = rank_by_source.get(conflict.existing_source_id)
+            in_rank = rank_by_source.get(conflict.incoming_source_id)
+            if ex_rank is None or in_rank is None:
+                continue
+            winner = (
+                conflict.existing_source_id if ex_rank <= in_rank else conflict.incoming_source_id
             )
-        )
+            resolved.append(
+                resolve_conflict(
+                    db,
+                    conflict.id,
+                    winner,
+                    resolved_by,
+                    project_id=project_id,
+                    resolution_note=note,
+                    _priority=rank_by_source,
+                )
+            )
     return resolved
 
 
