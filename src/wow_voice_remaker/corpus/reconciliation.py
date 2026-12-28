@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -28,6 +27,7 @@ from wow_voice_remaker.domain import (
     sha256_text,
     utc_now_iso,
 )
+from wow_voice_remaker.text.wow_tokens import analyze_tokens
 from wow_voice_remaker.voices.assignment import AssignmentResolutionError, AssignmentResolver
 
 # Whitelisted NPC columns subject to explicit cross-source conflict detection & resolution.
@@ -40,12 +40,6 @@ NPC_CONFLICT_FIELDS: tuple[str, ...] = (
     "rank",
     "display_ids_json",
 )
-
-# Supported WoW template tokens (all others of shape `$<letter>` are flagged unsupported).
-_SUPPORTED_SINGLE_TOKENS: frozenset[str] = frozenset({"N", "n", "C", "c", "R", "r", "B", "b"})
-_WOW_DOLLAR_TOKEN_RE = re.compile(r"\$([A-Za-z])")
-_WOW_GENDER_TOKEN_RE = re.compile(r"\$[Gg][^:;]+:[^:;]+;")
-
 
 def npc_canonical_key(speaker_key: SpeakerKey, locale: str) -> str:
     """Return canonical reconciliation key for an NPC including its locale."""
@@ -1220,31 +1214,12 @@ def resolve_npc_race_sex_from_display_models(
 
 
 def detect_unsupported_dynamic_variables(text: str) -> list[str]:
-    """Scan WoW dialogue template text for unknown or malformed `$` dynamic variables."""
-    found: list[str] = []
-    pos = 0
-    length = len(text)
-    while pos < length:
-        idx = text.find("$", pos)
-        if idx == -1 or idx + 1 >= length:
-            break
-        nxt = text[idx + 1]
-        if not nxt.isalpha():
-            pos = idx + 1
-            continue
-        if nxt in ("G", "g"):
-            m = _WOW_GENDER_TOKEN_RE.match(text, idx)
-            if m is not None:
-                pos = m.end()
-            else:
-                found.append(f"${nxt}_malformed")
-                pos = idx + 2
-        elif nxt in _SUPPORTED_SINGLE_TOKENS:
-            pos = idx + 2
-        else:
-            found.append(f"${nxt}")
-            pos = idx + 2
-    return found
+    """Count the same unresolved fields that the spoken-text review sees."""
+    return [
+        token.raw[:2] + "_malformed" if token.raw.startswith(("$G", "$g")) else token.raw
+        for token in analyze_tokens(text).dynamic_tokens
+        if not token.is_supported
+    ]
 
 
 def _conflict_matches_scope(

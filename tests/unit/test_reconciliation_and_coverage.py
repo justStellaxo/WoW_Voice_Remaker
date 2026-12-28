@@ -433,6 +433,12 @@ class TestReconciliationAndCoverage(unittest.TestCase):
     def test_unsupported_dynamic_variable_detection(self) -> None:
         self.assertEqual(
             detect_unsupported_dynamic_variables(
+                "|Hitem:$Z|h[Bridge]|h |Ticon:$P|t $Gthe %s:the {name}; %1$c $Z $Z"
+            ),
+            ["%s", "{name}", "%1$c", "$Z", "$Z"],
+        )
+        self.assertEqual(
+            detect_unsupported_dynamic_variables(
                 "Hail $N! As a $C of $R blood, $Gbrother:sister;,$B take $10 gold."
             ),
             [],

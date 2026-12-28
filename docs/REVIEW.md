@@ -729,3 +729,20 @@ TTS previously accepted the right model on a different worker or device.
 The supervisor checks the worker ID, engine, revision and probed device on
 every handshake. The tests reject an unexpected identity, CPU fallback and
 a different GPU index using model-free processes and a simulated GPU probe.
+
+## Visible dialogue and placeholders
+
+Normalizer `det-v1.3` applies replacements to the spans found by the initial
+parser. A decorated gender expression used to leave a raw control sequence in
+both spoken variants. Player references inside a branch now expand in the
+selected variant. Unknown placeholders in either branch stay visible for
+review. Positional fields such as `%1$c` remain intact, literal pipes are
+preserved, and item IDs and texture paths stay outside the spoken text.
+Coverage now counts unresolved fields from the same parser.
+
+The four regression cases failed before the change. The text and coverage
+suites passed all 42 tests. A separate local check combined twelve valid
+token and formatting examples in all 1,728 ordered triples. The primary
+spoken text and every generated variant were free of unresolved variables
+and presentation controls. Existing project revisions retain their saved
+script until the user prepares a new revision.

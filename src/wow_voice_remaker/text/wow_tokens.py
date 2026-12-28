@@ -19,28 +19,25 @@ _PIPE_NEWLINE_RE = re.compile(r"\|n")
 _ESCAPED_PIPE_RE = re.compile(r"\|\|")
 
 # Supported WoW $ template tokens
-_GENDER_COND_RE = re.compile(r"\$[Gg]([^:;$|\r\n]+):([^:;$|\r\n]+);")
+# Branches can contain player variables. Nested gender expressions remain
+# unsupported so a malformed opener cannot consume the next expression.
+_GENDER_BRANCH = r"((?:[^:;$|\r\n]|\$(?![Gg]))+)"
+_GENDER_COND_RE = re.compile(r"\$[Gg]" + _GENDER_BRANCH + ":" + _GENDER_BRANCH + ";")
 _PLAYER_NAME_RE = re.compile(r"\$[Nn]")
 _PLAYER_CLASS_RE = re.compile(r"\$[Cc]")
 _PLAYER_RACE_RE = re.compile(r"\$[Rr]")
 _DOLLAR_BREAK_RE = re.compile(r"\$[Bb]")
 
 # Unsupported / unknown dynamic variable placeholders
+_FORMAT_FIELD_RE = re.compile(
+    r"(?<!%)%(?:\d+\$)?[csdifuxX](?!\w)"
+    r"|(?<!%)%\([A-Za-z_][A-Za-z0-9_]*\)[csdifuxX]"
+)
 _UNSUPPORTED_VAR_RE = re.compile(
     r"\$[Gg][A-Za-z0-9_:-]*;?"
     r"|\$[A-Za-z]"
-    r"|(?<!%)%(?:\d+\$)?[sdifuxX](?!\w)"
-    r"|(?<!%)%\([A-Za-z_][A-Za-z0-9_]*\)[sdifuxX]"
     r"|<[A-Za-z][A-Za-z0-9_-]{0,31}>"
     r"|\{[A-Za-z_][A-Za-z0-9_-]{0,31}\}"
-)
-
-# Combined supported dynamic token pattern for deterministic ordered replacement
-_SUPPORTED_DYNAMIC_RE = re.compile(
-    r"(?P<gender>\$[Gg](?P<male>[^:;$|\r\n]+):(?P<female>[^:;$|\r\n]+);)"
-    r"|(?P<name>\$[Nn])"
-    r"|(?P<cls>\$[Cc])"
-    r"|(?P<race>\$[Rr])"
 )
 
 # Presentation wrapper tags to ignore when checking sentence-initial position
@@ -170,13 +167,16 @@ def analyze_tokens(text: str) -> TokenAnalysis:
 
     tokens: list[ParsedToken] = []
     scan_buf = list(text)
+    # A literal pipe cannot introduce a texture, link, color or line break.
+    for match in _ESCAPED_PIPE_RE.finditer(text):
+        _mask_span(scan_buf, match.start(), match.end())
 
     # 1. Inline textures: |T...|t (mask entire span; interior is non-spoken asset metadata)
-    for match in _TEXTURE_RE.finditer(text):
+    for match in _TEXTURE_RE.finditer("".join(scan_buf)):
         tokens.append(
             ParsedToken(
                 kind="texture",
-                raw=match.group(0),
+                raw=text[match.start():match.end()],
                 start=match.start(),
                 end=match.end(),
                 is_dynamic=False,
@@ -188,13 +188,13 @@ def analyze_tokens(text: str) -> TokenAnalysis:
     # 2. Hyperlinks: |H...|h[Label]|h (mask protocol wrapper, keep label scannable)
     buf_str = "".join(scan_buf)
     for match in _HYPERLINK_RE.finditer(buf_str):
-        link_data = match.group(1)
-        raw_label = match.group(2)
+        link_data = text[match.start(1):match.end(1)]
+        raw_label = text[match.start(2):match.end(2)]
         clean_label = _clean_hyperlink_label(raw_label)
         tokens.append(
             ParsedToken(
                 kind="hyperlink",
-                raw=match.group(0),
+                raw=text[match.start():match.end()],
                 start=match.start(),
                 end=match.end(),
                 is_dynamic=False,
@@ -212,7 +212,7 @@ def analyze_tokens(text: str) -> TokenAnalysis:
         tokens.append(
             ParsedToken(
                 kind="color_code",
-                raw=match.group(0),
+                raw=text[match.start():match.end()],
                 start=match.start(),
                 end=match.end(),
                 is_dynamic=False,
@@ -231,7 +231,7 @@ def analyze_tokens(text: str) -> TokenAnalysis:
         tokens.append(
             ParsedToken(
                 kind="line_break",
-                raw=match.group(0),
+                raw=text[match.start():match.end()],
                 start=match.start(),
                 end=match.end(),
                 is_dynamic=False,
@@ -244,18 +244,32 @@ def analyze_tokens(text: str) -> TokenAnalysis:
     buf_str = "".join(scan_buf)
     has_gender = False
     for match in _GENDER_COND_RE.finditer(buf_str):
+        if not match.group(1).strip() or not match.group(2).strip():
+            continue
         has_gender = True
         tokens.append(
             ParsedToken(
                 kind="gender_conditional",
-                raw=match.group(0),
+                raw=text[match.start():match.end()],
                 start=match.start(),
                 end=match.end(),
                 is_dynamic=True,
                 is_supported=True,
-                payload={"male": match.group(1), "female": match.group(2)},
+                payload={
+                    "male": text[match.start(1):match.end(1)],
+                    "female": text[match.start(2):match.end(2)],
+                },
             )
         )
+        # Preserve both branches for the player-variable and unsupported-field scans.
+        _mask_span(scan_buf, match.start(), match.start() + 2)
+
+    # In a positional field such as %1$c the dollar is part of the format string.
+    for match in _FORMAT_FIELD_RE.finditer("".join(scan_buf)):
+        tokens.append(ParsedToken(
+            kind="unsupported_var", raw=match.group(0), start=match.start(), end=match.end(),
+            is_dynamic=True, is_supported=False,
+        ))
         _mask_span(scan_buf, match.start(), match.end())
 
     for pattern, kind, is_dynamic in (
@@ -269,7 +283,7 @@ def analyze_tokens(text: str) -> TokenAnalysis:
             tokens.append(
                 ParsedToken(
                     kind=kind,
-                    raw=match.group(0),
+                    raw=text[match.start():match.end()],
                     start=match.start(),
                     end=match.end(),
                     is_dynamic=is_dynamic,
@@ -280,8 +294,6 @@ def analyze_tokens(text: str) -> TokenAnalysis:
 
     # 6. Unsupported / unknown dynamic variables remaining in scan buffer
     buf_str = "".join(scan_buf)
-    unsupported_seen: list[str] = []
-    unsupported_set: set[str] = set()
     for match in _UNSUPPORTED_VAR_RE.finditer(buf_str):
         raw_tok = match.group(0)
         tokens.append(
@@ -294,17 +306,12 @@ def analyze_tokens(text: str) -> TokenAnalysis:
                 is_supported=False,
             )
         )
-        if raw_tok not in unsupported_set:
-            unsupported_set.add(raw_tok)
-            unsupported_seen.append(raw_tok)
-        _mask_span(scan_buf, match.start(), match.end())
-
     tokens.sort(key=lambda tok: (tok.start, tok.end, tok.kind))
     has_dynamic = any(tok.is_dynamic for tok in tokens)
 
     return TokenAnalysis(
         found_tokens=tuple(tokens),
-        unsupported_tokens=tuple(unsupported_seen),
+        unsupported_tokens=tuple(dict.fromkeys(tok.raw for tok in tokens if not tok.is_supported)),
         has_dynamic_vars=has_dynamic,
         has_gender_conditional=has_gender,
     )
@@ -312,64 +319,53 @@ def analyze_tokens(text: str) -> TokenAnalysis:
 
 def _substitute_supported_dynamic(
     text: str,
+    analysis: TokenAnalysis,
     *,
     substitutions: NeutralSubstitutions,
     gender_branch: str | None = None,
     record_logs: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Replace supported dynamic tokens in non-texture spans using neutral or branch forms."""
+    """Apply the visible source spans identified in Stage 1, including branch contents."""
     logs: list[dict[str, Any]] = []
-
-    # Protect |T...|t spans so their contents are never rewritten during Stage 2
-    texture_spans = [(m.start(), m.end()) for m in _TEXTURE_RE.finditer(text)]
-
-    def _inside_texture(pos: int) -> bool:
-        return any(start <= pos < end for start, end in texture_spans)
-
-    def _replace(match: re.Match[str]) -> str:
-        if _inside_texture(match.start()):
-            return match.group(0)
-
-        raw = match.group(0)
-        if match.group("gender") is not None:
-            male = match.group("male")
-            female = match.group("female")
-            if gender_branch == "male":
-                chosen = male
-                rule_id = "wow_token_gender_male"
-            elif gender_branch == "female":
-                chosen = female
-                rule_id = "wow_token_gender_female"
-            else:
-                chosen = _apply_sentence_case(
-                    substitutions.resolve_gender(male, female),
-                    text,
-                    match.start(),
-                )
-                rule_id = "wow_token_gender_neutral"
-        elif match.group("name") is not None:
-            chosen = _apply_sentence_case(substitutions.player_name, text, match.start())
-            rule_id = "wow_token_player_name"
-        elif match.group("cls") is not None:
-            chosen = _apply_sentence_case(substitutions.player_class, text, match.start())
-            rule_id = "wow_token_player_class"
-        else:
-            chosen = _apply_sentence_case(substitutions.player_race, text, match.start())
-            rule_id = "wow_token_player_race"
-
-        if record_logs:
-            logs.append(
-                {
-                    "stage": 2,
-                    "rule_id": rule_id,
-                    "before": raw,
-                    "after": chosen,
-                }
+    edits: list[tuple[int, int, str, str]] = []
+    for token in analysis.dynamic_tokens:
+        if not token.is_supported:
+            continue
+        start, end = token.start, token.end
+        if token.kind == "gender_conditional":
+            male, female = token.payload["male"], token.payload["female"]
+            if gender_branch is not None:
+                # Delete the delimiters and the unused branch. Player tokens in
+                # the retained branch keep their original source offsets.
+                if gender_branch == "male":
+                    left, right = start + 2, start + 2 + len(male)
+                else:
+                    left, right = end - 1 - len(female), end - 1
+                edits.extend(((start, left, "", ""), (right, end, "", "")))
+                continue
+            word = substitutions.resolve_gender(
+                strip_presentation_markup(male)[0], strip_presentation_markup(female)[0]
             )
-        return chosen
+            rule = "wow_token_gender_neutral"
+        else:
+            word = getattr(substitutions, token.kind)
+            rule = "wow_token_" + token.kind
+        edits.append((start, end, _apply_sentence_case(word, text, start), rule))
 
-    resolved = _SUPPORTED_DYNAMIC_RE.sub(_replace, text)
-    return resolved, logs
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement, rule in sorted(edits):
+        if start < cursor:
+            continue  # Covered by a neutral replacement or discarded branch.
+        parts.extend((text[cursor:start], replacement))
+        cursor = end
+        if record_logs and rule:
+            logs.append({
+                "stage": 2, "rule_id": rule,
+                "before": text[start:end], "after": replacement,
+            })
+    parts.append(text[cursor:])
+    return "".join(parts), logs
 
 
 def resolve_dynamic_tokens(
@@ -415,7 +411,7 @@ def resolve_dynamic_tokens(
 
     # STRICT_NEUTRAL or VARIANT_EXPAND: compute neutral baseline first
     neutral_text, logs = _substitute_supported_dynamic(
-        text,
+        text, analysis,
         substitutions=subs,
         gender_branch=None,
         record_logs=True,
@@ -429,13 +425,13 @@ def resolve_dynamic_tokens(
 
     if policy == DynamicVarPolicy.VARIANT_EXPAND and analysis.has_gender_conditional:
         male_text, _ = _substitute_supported_dynamic(
-            text,
+            text, analysis,
             substitutions=subs,
             gender_branch="male",
             record_logs=False,
         )
         female_text, _ = _substitute_supported_dynamic(
-            text,
+            text, analysis,
             substitutions=subs,
             gender_branch="female",
             record_logs=False,
@@ -488,7 +484,11 @@ def resolve_dynamic_tokens(
 def strip_presentation_markup(text: str) -> tuple[str, tuple[dict[str, Any], ...]]:
     """Strip WoW presentation-only markup (|T, |c...|r, |H...|h, $B, |n) while keeping text."""
     logs: list[dict[str, Any]] = []
-    current = text
+    # Protect escaped pipes before any markup regex can consume the second pipe.
+    escaped_pipe = "\ue000"
+    while escaped_pipe in text:
+        escaped_pipe += "\ue001"
+    current = text.replace("||", escaped_pipe)
 
     # 1. Strip inline textures: |T...|t
     def _strip_texture(match: re.Match[str]) -> str:
@@ -561,18 +561,9 @@ def strip_presentation_markup(text: str) -> tuple[str, tuple[dict[str, Any], ...
     current = _PIPE_NEWLINE_RE.sub(_replace_break, current)
 
     # 5. Escaped literal pipes: || -> |
-    if "||" in current:
-        before_pipe = current
-        current = _ESCAPED_PIPE_RE.sub("|", current)
-        if current != before_pipe:
-            logs.append(
-                {
-                    "stage": 3,
-                    "rule_id": "unescape_pipe",
-                    "before": "||",
-                    "after": "|",
-                }
-            )
+    if escaped_pipe in current:
+        current = current.replace(escaped_pipe, "|")
+        logs.append({"stage": 3, "rule_id": "unescape_pipe", "before": "||", "after": "|"})
 
     return current, tuple(logs)
 

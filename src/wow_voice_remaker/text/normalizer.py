@@ -25,7 +25,7 @@ from wow_voice_remaker.text.wow_tokens import (
     strip_presentation_markup,
 )
 
-RULESET_VERSION: str = "det-v1.2"
+RULESET_VERSION: str = "det-v1.3"
 
 # ---------------------------------------------------------------------------
 # Stage 3: Whitespace and punctuation normalization patterns

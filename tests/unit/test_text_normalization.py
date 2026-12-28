@@ -69,6 +69,38 @@ class TestSamplePronunciationsRecipe(unittest.TestCase):
 
 
 class TestWowTokensAndPolicies(unittest.TestCase):
+    def test_colored_gender_branches_and_embedded_player_name(self) -> None:
+        raw = "Hail $G|cffff0000Lord|r:|cff00ff00Lady|r;! $GMy son $N:My daughter $N;."
+        result = normalize_text(raw, policy=DynamicVarPolicy.VARIANT_EXPAND)
+        self.assertEqual(result.dynamic_var_status, "variant_expanded")
+        self.assertEqual(result.spoken_text, "Hail traveler! Comrade.")
+        self.assertEqual(result.variants["sex=male"], "Hail Lord! My son adventurer.")
+        self.assertEqual(result.variants["sex=female"], "Hail Lady! My daughter adventurer.")
+        for token in analyze_tokens(raw).found_tokens:
+            self.assertEqual(token.raw, raw[token.start:token.end])
+
+    def test_unresolved_branch_and_positional_fields_stay_visible_for_review(self) -> None:
+        raw = "Bring $Gthe %s:the {title}; for %1$c. $N!"
+        result = normalize_text(raw, policy=DynamicVarPolicy.VARIANT_EXPAND)
+        self.assertEqual(result.unsupported_tokens, ("%s", "{title}", "%1$c"))
+        self.assertEqual(result.dynamic_var_status, "unsupported_dynamic")
+        self.assertIn("%1$c", result.spoken_text)
+        self.assertIn("the %s", result.variants["sex=male"])
+        self.assertIn("the {title}", result.variants["sex=female"])
+
+    def test_visible_text_only_and_literal_pipe_escapes(self) -> None:
+        raw = "Read |Hitem:$N:$Z|h[$N]|h. |Ticon:$N:%s|t"
+        analysis = analyze_tokens(raw)
+        self.assertEqual(analysis.unsupported_tokens, ())
+        resolved = resolve_dynamic_tokens(raw, analysis)
+        self.assertEqual(resolved.text, "Read |Hitem:$N:$Z|h[adventurer]|h. |Ticon:$N:%s|t")
+        self.assertEqual(len(resolved.transformations), 1)
+        self.assertEqual(normalize_text(raw).spoken_text, "Read adventurer.")
+        raw = "Use ||n, ||Ticon||t, ||cffffffffText||r.|||nNext"
+        self.assertEqual(strip_presentation_markup(raw)[0],
+                         "Use |n, |Ticon|t, |cffffffffText|r.|\nNext")
+        self.assertEqual([t.raw for t in analyze_tokens(raw).found_tokens], ["|n"])
+
     def test_analyze_supported_dynamic_and_formatting_tokens(self) -> None:
         raw = (
             "|cffffd100Greetings, $N!|r As a $r $c, take "
