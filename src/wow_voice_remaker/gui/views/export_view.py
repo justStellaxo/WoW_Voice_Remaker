@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 EXPORT_ADAPTER_IDS: tuple[str, ...] = (
     "classic_era_voiceover",
     "tbc_anniversary_voiceover",
+    "forever_voiceover",
     "legacy_1_12_1",
     "legacy_2_4_3",
 )
@@ -22,6 +23,7 @@ EXPORT_ADAPTER_IDS: tuple[str, ...] = (
 DEFAULT_ADAPTER_BY_FLAVOR: dict[GameFlavor, str] = {
     GameFlavor.CLASSIC_ERA: "classic_era_voiceover",
     GameFlavor.TBC_ANNIVERSARY: "tbc_anniversary_voiceover",
+    GameFlavor.WOW_FOREVER: "forever_voiceover",
     GameFlavor.LEGACY_1_12_1: "legacy_1_12_1",
     GameFlavor.LEGACY_2_4_3: "legacy_2_4_3",
 }

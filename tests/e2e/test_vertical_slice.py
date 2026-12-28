@@ -443,6 +443,7 @@ class TestVerticalSliceE2E(unittest.TestCase):
             {
                 "classic_era_voiceover",
                 "tbc_anniversary_voiceover",
+                "forever_voiceover",
                 "legacy_1_12_1",
                 "legacy_2_4_3",
             },
@@ -450,6 +451,8 @@ class TestVerticalSliceE2E(unittest.TestCase):
         self.assertFalse(specs["classic_era_voiceover"].legacy_mode)
         self.assertEqual(specs["classic_era_voiceover"].interface_version, "11509")
         self.assertEqual(specs["tbc_anniversary_voiceover"].interface_version, "20506")
+        self.assertFalse(specs["forever_voiceover"].legacy_mode)
+        self.assertEqual(specs["forever_voiceover"].interface_version, "16001")
         self.assertTrue(specs["legacy_1_12_1"].legacy_mode)
         self.assertEqual(specs["legacy_1_12_1"].interface_version, "11200")
         self.assertEqual(specs["legacy_1_12_1"].required_preset_id, "legacy_112_mp3_cbr")

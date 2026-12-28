@@ -53,7 +53,7 @@ class TestDomainEnums(unittest.TestCase):
     def test_game_flavor_values(self) -> None:
         self.assertEqual(
             [f.value for f in GameFlavor],
-            ["classic_era", "tbc_anniversary", "legacy_1_12_1", "legacy_2_4_3"],
+            ["classic_era", "tbc_anniversary", "wow_forever", "legacy_1_12_1", "legacy_2_4_3"],
         )
 
     def test_content_type_values(self) -> None:

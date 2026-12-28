@@ -15,6 +15,7 @@ from wow_voice_remaker.audio.pcm import PCMStats, analyze_wav_pcm
 from wow_voice_remaker.audio.presets import (
     ARCHIVE_OGG_Q4,
     CLASSIC_VOICEOVER_MP3_64K,
+    FOREVER_VOICEOVER_MP3_64K,
     LEGACY_112_MP3_CBR,
     LEGACY_243_MP3_CBR,
     LOSSLESS_FLAC,
@@ -30,6 +31,7 @@ __all__ = [
     "AudioProbeInfo",
     "CLASSIC_VOICEOVER_MP3_64K",
     "FFmpegTools",
+    "FOREVER_VOICEOVER_MP3_64K",
     "LEGACY_112_MP3_CBR",
     "LEGACY_243_MP3_CBR",
     "LOSSLESS_FLAC",

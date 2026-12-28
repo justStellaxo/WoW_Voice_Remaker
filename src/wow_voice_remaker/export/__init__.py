@@ -55,6 +55,7 @@ from wow_voice_remaker.export.validator import (
 )
 from wow_voice_remaker.export.voiceover_classic import (
     ClassicEraVoiceOverAdapter,
+    ForeverVoiceOverAdapter,
     TBCAnniversaryVoiceOverAdapter,
     compute_modern_voiceover_keys,
     query_approved_export_records,
@@ -63,6 +64,7 @@ from wow_voice_remaker.export.voiceover_classic import (
 _ADAPTER_FACTORIES: dict[str, Callable[[], ExportAdapter]] = {
     ClassicEraVoiceOverAdapter._spec.adapter_id: ClassicEraVoiceOverAdapter,
     TBCAnniversaryVoiceOverAdapter._spec.adapter_id: TBCAnniversaryVoiceOverAdapter,
+    ForeverVoiceOverAdapter._spec.adapter_id: ForeverVoiceOverAdapter,
     Legacy1121Adapter._spec.adapter_id: Legacy1121Adapter,
     Legacy243Adapter._spec.adapter_id: Legacy243Adapter,
 }
@@ -70,6 +72,7 @@ _ADAPTER_FACTORIES: dict[str, Callable[[], ExportAdapter]] = {
 _DEFAULT_ADAPTER_BY_FLAVOR: dict[GameFlavor, str] = {
     GameFlavor.CLASSIC_ERA: "classic_era_voiceover",
     GameFlavor.TBC_ANNIVERSARY: "tbc_anniversary_voiceover",
+    GameFlavor.WOW_FOREVER: "forever_voiceover",
     GameFlavor.LEGACY_1_12_1: "legacy_1_12_1",
     GameFlavor.LEGACY_2_4_3: "legacy_2_4_3",
 }
@@ -110,6 +113,7 @@ __all__ = [
     "ExportAdapter",
     "ExportAdapterSpec",
     "ExportRecord",
+    "ForeverVoiceOverAdapter",
     "InstallReceipt",
     "Legacy1121Adapter",
     "Legacy243Adapter",

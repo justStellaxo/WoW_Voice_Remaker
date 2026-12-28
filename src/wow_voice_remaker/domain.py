@@ -20,6 +20,7 @@ from typing import Any
 class GameFlavor(StrEnum):
     CLASSIC_ERA = "classic_era"
     TBC_ANNIVERSARY = "tbc_anniversary"
+    WOW_FOREVER = "wow_forever"
     LEGACY_1_12_1 = "legacy_1_12_1"
     LEGACY_2_4_3 = "legacy_2_4_3"
 

@@ -143,6 +143,31 @@ TBC_VOICEOVER_MP3_64K = MasteringPreset(
     notes="Modern TBC Anniversary VoiceOver addon delivery preset.",
 )
 
+FOREVER_VOICEOVER_MP3_64K = MasteringPreset(
+    preset_id="forever_voiceover_mp3_64k",
+    version="1.0",
+    display_name="WoW Forever VoiceOver MP3 (64 kbps Mono)",
+    target_flavor="wow_forever",
+    format="mp3",
+    codec="libmp3lame",
+    sample_rate_hz=44100,
+    channels=1,
+    bitrate_kbps=64,
+    vbr_quality=None,
+    cbr_strict=False,
+    target_lufs=-16.0,
+    true_peak_dbtp=-1.5,
+    loudness_range_lra=11.0,
+    trim_silence=True,
+    trim_threshold_db=-45.0,
+    trim_min_duration_s=0.05,
+    fade_in_ms=12,
+    fade_out_ms=15,
+    lead_pad_ms=40,
+    tail_pad_ms=80,
+    notes="Modern WoW Forever VoiceOver addon delivery preset.",
+)
+
 LEGACY_112_MP3_CBR = MasteringPreset(
     preset_id="legacy_112_mp3_cbr",
     version="1.0",
@@ -248,6 +273,7 @@ LOSSLESS_FLAC = MasteringPreset(
 _BUILTIN_PRESETS: tuple[MasteringPreset, ...] = (
     CLASSIC_VOICEOVER_MP3_64K,
     TBC_VOICEOVER_MP3_64K,
+    FOREVER_VOICEOVER_MP3_64K,
     LEGACY_112_MP3_CBR,
     LEGACY_243_MP3_CBR,
     ARCHIVE_OGG_Q4,
@@ -274,6 +300,7 @@ def list_presets() -> tuple[MasteringPreset, ...]:
 __all__ = [
     "ARCHIVE_OGG_Q4",
     "CLASSIC_VOICEOVER_MP3_64K",
+    "FOREVER_VOICEOVER_MP3_64K",
     "LEGACY_112_MP3_CBR",
     "LEGACY_243_MP3_CBR",
     "LOSSLESS_FLAC",

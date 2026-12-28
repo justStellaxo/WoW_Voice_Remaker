@@ -1,4 +1,4 @@
-"""Modern Classic Era & TBC Anniversary VoiceOver data-module export adapters."""
+"""Modern Classic Era, TBC Anniversary and Forever VoiceOver data-module export adapters."""
 
 from __future__ import annotations
 
@@ -378,7 +378,7 @@ def query_approved_export_records(
 
 
 def _render_modern_toc(spec: ExportAdapterSpec, locale: str) -> str:
-    """Render deterministic VoiceOver `.toc` file for modern Classic Era / TBC clients."""
+    """Render deterministic VoiceOver `.toc` file for modern clients."""
     lines = [
         f"## Interface: {spec.interface_version}",
         f"## Title: {spec.display_name} ({locale})",
@@ -608,8 +608,43 @@ class TBCAnniversaryVoiceOverAdapter(VoiceOverAdapterBase):
     )
 
 
+class ForeverVoiceOverAdapter(VoiceOverAdapterBase):
+    """VoiceOver data-module exporter targeting World of Warcraft: Forever (1.60.x).
+
+    The client reads the plain TOC when no `_Forever.toc` or `_Camelot.toc` exists. It refuses
+    a module whose Interface number belongs to another client, even as an outdated addon.
+    """
+
+    _spec = ExportAdapterSpec(
+        adapter_id="forever_voiceover",
+        display_name="AI VoiceOver Data - Forever",
+        module_name="AI_VoiceOverData_Forever",
+        toc_filename="AI_VoiceOverData_Forever.toc",
+        interface_version="16001",
+        game_flavor=GameFlavor.WOW_FOREVER,
+        target_clients=("World of Warcraft: Forever 1.60.x", "AI_VoiceOver Data Module v1"),
+        required_preset_id="forever_voiceover_mp3_64k",
+        audio_format="mp3",
+        lookup_table_global="AI_VoiceOverData_Forever_Lookup",
+        sound_length_table_global="AI_VoiceOverData_Forever_SoundLengths",
+        required_files=(
+            "AI_VoiceOverData_Forever.toc",
+            MODULE_FILE,
+            "generated/lookup-data.lua",
+            "generated/sound-length-data.lua",
+            "generated/manifest.json",
+        ),
+        playback_notes=(
+            "VoiceOver 1.4.5 does not load on this client without a compatibility layer. "
+            "See docs/PLAYER_CONTRACT.md."
+        ),
+        legacy_mode=False,
+    )
+
+
 __all__ = [
     "ClassicEraVoiceOverAdapter",
+    "ForeverVoiceOverAdapter",
     "TBCAnniversaryVoiceOverAdapter",
     "VoiceOverAdapterBase",
     "compute_modern_voiceover_keys",

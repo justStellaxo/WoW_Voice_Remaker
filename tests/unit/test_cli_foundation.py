@@ -50,6 +50,13 @@ class TestConfigAndDoctor(unittest.TestCase):
             self.assertEqual(found.count(str(fake_wow)), 1)
             self.assertNotIn(str(empty_dir.resolve()), found)
 
+    def test_discovery_accepts_new_client_folders_by_their_layout(self) -> None:
+        with temp_dir() as tmp:
+            for name, expected in (("_forever_", True), ("_someday_", True), ("backup", False)):
+                with self.subTest(folder=name):
+                    root = make_fake_wow_install(tmp / name, flavor_dir=name)
+                    self.assertEqual(str(root) in discover_wow_installations((root,)), expected)
+
     def test_run_doctor_no_gpu_mocked(self) -> None:
         real_which = __import__("shutil").which
 

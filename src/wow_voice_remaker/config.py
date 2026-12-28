@@ -39,9 +39,11 @@ _WOW_FLAVOR_DIRS = frozenset(
         "_classic_",
         "_anniversary_",
         "_classic_beta_",
+        "_forever_",
         "_retail_",
     }
 )
+_CLIENT_DIR_RE = re.compile(r"_[a-z0-9]+(?:_[a-z0-9]+)*_")
 _WOW_EXECUTABLES = frozenset(
     {
         "Wow.exe",
@@ -52,6 +54,7 @@ _WOW_EXECUTABLES = frozenset(
 _FLAVOR_DEFAULTS: dict[GameFlavor, tuple[str, str]] = {
     GameFlavor.CLASSIC_ERA: ("classic", "vanilla"),
     GameFlavor.TBC_ANNIVERSARY: ("classic", "tbc"),
+    GameFlavor.WOW_FOREVER: ("mainline", "forever"),
     GameFlavor.LEGACY_1_12_1: ("legacy", "vanilla"),
     GameFlavor.LEGACY_2_4_3: ("legacy", "tbc"),
 }
@@ -194,6 +197,7 @@ def build_project_config(
         preset = {
             GameFlavor.CLASSIC_ERA: "classic_voiceover_mp3_64k",
             GameFlavor.TBC_ANNIVERSARY: "tbc_voiceover_mp3_64k",
+            GameFlavor.WOW_FOREVER: "forever_voiceover_mp3_64k",
             GameFlavor.LEGACY_1_12_1: "legacy_112_mp3_cbr",
             GameFlavor.LEGACY_2_4_3: "legacy_243_mp3_cbr",
         }[flavor]
@@ -307,6 +311,12 @@ def _looks_like_wow_install(directory: Path) -> bool:
     if entries & _WOW_FLAVOR_DIRS:
         return True
     if (directory / "Interface" / "AddOns").is_dir():
+        return True
+    # Recognize clients added later by their layout instead of guessing their folder name.
+    if any(
+        _CLIENT_DIR_RE.fullmatch(name) and (directory / name / "Interface" / "AddOns").is_dir()
+        for name in entries
+    ):
         return True
     if (entries & _WOW_EXECUTABLES) and ("Data" in entries or "Interface" in entries):
         return True
