@@ -68,7 +68,7 @@ jobs:
           python -m pip install build
           python -m build
           python -m venv "$RUNNER_TEMP/wheel-smoke"
-          "$RUNNER_TEMP/wheel-smoke/bin/python" -m pip install --no-deps dist/*.whl
+          "$RUNNER_TEMP/wheel-smoke/bin/python" -I -m pip install --no-deps dist/*.whl
           "$RUNNER_TEMP/wheel-smoke/bin/python" -I tests/packaging/check_wheel.py
 
       - name: Verify zero PyTorch / AI packages are installed

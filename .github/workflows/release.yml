@@ -97,7 +97,7 @@ jobs:
 
       - name: Test installed wheel without source paths
         run: |
-          python -m pip install --no-deps dist/*.whl
+          python -I -m pip install --no-deps dist/*.whl
           python -I tests/packaging/check_wheel.py
 
       - name: Upload Python distribution artifacts
