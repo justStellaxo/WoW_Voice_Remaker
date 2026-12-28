@@ -342,3 +342,17 @@ presenters on a workspace change and preserves navigation. Refreshing the
 same service retains the chosen adapter and connection ownership. The
 service translates SQLite startup failures into workspace errors for the
 CLI, API and GUI. Opening a damaged project leaves the active project intact.
+
+## Corpus import integrity
+
+A CSV with two languages for the same speaker dropped one NPC, leaving an
+unlinked line. Language now participates in the in-file speaker key.
+Duplicate column names, malformed quoting and surplus cells fail inspection.
+An invalid numeric ID no longer aborts a complete CMaNGOS, Questie or
+SavedVariables import or overflows SQLite. An invalid explicit quest ender
+does not transfer dialogue to the quest starter.
+
+The importer checks the parsed hash against the file being archived before
+publishing a source record. A changed snapshot rolls back the import even
+when raw copying is off. Tests also cover an invalid or duplicate source ID
+and a failed reconciliation leaving no new raw file.

@@ -105,9 +105,8 @@ class CMaNGOSExtractImporter:
             starter_type = normalize_entity_type(q.get("starter_entity_type"), default="creature")
             starter_id = parse_optional_int(q.get("starter_entity_id", q.get("entity_id")))
             ender_type = normalize_entity_type(q.get("ender_entity_type"), default=starter_type)
-            ender_id = parse_optional_int(q.get("ender_entity_id"))
-            if ender_id is None:
-                ender_id = starter_id
+            raw_ender = q.get("ender_entity_id")
+            ender_id = starter_id if raw_ender is None else parse_optional_int(raw_ender)
 
             stage_specs = (
                 (

@@ -28,20 +28,28 @@ class VoiceOverCSVImporter:
 
     def parse(self, source_path: Path, meta: ImportSourceMeta) -> ParsedBatch:
         path = Path(source_path)
+        try:
+            return self._parse_csv(path, meta)
+        except (csv.Error, UnicodeDecodeError) as exc:
+            raise CorpusImportError(f"Invalid VoiceOver CSV file: {exc}") from exc
+
+    def _parse_csv(self, path: Path, meta: ImportSourceMeta) -> ParsedBatch:
         if not path.is_file():
             raise FileNotFoundError(f"VoiceOver CSV snapshot not found: {path}")
 
         file_hash = sha256_file(path)
         warnings: list[str] = []
-        npcs_by_key: dict[tuple[str, int], ParsedNPC] = {}
+        npcs_by_key: dict[tuple[str, int, str], ParsedNPC] = {}
         utterances: list[ParsedUtterance] = []
 
         with path.open(encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
+            reader = csv.DictReader(handle, strict=True)
             if not reader.fieldnames:
                 raise CorpusImportError(f"CSV file has no header row: {path}")
 
             header_map = {col.strip().lower(): col for col in reader.fieldnames if col is not None}
+            if len(header_map) != len(reader.fieldnames):
+                raise CorpusImportError("VoiceOver CSV contains duplicate column names")
             missing = sorted(_REQUIRED_COLUMNS - set(header_map))
             if missing:
                 raise CorpusImportError(
@@ -56,6 +64,8 @@ class VoiceOverCSVImporter:
                 return "" if val is None else val.strip()
 
             for row_num, raw_row in enumerate(reader, start=2):
+                if None in raw_row:
+                    raise CorpusImportError(f"Row {row_num}: more values than CSV columns")
                 source_role = _get(raw_row, "source")
                 text = _get(raw_row, "text")
                 npc_name = _get(raw_row, "name")
@@ -68,12 +78,8 @@ class VoiceOverCSVImporter:
                     warnings.append(f"Row {row_num}: skipped row missing speaker name")
                     continue
 
-                try:
-                    entity_id = parse_optional_int(raw_id)
-                except ValueError:
-                    warnings.append(f"Row {row_num}: skipped non-integer entity id {raw_id!r}")
-                    continue
-                if entity_id is None or entity_id < 0:
+                entity_id = parse_optional_int(raw_id)
+                if entity_id is None:
                     warnings.append(f"Row {row_num}: skipped invalid entity id {raw_id!r}")
                     continue
 
@@ -94,13 +100,12 @@ class VoiceOverCSVImporter:
                 raw_display_id = _get(raw_row, "display_id")
                 display_ids: tuple[int, ...] = ()
                 if raw_display_id:
-                    try:
-                        parsed_disp = parse_optional_int(raw_display_id)
-                        if parsed_disp is not None and parsed_disp > 0:
-                            display_ids = (parsed_disp,)
-                    except ValueError:
+                    parsed_disp = parse_optional_int(raw_display_id)
+                    if parsed_disp:
+                        display_ids = (parsed_disp,)
+                    elif parsed_disp is None:
                         warnings.append(
-                            f"Row {row_num}: ignored non-integer display_id {raw_display_id!r}"
+                            f"Row {row_num}: ignored invalid display_id {raw_display_id!r}"
                         )
 
                 subname = _get(raw_row, "subname") or None
@@ -135,7 +140,7 @@ class VoiceOverCSVImporter:
                     factual_meta=factual_meta,
                 )
 
-                npc_lookup = (entity_type, entity_id)
+                npc_lookup = (entity_type, entity_id, row_locale)
                 if npc_lookup not in npcs_by_key:
                     npcs_by_key[npc_lookup] = npc_record
                 else:

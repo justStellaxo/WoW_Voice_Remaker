@@ -16,6 +16,7 @@ from wow_voice_remaker.domain import (
     SpeakerKey,
     UtteranceKey,
     canonical_json,
+    sha256_file,
     sha256_text,
     utc_now_iso,
 )
@@ -345,6 +346,8 @@ class CorpusImportEngine:
             )
         path = Path(source_path)
         batch = adapter.parse(path, meta)
+        if sha256_file(path) != batch.file_sha256:
+            raise CorpusImportError("Source changed during inspection. Inspect it again.")
 
         from wow_voice_remaker.corpus.reconciliation import reconcile_batch_preview
 
@@ -367,15 +370,16 @@ class CorpusImportEngine:
                 f"ImportSourceMeta.adapter_id ({meta.adapter_id!r}) does not match "
                 f"importer.adapter_id ({adapter.adapter_id!r})"
             )
+        if source_id is not None and (not isinstance(source_id, str) or not source_id.strip()):
+            raise CorpusImportError("source_id must be a non-empty string")
+        resolved_source_id = source_id.strip() if source_id else f"src-{uuid.uuid4().hex[:12]}"
         path = Path(source_path)
         batch = adapter.parse(path, meta)
 
         raw_snapshot_rel_path: str | None = None
-        if copy_raw_snapshot and self.artifact_store is not None:
-            stored = self.artifact_store.store_file("raw", path)
-            raw_snapshot_rel_path = stored.rel_path
-
-        resolved_source_id = source_id.strip() if source_id else f"src-{uuid.uuid4().hex[:12]}"
+        if not (copy_raw_snapshot and self.artifact_store is not None):
+            if sha256_file(path) != batch.file_sha256:
+                raise CorpusImportError("Source changed during import. Inspect it again.")
         imported_at = utc_now_iso()
 
         merged_extra = dict(batch.extra_metadata)
@@ -391,6 +395,8 @@ class CorpusImportEngine:
         from wow_voice_remaker.corpus.reconciliation import reconcile_batch_apply
 
         with self.db.transaction():
+            if self.db.fetchone("SELECT 1 FROM corpus_source WHERE id = ?", (resolved_source_id,)):
+                raise CorpusImportError("A corpus source with this ID already exists")
             self.db.execute(
                 """
                 INSERT INTO corpus_source (
@@ -436,9 +442,15 @@ class CorpusImportEngine:
                 "warnings": list(applied["warnings"]),
                 "extra_metadata": merged_extra,
             }
+            stats_json = canonical_json(stats_payload)
+            if copy_raw_snapshot and self.artifact_store is not None:
+                stored = self.artifact_store.store_file(
+                    "raw", path, expected_sha256=batch.file_sha256
+                )
+                raw_snapshot_rel_path = stored.rel_path
             self.db.execute(
-                "UPDATE corpus_source SET stats_json = ? WHERE id = ?",
-                (canonical_json(stats_payload), resolved_source_id),
+                "UPDATE corpus_source SET stats_json = ?, raw_snapshot_path = ? WHERE id = ?",
+                (stats_json, raw_snapshot_rel_path, resolved_source_id),
             )
 
         return ApplyReport(
@@ -523,16 +535,19 @@ def normalize_entity_type(raw: str | None, *, default: str = "creature") -> str:
 
 
 def parse_optional_int(raw: Any) -> int | None:
-    if raw is None:
+    """Parse a nonnegative source ID that can be stored in an SQLite INTEGER."""
+    if type(raw) is int:
+        value = raw
+    elif isinstance(raw, str) and raw.strip().isdecimal():
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+    elif isinstance(raw, float) and raw.is_integer():
+        value = int(raw)
+    else:
         return None
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
-        return raw
-    text = str(raw).strip()
-    if not text:
-        return None
-    return int(text)
+    return value if 0 <= value < 2**63 else None
 
 
 __all__ = [

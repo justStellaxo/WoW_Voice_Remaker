@@ -126,6 +126,8 @@ class ArtifactStore:
         kind: str,
         src_path: Path,
         ext: str | None = None,
+        *,
+        expected_sha256: str | None = None,
     ) -> StoredArtifact:
         """Atomically stream-copy and SHA-256 hash a file into the content-addressed store."""
         valid_kind = self._validate_kind(kind)
@@ -152,6 +154,8 @@ class ArtifactStore:
                 os.fsync(dst_handle.fileno())
 
             digest = hasher.hexdigest()
+            if expected_sha256 is not None and digest != expected_sha256.lower():
+                raise SecurityError("Source file changed before its snapshot could be stored")
             shard_dir = self.resolve_path(f"{valid_kind}/{digest[:2]}")
             shard_dir.mkdir(parents=True, exist_ok=True)
             rel_path = f"{valid_kind}/{digest[:2]}/{digest}.{norm_ext}"
