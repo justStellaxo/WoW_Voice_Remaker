@@ -32,7 +32,44 @@ QuestieDB is a useful source of entity mappings and community corrections across
 
 ### SavedVariables discovery
 
-A later addon component records dialogue observed in game but missing from the project. WoW writes this data on logout/reload. The desktop importer:
+`addons/WVR_Capture` is a small addon for World of Warcraft: Forever. The game
+receives quest and gossip texts from the server, so they are not in its files. The
+addon saves the texts that you open yourself.
+
+1. Copy the folder `WVR_Capture` to `World of Warcraft/_forever_/Interface/AddOns`
+   and restart the game.
+2. Play as usual. The addon saves quest texts, gossip, greetings, books and
+   inscriptions. `/wvrcapture` shows how many texts it has.
+3. Log out or type `/reload`. The game then writes
+   `_forever_/WTF/Account/<account>/SavedVariables/WVR_Capture.lua`.
+4. Import a copy of that file into a project for Forever with the source type
+   `savedvariables_lua`.
+
+For each speaker it saves the ID, name, sex, race, creature type, faction, display
+ID, zones and subzones, where the client reveals them. It does not act in the game
+and sends nothing. It leaves out letters written by players, shared quests from
+players and the realm name.
+
+Know these limits before you use a capture:
+
+- **Not tested in the real game.** The tests use a simulated client.
+- The game fills in the name, class and race of your character. The addon turns them
+  back into `$N`, `$C` and `$R`, but cannot know if a text always contains that word.
+  A character with an unusual name avoids most mistakes. Review texts with
+  placeholders.
+- Wording that depends on the sex of your character is saved as you saw it. If you
+  see other wordings later, they are kept as `otherTexts` with the first one.
+- The client can hide the ID or name of a unit. Such texts are saved under
+  `unidentified` and skipped by the import, with a warning.
+- Few NPCs report a race. The display ID can supply it through a
+  display model map.
+- A book counts once you have seen its last page.
+- One file holds one language. After about 20,000 texts, import and remove it.
+
+Captured texts belong to the game's publisher. Keep them out of this repository, and
+do not share them without permission.
+
+The desktop importer:
 
 1. Reads a copied or user-selected SavedVariables file.
 2. Shows new and conflicting records.

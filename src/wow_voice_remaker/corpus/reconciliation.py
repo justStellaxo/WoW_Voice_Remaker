@@ -490,6 +490,10 @@ def reconcile_batch_apply(
         # NPC row was originally created by another import.
         existing_meta = _parse_json_dict(existing["factual_meta_json"])
         merged_meta = {**npc.factual_meta, **existing_meta}
+        for key in ("subzones", "map_ids"):  # Speakers can be met in several places.
+            places = [*existing_meta.get(key, ()), *npc.factual_meta.get(key, ())]
+            if places:
+                merged_meta[key] = sorted(set(places))
         added_fields = set(enrich_updates).intersection(NPC_CONFLICT_FIELDS)
         if added_fields:
             field_sources = dict(existing_meta.get("field_sources", {}))

@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: WOW Voice Remaker Capture
+## Notes: Saves the quest, gossip and book texts you open to a local file.
+## Author: WOW Voice Remaker
+## Version: 1.0
+## SavedVariables: VoiceOverDiscoveryDB
+
+WVR_Capture.lua

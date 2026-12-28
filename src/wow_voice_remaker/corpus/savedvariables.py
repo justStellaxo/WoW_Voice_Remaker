@@ -27,6 +27,49 @@ from wow_voice_remaker.corpus.lua_parser import (
 )
 from wow_voice_remaker.domain import ContentType, SpeakerKey, sha256_text
 
+# A player's file grows with every session, so it may be larger than an exported table.
+CAPTURE_LIMITS = LuaParserLimits(
+    max_bytes=64 * 1024 * 1024, max_tokens=4_000_000, max_table_entries=1_000_000
+)
+# The game's internal race names where they differ from the displayed English name.
+_RACE_FILES = {"Scourge": "Undead", "NightElf": "Night Elf", "BloodElf": "Blood Elf"}
+
+
+def _race(entry: dict[Any, Any]) -> tuple[Any, str | None]:
+    """Return a race that does not depend on the language, and its variant if there is one."""
+    shown, internal = entry.get("race"), entry.get("raceFile")
+    for value in (internal, shown):
+        if isinstance(value, str) and "skyborne" in value.lower():
+            variant = str(shown or value).strip()
+            return "Skyborne", variant if variant.lower() != "skyborne" else None
+    if isinstance(internal, str) and internal.strip():
+        return _RACE_FILES.get(internal.strip(), internal.strip()), None
+    return shown, None
+
+
+def _speaker_facts(entry: dict[Any, Any], race_variant: str | None) -> dict[str, Any]:
+    """Collect the facts that have no column of their own."""
+    facts: dict[str, Any] = {}
+    creature_type = entry.get("creatureType", entry.get("creature_type"))
+    if isinstance(creature_type, str) and creature_type.strip():
+        facts["creature_type"] = creature_type.strip()
+    type_id = parse_optional_int(entry.get("creatureTypeId", entry.get("creature_type_id")))
+    if type_id is not None:
+        facts["creature_type_id"] = type_id
+    if race_variant:
+        facts["race_variant"] = race_variant
+    single = entry.get("subzone")
+    subzones = {
+        value.strip() for value in (single, *lua_table_values(entry.get("subzones")))
+        if isinstance(value, str) and value.strip()
+    }
+    if subzones:
+        facts["subzones"] = sorted(subzones)
+    maps = {parse_optional_int(value) for value in lua_table_values(entry.get("mapIds"))}
+    if maps - {None}:
+        facts["map_ids"] = sorted(maps - {None})
+    return facts
+
 
 class SavedVariablesImporter:
     """Two-phase compatible importer for `VoiceOverDiscoveryDB` SavedVariables Lua captures."""
@@ -40,7 +83,7 @@ class SavedVariablesImporter:
         limits: LuaParserLimits | None = None,
     ) -> None:
         self.root_variable = root_variable
-        self.limits = limits
+        self.limits = limits or CAPTURE_LIMITS
 
     def parse(self, source_path: Path, meta: ImportSourceMeta) -> ParsedBatch:
         path = Path(source_path)
@@ -149,7 +192,8 @@ class SavedVariablesImporter:
                     if isinstance(z, str) and z.strip():
                         zones.append(z.strip())
 
-                factual_meta: dict[str, Any] = {}
+                race, race_variant = _race(entry)
+                factual_meta = _speaker_facts(entry, race_variant)
                 if provenance:
                     factual_meta["discovery_provenance"] = dict(provenance)
 
@@ -162,7 +206,7 @@ class SavedVariablesImporter:
                         name=name.strip(),
                         subname=entry.get("subname"),
                         display_ids=tuple(display_ids),
-                        race=entry.get("race"),
+                        race=race,
                         sex=entry.get("sex"),
                         faction=entry.get("faction"),
                         rank=entry.get("rank"),
@@ -232,6 +276,12 @@ class SavedVariablesImporter:
                         },
                     )
                 )
+
+        unidentified = lua_table_values(root_table.get("unidentified"))
+        if unidentified:
+            warnings.append(
+                f"{len(unidentified)} captured text(s) have no readable speaker ID and were skipped"
+            )
 
         return ParsedBatch(
             adapter_id=self.adapter_id,
