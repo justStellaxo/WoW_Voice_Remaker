@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -207,13 +208,18 @@ class TestBackupSafeAtomicInstaller(unittest.TestCase):
             wow_root = make_fake_wow_install(tmp, flavor_dir="_classic_era_")
             addons_dir = wow_root / "_classic_era_" / "Interface" / "AddOns"
 
-            receipt = install_addon_module(
-                self._staging_dir,
-                addons_dir,
-                tmp / "backups",
-                tmp / "receipts",
-                use_symlink=True,
-            )
+            try:
+                receipt = install_addon_module(
+                    self._staging_dir,
+                    addons_dir,
+                    tmp / "backups",
+                    tmp / "receipts",
+                    use_symlink=True,
+                )
+            except OSError as exc:
+                if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("Symlink privilege not available on Windows")
+                raise
             live = Path(receipt.installed_path)
             self.assertTrue(live.is_symlink())
             self.assertEqual(live.resolve(), self._staging_dir.resolve())

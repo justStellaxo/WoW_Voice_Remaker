@@ -2,7 +2,7 @@
 ## Title: AI VoiceOver Data - Classic Era (enUS)
 ## Notes: AI-generated VoiceOver data module built by WOW Voice Remaker.
 ## Author: WOW Voice Remaker
-## Version: 0.1.0.dev0
+## Version: 0.1.0
 ## Dependencies: AI_VoiceOver
 ## X-WVR-Adapter: classic_era_voiceover
 ## X-WVR-Flavor: classic_era

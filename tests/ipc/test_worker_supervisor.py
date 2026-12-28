@@ -49,16 +49,42 @@ def _synthetic_worker_cmd(*extra_args: str) -> list[str]:
     ]
 
 
+def _is_pid_alive_windows(pid: int) -> bool:
+    """Return True if a Windows process PID is still active (never sends signals)."""
+    import ctypes
+    from ctypes import wintypes
+
+    process_query_limited_info = 0x1000
+    still_active = 259
+    error_access_denied = 5
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(process_query_limited_info, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == error_access_denied
+    try:
+        exit_code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return False
+        return int(exit_code.value) == still_active
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _assert_process_reaped(test_case: unittest.TestCase, pid: int) -> None:
     """Verify OS process is completely gone and not lingering as a zombie."""
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return
-        except PermissionError:  # pragma: no cover
-            return
+        if sys.platform == "win32":
+            if not _is_pid_alive_windows(pid):
+                return
+        else:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:  # pragma: no cover
+                return
         time.sleep(0.02)
     test_case.fail(f"Child process PID {pid} is still alive or un-reaped after termination")
 
@@ -279,11 +305,20 @@ class TestWorkerSupervisorIPC(unittest.TestCase):
 
                 self.assertEqual(ctx.exception.code, E_TIMEOUT)
                 self.assertTrue(ctx.exception.retryable)
-                self.assertEqual(
-                    ctx.exception.details.get("escalation"),
-                    ["cancel", "sigterm", "sigkill"],
-                )
-                self.assertEqual(sup.last_termination_steps, ("cancel", "sigterm", "sigkill"))
+                escalation = ctx.exception.details.get("escalation")
+                if os.name == "nt":
+                    # On Windows, Popen.terminate() invokes TerminateProcess() which cannot
+                    # be caught by SIGTERM handlers, so escalation completes at 'sigterm'.
+                    self.assertIn(
+                        escalation,
+                        (["cancel", "sigterm"], ["cancel", "sigterm", "sigkill"]),
+                    )
+                    self.assertEqual(sup.last_termination_steps, tuple(escalation))
+                else:
+                    self.assertEqual(escalation, ["cancel", "sigterm", "sigkill"])
+                    self.assertEqual(
+                        sup.last_termination_steps, ("cancel", "sigterm", "sigkill")
+                    )
                 self.assertLess(elapsed, 3.0)
                 _assert_process_reaped(self, hung_pid)
             finally:

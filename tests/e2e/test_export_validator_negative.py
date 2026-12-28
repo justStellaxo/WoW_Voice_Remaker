@@ -184,30 +184,50 @@ class TestExportValidatorNegative(unittest.TestCase):
             self.assertIn(VAL_IMPLAUSIBLE_DURATION, report.error_codes)
 
     def test_06_val_case_path_collision(self) -> None:
+        # Case A: On case-sensitive filesystems, verify on-disk case collision detection
         with tempfile.TemporaryDirectory() as td:
             staged = self._clone_staging(Path(td))
             orig = sorted((staged / "generated/sounds/quests").glob("*.mp3"))[0]
             upper_twin = orig.with_name(orig.name.upper())
             if upper_twin.name == orig.name:
                 self.fail("Expected lowercase sound filename for case collision test")
-            shutil.copyfile(orig, upper_twin)
+            if not upper_twin.exists():
+                shutil.copyfile(orig, upper_twin)
+                report = StagingValidator().validate(staged)
+                self.assertFalse(report.passed)
+                self.assertIn(VAL_CASE_PATH_COLLISION, report.error_codes)
+
+        # Case B: Lookup-table case-only path collision works on every OS (incl. Windows NTFS)
+        with tempfile.TemporaryDirectory() as td:
+            staged = self._clone_staging(Path(td))
+            lookup_path = staged / "generated/lookup-data.lua"
+            content = lookup_path.read_text(encoding="utf-8")
+            target_path = "generated/sounds/quests/q9101_accept_creature_1001.mp3"
+            other_path = "generated/sounds/quests/q9101_progress_creature_1001.mp3"
+            self.assertIn(target_path, content)
+            self.assertIn(other_path, content)
+            mutated = content.replace(other_path, target_path.upper(), 1)
+            lookup_path.write_text(mutated, encoding="utf-8")
 
             report = StagingValidator().validate(staged)
             self.assertFalse(report.passed)
             self.assertIn(VAL_CASE_PATH_COLLISION, report.error_codes)
 
     def test_07_val_path_escape(self) -> None:
-        # Case A: symlink pointing outside staging root
+        # Case A: symlink pointing outside staging root (when OS permits symlinks)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             outside_secret = root / "outside_secret.mp3"
             outside_secret.write_bytes(b"secret")
             staged = self._clone_staging(root / "stage")
-            os.symlink(outside_secret, staged / "generated/sounds/quests/escaped_link.mp3")
-
-            report = StagingValidator().validate(staged)
-            self.assertFalse(report.passed)
-            self.assertIn(VAL_PATH_ESCAPE, report.error_codes)
+            try:
+                os.symlink(outside_secret, staged / "generated/sounds/quests/escaped_link.mp3")
+            except OSError:
+                pass
+            else:
+                report = StagingValidator().validate(staged)
+                self.assertFalse(report.passed)
+                self.assertIn(VAL_PATH_ESCAPE, report.error_codes)
 
         # Case B: '..' path traversal in lookup-data.lua
         with tempfile.TemporaryDirectory() as td:
