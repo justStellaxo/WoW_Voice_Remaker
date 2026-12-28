@@ -253,8 +253,15 @@ class BatchRequest:
             )
         if not isinstance(self.run_asr_check, bool):
             raise ValueError("run_asr_check must be a boolean")
-        if self.model_revision is not None and self.model_revision != _BATCH_MODELS[self.engine_id]:
+        revision = _BATCH_MODELS[self.engine_id]
+        if self.task == "voice_design_batch" and self.engine_id == "qwen3-tts-1.7b":
+            revision = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+        if self.model_revision is not None and self.model_revision != revision:
             raise ValueError("The batch runner cannot load the requested model revision")
+        object.__setattr__(self, "model_revision", revision)
+        for setting in ("max_zip_bytes", "time_budget_s", "save_margin_s", "heartbeat_interval_s"):
+            if type(getattr(self, setting)) is not int:
+                raise ValueError(f"{setting} must be an integer")
         if self.max_zip_bytes < 1024:
             raise ValueError(f"max_zip_bytes must be >= 1024, got {self.max_zip_bytes}")
         if self.time_budget_s < 1:
@@ -314,14 +321,12 @@ class BatchRequest:
             items=items,
             voice_designs=designs,
             audio_codec=str(inp.get("audio_codec", "flac")),
-            max_zip_bytes=int(inp.get("max_zip_bytes", DEFAULT_MAX_ZIP_BYTES)),
-            time_budget_s=int(inp.get("time_budget_s", DEFAULT_TIME_BUDGET_S)),
-            save_margin_s=int(inp.get("save_margin_s", DEFAULT_SAVE_MARGIN_S)),
+            max_zip_bytes=inp.get("max_zip_bytes", DEFAULT_MAX_ZIP_BYTES),
+            time_budget_s=inp.get("time_budget_s", DEFAULT_TIME_BUDGET_S),
+            save_margin_s=inp.get("save_margin_s", DEFAULT_SAVE_MARGIN_S),
             run_asr_check=inp.get("run_asr_check", False),
             asr_model=str(inp.get("asr_model", DEFAULT_ASR_MODEL)),
-            heartbeat_interval_s=int(
-                inp.get("heartbeat_interval_s", DEFAULT_HEARTBEAT_INTERVAL_S)
-            ),
+            heartbeat_interval_s=inp.get("heartbeat_interval_s", DEFAULT_HEARTBEAT_INTERVAL_S),
             model_revision=(
                 str(inp["model_revision"]) if inp.get("model_revision") is not None else None
             ),
@@ -841,7 +846,11 @@ def synthesize_synthetic_pcm(
 class HeartbeatEmitter:
     """Emits compact JSONL heartbeats periodically (<= 60s) and on stage transitions."""
 
-    def __init__(self, interval_s: float, started_at: float) -> None:
+    def __init__(
+        self, interval_s: float, started_at: float, project: str, request_id: str
+    ) -> None:
+        self.project = project
+        self.request_id = request_id
         self.interval_s = max(0.1, min(60.0, float(interval_s)))
         self.started_at = started_at
         self._stop = threading.Event()
@@ -858,7 +867,7 @@ class HeartbeatEmitter:
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join(timeout=1.0)
+        self._thread.join()
 
     def update(
         self,
@@ -886,6 +895,8 @@ class HeartbeatEmitter:
         line = json.dumps(
             {
                 "event": "heartbeat",
+                "project": self.project,
+                "request_id": self.request_id,
                 "ts": utc_now(),
                 "elapsed_s": round(time.monotonic() - self.started_at, 2),
                 "stage": cur_stage,
@@ -910,6 +921,7 @@ def run_optional_asr_check(
     asr_model_id: str,
     dry_run: bool,
     heartbeat: HeartbeatEmitter,
+    deadline: float,
 ) -> None:
     heartbeat.emit("asr_check")
     if dry_run:
@@ -926,6 +938,9 @@ def run_optional_asr_check(
     model = WhisperModel(asr_model_id, device=device, compute_type=compute_type)
     try:
         for entry in results:
+            if time.monotonic() >= deadline:
+                entry["asr_check"] = {"skipped_budget": True}
+                continue
             clip_path = audio_dir.parent / entry["audio_rel_path"]
             segs, _info = model.transcribe(str(clip_path), vad_filter=True)
             seg_list = list(segs)
@@ -946,27 +961,47 @@ def write_result_zip_atomic(
     output_zip: Path,
     result_doc: dict[str, Any],
     staged_files: list[tuple[str, Path]],
+    max_zip_bytes: int,
 ) -> None:
     output_zip.parent.mkdir(parents=True, exist_ok=True)
-    tmp_zip = output_zip.parent / f"{output_zip.name}.tmp"
+    fd, name = tempfile.mkstemp(dir=output_zip.parent, prefix=".batch-", suffix=".tmp")
+    os.close(fd)
+    tmp_zip = Path(name)
+    results = result_doc["results"]
+    errors = result_doc["errors"]
     try:
-        with zipfile.ZipFile(tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(
-                "result.json",
-                json.dumps(result_doc, indent=2, ensure_ascii=False).encode("utf-8"),
-                compress_type=zipfile.ZIP_DEFLATED,
-            )
-            for rel_path, disk_path in staged_files:
-                comp = (
-                    zipfile.ZIP_STORED
-                    if rel_path.lower().endswith(".flac")
-                    else zipfile.ZIP_DEFLATED
+        # Count the actual ZIP headers, compressed metadata and any ASR text.
+        # If necessary, leave a suffix of jobs pending for the next request.
+        while True:
+            result_doc["telemetry"]["completed_count"] = len(results)
+            result_doc["telemetry"]["failed_count"] = len(errors)
+            with zipfile.ZipFile(tmp_zip, mode="w") as zf:
+                zf.writestr(
+                    "result.json",
+                    json.dumps(result_doc, separators=(",", ":"), ensure_ascii=False),
+                    compress_type=zipfile.ZIP_DEFLATED,
                 )
-                zf.write(disk_path, arcname=rel_path, compress_type=comp)
-        os.replace(tmp_zip, output_zip)
-    except BaseException:
+                for rel_path, disk_path in staged_files:
+                    comp = (
+                        zipfile.ZIP_STORED if rel_path.endswith(".flac") else zipfile.ZIP_DEFLATED
+                    )
+                    zf.write(disk_path, arcname=rel_path, compress_type=comp)
+            excess = tmp_zip.stat().st_size - max_zip_bytes
+            if excess <= 0:
+                os.replace(tmp_zip, output_zip)
+                return
+            result_doc["status"] = "partial"
+            if staged_files:
+                while staged_files and excess > 0:
+                    rel_path, _ = staged_files.pop()
+                    results.pop()
+                    excess -= zf.getinfo(rel_path).compress_size
+            elif errors:
+                del errors[len(errors) // 2:]
+            else:
+                raise ValueError("ZIP budget cannot hold even an empty batch summary")
+    finally:
         tmp_zip.unlink(missing_ok=True)
-        raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -992,14 +1027,18 @@ def main(argv: list[str] | None = None) -> int:
     items: list[dict[str, Any]] = list(inp.get("items") or [])
     voice_designs: list[dict[str, Any]] = list(inp.get("voice_designs") or [])
     audio_codec = str(inp.get("audio_codec", "flac")).lower()
-    max_zip_bytes = int(
-        args.max_zip_bytes
-        if args.max_zip_bytes is not None
-        else inp.get("max_zip_bytes", 62_914_560)
-    )
-    time_budget_s = float(
-        args.time_budget if args.time_budget is not None else inp.get("time_budget_s", 900)
-    )
+    max_zip_bytes = int(inp["max_zip_bytes"])
+    time_budget_s = float(inp["time_budget_s"])
+    if args.max_zip_bytes is not None:
+        if args.max_zip_bytes < 1024:
+            parser.error("--max-zip-bytes must be at least 1024")
+        max_zip_bytes = min(max_zip_bytes, args.max_zip_bytes)
+    if args.time_budget is not None:
+        if not math.isfinite(args.time_budget) or args.time_budget <= 0:
+            parser.error("--time-budget must be finite and positive")
+        time_budget_s = min(time_budget_s, args.time_budget)
+    if args.max_items is not None and args.max_items < 0:
+        parser.error("--max-items must be non-negative")
     save_margin_s = float(inp.get("save_margin_s", 120))
     run_asr = bool(inp.get("run_asr_check", False))
     asr_model = str(inp.get("asr_model", "Systran/faster-whisper-large-v3-turbo"))
@@ -1010,10 +1049,10 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     dry_run = bool(args.dry_run_synthetic or engine_id == "synthetic")
-    deadline = started_at + max(1.0, time_budget_s - save_margin_s)
+    deadline = started_at + max(0.0, time_budget_s - save_margin_s)
     total_work = len(voice_designs) if task == "voice_design_batch" else len(items)
 
-    heartbeat = HeartbeatEmitter(hb_interval, started_at)
+    heartbeat = HeartbeatEmitter(hb_interval, started_at, project, request_id)
     heartbeat.update(stage="bootstrap", completed=0, total=total_work)
     heartbeat.start()
     heartbeat.emit("bootstrap")
@@ -1021,21 +1060,18 @@ def main(argv: list[str] | None = None) -> int:
     gpu_name, vram_start, _ = query_nvidia_smi()
     vram_peak_mb = vram_start
     device_label = "cpu-synthetic" if dry_run else ("cuda:0" if gpu_name else "cpu")
-    model_revision = str(inp.get("model_revision") or engine_id)
+    model_revision = "synthetic-dry-run-v1" if dry_run else str(inp["model_revision"])
 
     results: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     staged_files: list[tuple[str, Path]] = []
-    cumulative_zip_bytes = 32_768  # Reserve headroom for result.json and ZIP directory
+    cumulative_zip_bytes = 0
     partial_triggered = False
 
-    tmp_ctx: tempfile.TemporaryDirectory[str] | None = None
     if args.work_dir:
-        work_dir = Path(args.work_dir)
-    else:
-        tmp_ctx = tempfile.TemporaryDirectory(prefix="wvr_batch_run_")
-        work_dir = Path(tmp_ctx.name)
-    work_dir.mkdir(parents=True, exist_ok=True)
+        Path(args.work_dir).mkdir(parents=True, exist_ok=True)
+    tmp_ctx = tempfile.TemporaryDirectory(prefix="wvr_batch_run_", dir=args.work_dir)
+    work_dir = Path(tmp_ctx.name)
     audio_dir = work_dir / "audio"
     refs_dir = work_dir / "refs"
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -1098,8 +1134,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ref_clips: dict[str, tuple[Path, str]] = {}
 
-        if dry_run:
-            model_revision = "synthetic-dry-run-v1"
+        if not total_work or not _can_continue(0):
+            pass
+        elif dry_run:
             sr_hz = 24000
             if task == "voice_design_batch":
                 heartbeat.emit("voice_design")
@@ -1128,6 +1165,8 @@ def main(argv: list[str] | None = None) -> int:
                     heartbeat.update(completed=len(results))
             else:
                 for vd in voice_designs:
+                    if not _can_continue(0):
+                        break
                     vp_id = str(vd["voice_profile_id"])
                     ref_wav = refs_dir / f"{vp_id}.wav"
                     pcm = synthesize_synthetic_pcm(
@@ -1171,7 +1210,6 @@ def main(argv: list[str] | None = None) -> int:
 
             device_label = "cuda:0" if torch.cuda.is_available() else "cpu"
             torch_dtype = torch.bfloat16 if device_label.startswith("cuda") else torch.float32
-            model_revision = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 
             if voice_designs:
                 heartbeat.emit("model_load:qwen3-voicedesign")
@@ -1183,7 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     _record_vram()
                     for idx, vd in enumerate(voice_designs):
-                        if task == "voice_design_batch" and not _can_continue(idx):
+                        if not _can_continue(idx if task == "voice_design_batch" else 0):
                             break
                         vp_id = str(vd["voice_profile_id"])
                         t0 = time.monotonic()
@@ -1215,7 +1253,7 @@ def main(argv: list[str] | None = None) -> int:
                     del design_model
                     cleanup_gpu_memory()
 
-            if task == "tts_render_batch" and items:
+            if task == "tts_render_batch" and items and _can_continue(0):
                 heartbeat.emit("model_load:qwen3-base")
                 base_model = Qwen3TTSModel.from_pretrained(
                     "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
@@ -1226,6 +1264,8 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     _record_vram()
                     for vp_id, (ref_wav, ref_txt) in ref_clips.items():
+                        if not _can_continue(0):
+                            break
                         clone_prompts[vp_id] = base_model.create_voice_clone_prompt(
                             ref_audio=str(ref_wav),
                             ref_text=ref_txt,
@@ -1311,7 +1351,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 _record_vram()
                 for idx, vd in enumerate(voice_designs):
-                    if task == "voice_design_batch" and not _can_continue(idx):
+                    if not _can_continue(idx if task == "voice_design_batch" else 0):
                         break
                     vp_id = str(vd["voice_profile_id"])
                     t0 = time.monotonic()
@@ -1408,7 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 _record_vram()
                 for idx, vd in enumerate(voice_designs):
-                    if task == "voice_design_batch" and not _can_continue(idx):
+                    if not _can_continue(idx if task == "voice_design_batch" else 0):
                         break
                     vp_id = str(vd["voice_profile_id"])
                     t0 = time.monotonic()
@@ -1508,13 +1548,22 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"Unsupported engine_id in batch runner: {engine_id!r}")
 
         if run_asr and results:
-            run_optional_asr_check(
-                results=results,
-                audio_dir=audio_dir,
-                asr_model_id=asr_model,
-                dry_run=dry_run,
-                heartbeat=heartbeat,
-            )
+            if time.monotonic() >= deadline:
+                for entry in results:
+                    entry["asr_check"] = {"skipped_budget": True}
+            else:
+                try:
+                    run_optional_asr_check(
+                        results=results,
+                        audio_dir=audio_dir,
+                        asr_model_id=asr_model,
+                        dry_run=dry_run,
+                        heartbeat=heartbeat,
+                        deadline=deadline,
+                    )
+                except Exception:
+                    for entry in results:
+                        entry.setdefault("asr_check", {"error": "E_ASR_FAILED"})
 
         heartbeat.emit("cleanup")
         cleanup_gpu_memory()
@@ -1557,7 +1606,11 @@ def main(argv: list[str] | None = None) -> int:
             output_zip=output_zip,
             result_doc=result_doc,
             staged_files=staged_files,
+            max_zip_bytes=max_zip_bytes,
         )
+        status = result_doc["status"]
+        heartbeat.stop()
+        heartbeat.update(completed=len(results))
         heartbeat.emit("done")
 
         summary = {
@@ -1569,6 +1622,7 @@ def main(argv: list[str] | None = None) -> int:
             "status": status,
             "engine_id": engine_id,
             "output_zip": str(output_zip),
+            "zip_bytes": output_zip.stat().st_size,
             "completed_count": len(results),
             "failed_count": len(errors),
             "duration_s": duration_s,
@@ -1578,8 +1632,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if status in ("ok", "partial") else 1
     finally:
         heartbeat.stop()
-        if tmp_ctx is not None:
-            tmp_ctx.cleanup()
+        tmp_ctx.cleanup()
 
 
 if __name__ == "__main__":

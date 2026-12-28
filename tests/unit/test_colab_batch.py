@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -367,6 +368,63 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         self.assertEqual(self._ingest(mixed).skipped_count, 3)
         self.assertEqual(len(self.queue.list_jobs(self.project_id, state="pending")), 2)
 
+    def test_time_and_item_limits_stop_before_synthesis(self) -> None:
+        req, _ = self._render_fixture(1)
+        script = self.paths.root / "fixture.py"
+        work_dir = self.paths.root / "existing"
+        work_dir.mkdir()
+        original = work_dir / f"raw_{req.items[0].job_id}.wav"
+        original.write_bytes(b"keep")
+        output = self.paths.root / "budget.zip"
+        for args in (("--time-budget", "1"), ("--max-items", "0"), ("--max-zip-bytes", "1024")):
+            with self.subTest(args=args):
+                proc = self._run_standalone_script(
+                    script, output, "--work-dir", str(work_dir), *args
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                summary = parse_result_json_marker(proc.stdout)
+                self.assertEqual(summary["status"], "partial")
+                self.assertEqual(summary["completed_count"], 0)
+                self.assertEqual(summary["zip_bytes"], output.stat().st_size)
+                self.assertLessEqual(summary["zip_bytes"], 1024)
+                self.assertTrue(proc.stdout.splitlines()[-1].startswith("RESULT_JSON "))
+                self.assertEqual(original.read_bytes(), b"keep")
+                self.assertEqual(list(work_dir.iterdir()), [original])
+                with zipfile.ZipFile(output) as zf:
+                    self.assertEqual(zf.namelist(), ["result.json"])
+                self.assertEqual(
+                    self._ingest(output, expected_request=req).pending_remaining_count, 1
+                )
+        build_single_file_batch_script(replace(req, max_zip_bytes=1024), script)
+        proc = self._run_standalone_script(script, output, "--max-zip-bytes", "1000000")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(output.stat().st_size, 1024)
+
+    def test_final_zip_size_includes_asr_and_directory_overhead(self) -> None:
+        script = self.paths.root / "packing.py"
+        build_single_file_batch_script(BatchRequest(request_id="pack"), script)
+        write_zip = runpy.run_path(str(script))["write_result_zip_atomic"]
+        output = self.paths.root / "bounded.zip"
+        sentinel = self.paths.root / "bounded.zip.tmp"
+        sentinel.write_bytes(b"another job")
+        clip = self.paths.root / "clip.flac"
+        clip.write_bytes(b"fLaC" + bytes(range(256)) * 2)
+        doc = {"status": "ok", "results": [], "errors": [], "telemetry": {}}
+        files = []
+        for i in range(2):
+            name = f"audio/item-{i}.flac"
+            doc["results"].append({"audio_rel_path": name, "asr_check": {"text": "a" * 2048}})
+            files.append((name, clip))
+        write_zip(output_zip=output, result_doc=doc, staged_files=files, max_zip_bytes=1150)
+        self.assertLessEqual(output.stat().st_size, 1150)
+        self.assertEqual(sentinel.read_bytes(), b"another job")
+        with zipfile.ZipFile(output) as zf:
+            saved = json.loads(zf.read("result.json"))
+            self.assertEqual(saved["status"], "partial")
+            self.assertEqual(saved["telemetry"]["completed_count"], 1)
+            self.assertEqual(len(saved["results"]), 1)
+            self.assertEqual(zf.namelist(), ["result.json", "audio/item-0.flac"])
+
     def test_script_generation_size_ast_and_size_cap_enforcement(self) -> None:
         req = BatchRequest(
             request_id="req-ast-001",
@@ -478,6 +536,9 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
                 if ev.get("event") == "heartbeat":
                     heartbeats.append(ev)
         self.assertGreaterEqual(len(heartbeats), 3)
+        for heartbeat in heartbeats:
+            self.assertEqual(heartbeat["request_id"], batch_req.request_id)
+            self.assertEqual(heartbeat["project"], batch_req.project)
         stages = {hb["stage"] for hb in heartbeats}
         self.assertIn("bootstrap", stages)
         self.assertIn("packaging", stages)
@@ -762,7 +823,7 @@ class TestSingleFileBatchRunnerAndIngest(unittest.TestCase):
         marker = parse_result_json_marker(proc.stdout)
         self.assertEqual(marker["request_id"], "req-vd-01")
         self.assertIn(marker["status"], ("ok", "partial"))
-        self.assertLessEqual(out_zip.stat().st_size, 64_000)
+        self.assertLessEqual(out_zip.stat().st_size, req.max_zip_bytes)
 
 
 if __name__ == "__main__":

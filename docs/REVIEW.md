@@ -148,3 +148,11 @@ locally. Replays, concurrent claims, withdrawn approvals and malformed error
 entries cannot replace current work. All clips are checked before storing
 masters. Error entries must carry their job's cache key. The nine batch tests
 cover WAV and FLAC using FFmpeg. No GPU or external transfer was involved.
+
+The runner now accounts for the complete ZIP including metadata and directory
+entries. The standalone tests check a 1,024-byte partial result and a 1,150-byte
+archive that fits one of two files. Command-line limits can only narrow the
+request. The runner stops before loading models if no work or time remains,
+checks the deadline between items and preserves completed audio if optional
+ASR fails. This is a soft stop between calls. It cannot interrupt a model
+operation already in progress. Temporary output paths are unique to each run.
