@@ -17,6 +17,7 @@ from wow_voice_remaker.workers.protocol import (
     E_PROTOCOL_VERSION,
     E_SYNTHESIS_FAILED,
     E_TIMEOUT,
+    E_TRANSCRIPTION_FAILED,
     E_UNSUPPORTED_CAPABILITY,
     E_WORKER_CRASHED,
     MAX_FRAME_BYTES,
@@ -29,7 +30,11 @@ from wow_voice_remaker.workers.protocol import (
     make_request,
     make_success,
 )
-from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
+from wow_voice_remaker.workers.supervisor import (
+    SubprocessASRProvider,
+    SubprocessTTSProvider,
+    WorkerSupervisor,
+)
 from wow_voice_remaker.workers.vram_scheduler import (
     DEFAULT_SAFETY_MARGIN_MB,
     CpuSlotLease,
@@ -50,6 +55,7 @@ __all__ = [
     "E_PROTOCOL_VERSION",
     "E_SYNTHESIS_FAILED",
     "E_TIMEOUT",
+    "E_TRANSCRIPTION_FAILED",
     "E_UNSUPPORTED_CAPABILITY",
     "E_WORKER_CRASHED",
     "GpuLease",
@@ -62,6 +68,7 @@ __all__ = [
     "PROTOCOL_VERSION",
     "STANDARD_ERROR_CODES",
     "SchedulerEvent",
+    "SubprocessASRProvider",
     "SubprocessTTSProvider",
     "VramScheduler",
     "WorkerSupervisor",

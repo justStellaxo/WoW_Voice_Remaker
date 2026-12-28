@@ -416,10 +416,11 @@ All managed GPU and synthetic workers communicate with `WorkerSupervisor` using 
 | `synthesize` | `{"job_id": "...", "text": "...", "locale": "enUS", "voice_profile_id": "...", "reference_audio_path": null, "reference_transcript": null, "reusable_prompt_path": null, "delivery": {"style": "neutral", "pace": 1.0, "energy": 0.5, "instruction": ""}, "seed": 1001, "output_wav_path": "/abs/path/out.wav", "fault_inject": null}` | `{"output_wav_path": "...", "sha256": "...", "sample_rate_hz": 44100, "channels": 1, "duration_ms": 2840, "rtf": 0.04, "peak_vram_mb": 0, "warnings": []}` |
 | `design_voice` | `{"request_id": "...", "description": "Gravelly elderly highland smith...", "audition_text": "...", "locale": "enUS", "seed": 42, "output_wav_path": "/abs/path/ref.wav"}` | `{"output_wav_path": "...", "sha256": "...", "sample_rate_hz": 44100, "duration_ms": 3400, "reusable_prompt_path": null}` |
 | `extract_prompt` | `{"reference_audio_path": "...", "reference_transcript": "...", "output_prompt_path": "..."}` | `{"reusable_prompt_path": "...", "sha256": "...", "format_version": "1"}` (or `E_UNSUPPORTED_CAPABILITY` if `reusable_prompt_extraction` is `false`) |
+| `transcribe` | `{"job_id": "...", "audio_path": "...", "locale": "enUS"}` | `{"text": "Hello", "locale": "enUS", "model_id": "...", "confidence": 0.9, "segments": []}` |
 | `cancel` | `{"job_id": "..."}` | `{"job_id": "...", "cancelled": true}` |
 | `shutdown` | `{"timeout_s": 10}` | `{"status": "shutting_down"}` followed by clean exit code `0` |
 
-**Standardized error codes:** `E_PROTOCOL_VERSION`, `E_INVALID_PARAMS`, `E_UNSUPPORTED_CAPABILITY`, `E_CUDA_OOM`, `E_MODEL_LOAD`, `E_SYNTHESIS_FAILED`, `E_CANCELLED`, `E_TIMEOUT`, `E_WORKER_CRASHED`, `E_MALFORMED_FRAME`.
+**Standardized error codes:** `E_PROTOCOL_VERSION`, `E_INVALID_PARAMS`, `E_UNSUPPORTED_CAPABILITY`, `E_CUDA_OOM`, `E_MODEL_LOAD`, `E_SYNTHESIS_FAILED`, `E_TRANSCRIPTION_FAILED`, `E_CANCELLED`, `E_TIMEOUT`, `E_WORKER_CRASHED`, `E_MALFORMED_FRAME`.
 
 #### Real subprocess tests (`tests/ipc/test_worker_supervisor.py`)
 
@@ -1082,7 +1083,7 @@ Because 2026 TTS engines pin conflicting versions of PyTorch, CUDA wheels, `tran
 | `faster-whisper-asr` | `worker-venvs/asr-whisper/` | `faster-whisper` (`large-v3-turbo` / `distil-large-v3`) | FP16 (~3–4 GB), run after TTS unload |
 | `qwen3.8-27b` *(optional text)* | External Ollama / `llama-server` | `Qwen3.8-27B` Q4 (~18 GB, 8K–16K ctx) | Managed sequentially via `VramScheduler` |
 
-The studio wheel includes Ming, VoxCPM2 and Qwen3 worker entrypoints. Install it and the matching runtime in each isolated environment. The other engines require a separate implementation of the Layer 2 stdio JSON-Lines v1.0 protocol.
+The studio wheel includes Ming, VoxCPM2, Qwen3 and Faster-Whisper worker entrypoints. Install it and the matching runtime in each isolated environment. The other engines require a separate implementation of the Layer 2 stdio JSON-Lines v1.0 protocol.
 
 ### 5.3 License review and pinned weight staging
 

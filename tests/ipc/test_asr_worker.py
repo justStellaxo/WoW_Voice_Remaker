@@ -1,0 +1,143 @@
+"""Model-free speech recognition tests with an isolated Python subprocess."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+from tests.helpers import temp_dir
+from wow_voice_remaker.cookbook.model_files import RECEIPT_NAME, WHISPER_FILES
+from wow_voice_remaker.domain import ConfigError, InsufficientVramError, WorkerError, sha256_file
+from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.workers import MockGpuProbe
+from wow_voice_remaker.workers.local_models import ASR_WORKER, LocalWorkerSpec, local_asr_session
+
+_RUNTIME = """
+import os
+from pathlib import Path
+
+def log(event):
+    with (Path(__file__).parent / "events").open("a", encoding="utf-8") as file:
+        print(event, file=file)
+
+class WhisperModel:
+    def __init__(self, path, *, device, compute_type, local_files_only):
+        assert (Path(path) / "model.bin").read_bytes() == b"fixture"
+        assert os.environ["HF_HUB_OFFLINE"] == "1"
+        assert local_files_only is True and device == "cuda" and compute_type == "float16"
+        log("load")
+        print("diagnostic on stdout", flush=True)
+
+    def transcribe(self, audio, *, language, initial_prompt, beam_size, vad_filter):
+        assert Path(audio).is_file()
+        assert initial_prompt is None
+        log("transcribe " + language)
+        if Path(audio).stem == "oom":
+            raise RuntimeError("CUDA out of memory")
+        return iter([dict(start=0.1, end=0.4, text="Hello", confidence=0.9)]), {}
+"""
+
+
+class TestASRWorker(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = root = self.enterContext(temp_dir("wvr_asr_"))
+        self.registry = RecipeRegistry.load_default()
+        self.recipe = self.registry.get(ASR_WORKER.recipe_id)
+        self.folder = folder = root / "models" / self.recipe.id / "main"
+        folder.mkdir(parents=True)
+        files = []
+        for name in sorted(WHISPER_FILES):
+            path = folder / name
+            path.write_bytes(b"fixture")
+            files.append({"path": name, "size": 7, "sha256": sha256_file(path)})
+        (folder / RECEIPT_NAME).write_text(json.dumps({
+            "schema_version": "1.0", "status": "verified",
+            "recipe_id": self.recipe.id, "model_identifier": self.recipe.model_identifier,
+            "license": {"license_id": self.recipe.license_id, "license_accepted": True},
+            "revision": "main", "files": files, "total_bytes": 7 * len(files),
+        }), encoding="utf-8")
+        (root / "faster_whisper.py").write_text(_RUNTIME, encoding="utf-8")
+        self.events = root / "events"
+        self.audio = root / "speech.mp3"
+        self.audio.write_bytes(b"example")
+        self.enterContext(patch.dict(os.environ, {
+            "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")]),
+            "WOW_VR_MODELS_DIR": str(root / "models"),
+        }))
+        self.probe = self.enterContext(patch(
+            "wow_voice_remaker.workers.local_models.NvidiaSmiGpuProbe",
+            return_value=MockGpuProbe(),
+        ))
+        self.command = self.enterContext(patch.object(
+            LocalWorkerSpec, "command",
+            return_value=[sys.executable, "-m", ASR_WORKER.default_module],
+        ))
+
+    def test_isolated_worker_receives_only_audio_and_reuses_one_model(self) -> None:
+        with local_asr_session(self.registry) as provider:
+            self.assertFalse(self.events.exists())
+            with self.assertRaises(ValueError):
+                provider.transcribe(self.audio, "enUS", reference_text_hint="The answer")
+            self.assertFalse(self.events.exists())
+            for locale in ("enUS", "deDE"):
+                result = provider.transcribe(self.audio, locale)
+                self.assertEqual((result.text, result.locale, result.confidence),
+                                 ("Hello", locale, 0.9))
+                self.assertEqual(result.model_id, self.recipe.model_identifier)
+                self.assertEqual(result.segments[0]["end_ms"], 400)
+        self.assertEqual(self.events.read_text("utf-8").splitlines(),
+                         ["load", "transcribe en", "transcribe de"])
+        self.assertFalse(provider._supervisor.is_running)
+        self.assertEqual(provider._supervisor.last_returncode, 0)
+
+    def test_model_load_and_vram_preflight_happen_in_the_right_order(self) -> None:
+        with patch.object(LocalWorkerSpec, "command", return_value=None):
+            with self.assertRaisesRegex(ConfigError, "worker environment"):
+                with local_asr_session(self.registry):
+                    self.fail("no worker runtime")
+        self.probe.assert_not_called()
+        self.probe.return_value = MockGpuProbe(vram_free_mb=256)
+        with self.assertRaises(InsufficientVramError):
+            with local_asr_session(self.registry):
+                self.fail("insufficient memory")
+        (self.folder / "tokenizer.json").write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ConfigError, "Install and verify"):
+            with local_asr_session(self.registry):
+                self.fail("invalid local model")
+        self.assertFalse(self.events.exists())
+
+    def test_out_of_memory_and_wrong_handshake_release_the_process_and_slot(self) -> None:
+        self.command.return_value.extend(["--worker-id", "other"])
+        with self.assertRaisesRegex(ConfigError, "different model"):
+            with local_asr_session(self.registry):
+                self.fail("wrong worker")
+        self.assertFalse(self.events.exists())
+        self.command.return_value = [sys.executable, "-m", ASR_WORKER.default_module]
+        oom = self.tmp / "oom.wav"
+        oom.write_bytes(b"example")
+        with self.assertRaises(WorkerError) as failure:
+            with local_asr_session(self.registry) as provider:
+                provider.transcribe(oom, "enUS")
+        self.assertEqual(failure.exception.code, "E_CUDA_OOM")
+        self.assertFalse(provider._supervisor.is_running)
+        with local_asr_session(self.registry) as another:
+            self.assertEqual(another.transcribe(self.audio, "enUS").text, "Hello")
+
+    def test_malformed_transcripts_are_not_scored(self) -> None:
+        response = dict(
+            locale="enUS", model_id=self.recipe.model_identifier, text="Hello",
+            confidence=0.9, segments=[],
+        )
+        with local_asr_session(self.registry) as provider:
+            for field, value in [("model_id", "other"), ("locale", "deDE"), ("text", None),
+                                 ("confidence", True), ("confidence", 1.2), ("segments", [1])]:
+                with (
+                    self.subTest(field=field),
+                    patch.object(provider._supervisor, "_call",
+                                 return_value={**response, field: value}),
+                    self.assertRaisesRegex(WorkerError, "E_MALFORMED_FRAME"),
+                ):
+                    provider.transcribe(self.audio, "enUS")

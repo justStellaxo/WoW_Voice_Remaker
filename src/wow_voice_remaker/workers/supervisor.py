@@ -1,4 +1,4 @@
-"""Managed subprocess WorkerSupervisor (stdio JSON-Lines v1.0) and SubprocessTTSProvider."""
+"""Managed subprocess WorkerSupervisor and isolated speech providers."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Any
 from wow_voice_remaker import __version__
 from wow_voice_remaker.domain import CapabilitySet, WorkerError, utc_now_iso
 from wow_voice_remaker.providers.contracts import (
+    ASRTranscript,
     DesignVoiceRequest,
     DesignVoiceResult,
     ExtractPromptRequest,
@@ -796,6 +797,46 @@ class WorkerSupervisor:
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.shutdown()
+
+
+class SubprocessASRProvider:
+    """Transcribe through an open supervisor without sending the expected answer."""
+
+    def __init__(self, supervisor: WorkerSupervisor) -> None:
+        info = supervisor.handshake_info
+        if info is None:
+            raise WorkerError(E_WORKER_CRASHED, "ASR worker has not completed its handshake")
+        self._supervisor = supervisor
+        self.provider_id: str = info["engine_id"]
+        self.model_revision: str = info["model_revision"]
+
+    def transcribe(
+        self, audio_path: Path, locale: str, *, reference_text_hint: str | None = None
+    ) -> ASRTranscript:
+        if reference_text_hint is not None:
+            raise ValueError("Independent ASR does not accept a script hint")
+        job_id = f"asr-{secrets.token_hex(8)}"
+        result = self._supervisor._call(
+            "transcribe",
+            {"job_id": job_id, "audio_path": str(audio_path.resolve()), "locale": locale},
+            job_id=job_id,
+        )
+        confidence = result.get("confidence")
+        segments = result.get("segments")
+        if (
+            result.get("model_id") != self.model_revision
+            or result.get("locale") != locale
+            or not isinstance(result.get("text"), str)
+            or type(confidence) not in (int, float)
+            or not 0 <= confidence <= 1
+            or not isinstance(segments, list)
+            or any(not isinstance(segment, dict) for segment in segments)
+        ):
+            raise WorkerError(E_MALFORMED_FRAME, "ASR result does not match the requested model")
+        return ASRTranscript(
+            text=result["text"], locale=locale, model_id=self.model_revision,
+            confidence=float(confidence), segments=tuple(segments),
+        )
 
 
 class SubprocessTTSProvider:

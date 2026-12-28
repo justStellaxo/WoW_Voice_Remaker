@@ -48,7 +48,7 @@ class BaseStdioWorker(ABC):
     - Writes JSON-Lines frames strictly to `stdout` under a write lock.
     - Writes all human-readable logs strictly to `stderr`.
     - Dispatches control methods (`handshake`, `health`, `capabilities`, `cancel`,
-      `shutdown`) synchronously on the reader loop while running synthesis/design/prompt
+      `shutdown`) synchronously on the reader loop while running inference
       tasks on worker threads so `cancel(job_id)` can interrupt an in-flight job promptly.
     """
 
@@ -131,13 +131,21 @@ class BaseStdioWorker(ABC):
     def get_capabilities(self) -> CapabilitySet:
         """Return this worker's truthful CapabilitySet."""
 
-    @abstractmethod
     def handle_synthesize(
         self,
         params: dict[str, Any],
         cancel_event: threading.Event,
     ) -> dict[str, Any]:
-        """Execute a `synthesize` RPC and return the result payload."""
+        raise WorkerError(
+            E_UNSUPPORTED_CAPABILITY, f"Worker {self.engine_id!r} does not implement synthesize"
+        )
+
+    def handle_transcribe(
+        self, params: dict[str, Any], cancel_event: threading.Event
+    ) -> dict[str, Any]:
+        raise WorkerError(
+            E_UNSUPPORTED_CAPABILITY, f"Worker {self.engine_id!r} does not implement transcribe"
+        )
 
     def handle_design_voice(
         self,
@@ -263,6 +271,8 @@ class BaseStdioWorker(ABC):
             try:
                 if handler_name == "synthesize":
                     result = self.handle_synthesize(params, cancel_event)
+                elif handler_name == "transcribe":
+                    result = self.handle_transcribe(params, cancel_event)
                 elif handler_name == "design_voice":
                     result = self.handle_design_voice(params, cancel_event)
                 elif handler_name == "extract_prompt":
@@ -423,9 +433,9 @@ class BaseStdioWorker(ABC):
                             th.join(timeout=rem)
                     self.send_frame(make_success(req_id, {"status": "shutting_down"}))
                     return 0
-                elif method == "synthesize":
+                elif method in ("synthesize", "transcribe"):
                     job_id = str(params.get("job_id") or req_id)
-                    self._spawn_job(req_id, job_id, "synthesize", params)
+                    self._spawn_job(req_id, job_id, method, params)
                 elif method == "design_voice":
                     job_id = str(params.get("request_id") or req_id)
                     self._spawn_job(req_id, job_id, "design_voice", params)

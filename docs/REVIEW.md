@@ -645,3 +645,19 @@ planning, verification and the installed indicator now check the five
 Receipt parsing also rejects duplicate license decisions and Boolean byte
 counts. The model, provisioning and project API suites exercise these
 conditions using in-memory and loopback fixtures.
+
+## Supervised local recognition
+
+The existing Faster-Whisper adapter had no worker entrypoint. The
+`asr-whisper` environment now accepts a `transcribe` request with only an
+audio path, locale and job ID. It uses the checked local folder and reports
+the public catalog model identifier. One process per batch shares the
+in-process model lock with TTS until shutdown. The supervisor validates
+the model, device and response before scoring. The worker keeps diagnostics
+off the protocol stream.
+
+Four subprocess tests use a substitute runtime and an invented checkpoint.
+They check one lazy load for two languages, unprompted recognition, failure
+before loading an incomplete installation, VRAM preflight, mismatched
+handshake, malformed output, CUDA OOM handling and release of the process.
+These checks do not measure real speech quality.
