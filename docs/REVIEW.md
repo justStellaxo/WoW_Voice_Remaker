@@ -603,3 +603,19 @@ verification. A successful script returns normally to the host kernel.
 An isolated test runs the generated Qwen design, clone and transcription
 branches with stand-ins, verifies the previous model has been released
 at each handoff and checks the new pre-ASR memory reading.
+
+## Pronunciation rules and batch preparation
+
+A lowercase case-sensitive entry used to erase its fallback, and a whole-word
+rule for “Ember” could win inside “Emberwood” even though only the substring
+rule matched. A later import of “Öden” could also leave a stale spelling active.
+Normalizer `det-v1.2` uses the actual matching branch and separates the exact
+and fallback entries. Saving a new spelling replaces older case-insensitive
+variants in the same project and locale. An identical spelling can change case
+mode. An entry with a distinct exact spelling is preserved.
+
+Text preparation reads one snapshot of the pronunciation dictionary per
+batch. The next batch sees subsequent edits. Glimmer receives only the
+pronunciations actually applied to the primary sentence. The three
+normalization, revision and text-routing suites cover these cases, including
+an unrelated partial name and duplicate fields in an imported JSON rule.

@@ -25,7 +25,7 @@ from wow_voice_remaker.text.wow_tokens import (
     strip_presentation_markup,
 )
 
-RULESET_VERSION: str = "det-v1.1"
+RULESET_VERSION: str = "det-v1.2"
 
 # ---------------------------------------------------------------------------
 # Stage 3: Whitespace and punctuation normalization patterns
@@ -652,7 +652,9 @@ class TextNormalizer:
             policy = DynamicVarPolicy(policy)
         if max_chunk_chars <= 0:
             raise ValueError(f"max_chunk_chars must be > 0, got {max_chunk_chars}")
-        self.pronunciation_dict = pronunciation_dict or PronunciationDictionary()
+        self.pronunciation_dict = (
+            pronunciation_dict if pronunciation_dict is not None else PronunciationDictionary()
+        )
         self.policy = policy
         self.neutral_substitutions = neutral_substitutions or NeutralSubstitutions()
         self.max_chunk_chars = max_chunk_chars
@@ -970,6 +972,10 @@ class TextPreparationService:
     ) -> list[PreparedRevision]:
         """Prepare all matching utterances in a project and return created revisions."""
         ids = self.select_utterances(project_id, locale=locale, utterance_ids=utterance_ids)
+        if ids and pronunciation_dict is None and self._explicit_normalizer is None:
+            pronunciation_dict = PronunciationDictionary.load_from_db(
+                self.db, project_id, locale=locale
+            )
         return [
             self.prepare_utterance(
                 utt_id,

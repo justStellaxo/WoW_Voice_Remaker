@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.helpers import recipe_path
 from wow_voice_remaker.database import ProjectDatabase
@@ -212,6 +213,71 @@ class TestWowTokensAndPolicies(unittest.TestCase):
 
 
 class TestPronunciationDictionary(unittest.TestCase):
+    def test_exact_lowercase_rule_and_fallback_remain_independent(self) -> None:
+        exact = PronunciationEntry("seal", "mark", case_sensitive=True)
+        fallback = PronunciationEntry("SEAL", "animal")
+        for entries in [(exact, fallback), (fallback, exact)]:
+            rules = PronunciationDictionary(entries)
+            self.assertEqual(len(rules), 2)
+            self.assertEqual(rules.get("seal"), exact)
+            self.assertEqual(rules.apply("Seal seal SEAL")[0], "animal mark animal")
+            self.assertTrue(rules.remove("seal"))
+            self.assertEqual(rules.get("seal"), fallback)
+            self.assertEqual(rules.apply("seal Seal")[0], "animal animal")
+
+    def test_substitution_uses_the_matching_rule_including_word_boundaries(self) -> None:
+        rules = PronunciationDictionary([
+            PronunciationEntry("Ember", "City", case_sensitive=True),
+            PronunciationEntry("ember", "Fire", whole_word=False),
+            PronunciationEntry("sail", "Boat"),
+        ])
+        result, logs = rules.apply("Ember Emberwood ſail")
+        self.assertEqual(result, "City Firewood Boat")
+        self.assertEqual(
+            [log["rule_id"] for log in logs],
+            ["pronunciation:Ember", "pronunciation:ember", "pronunciation:sail"],
+        )
+
+    def test_changing_case_mode_replaces_identical_spelling(self) -> None:
+        rules = PronunciationDictionary([PronunciationEntry("Ember", "old")])
+        rules.add(PronunciationEntry("Ember", "new", case_sensitive=True))
+        self.assertEqual(rules.apply("Ember ember")[0], "new ember")
+        self.assertEqual(len(rules), 1)
+        rules.add(PronunciationEntry("Ember", "both"))
+        self.assertEqual(rules.apply("Ember ember")[0], "both both")
+        self.assertEqual(len(rules), 1)
+
+    def test_duplicate_json_fields_do_not_change_the_selected_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pronunciation.json"
+            path.write_text(
+                '[{"term":"seal","spoken_form":"mark","case_sensitive":true,'
+                '"case_sensitive":false}]',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                PronunciationDictionary.from_json_file(path)
+
+    def test_reimport_case_variant_updates_unicode_spelling_in_only_one_locale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with ProjectDatabase(root / "project.sqlite3") as db:
+                db.migrate()
+                db.ensure_project(ProjectConfig(project_id="proj-1", name="Test"), root)
+                PronunciationDictionary([
+                    PronunciationEntry("öden", "old"),
+                    PronunciationEntry("öDEN", "exact", case_sensitive=True),
+                    PronunciationEntry("öden", "other", locale="deDE"),
+                ]).save_to_db(db, "proj-1")
+                PronunciationDictionary([PronunciationEntry("Öden", "new")]).save_to_db(
+                    db, "proj-1"
+                )
+                rules = PronunciationDictionary.load_from_db(db, "proj-1")
+                self.assertEqual(rules.apply("öden Öden öDEN")[0], "new new exact")
+                self.assertEqual(rules.apply("öden", locale="deDE")[0], "other")
+                terms = db.fetchall("SELECT term FROM pronunciation_entry")
+                self.assertCountEqual([row["term"] for row in terms], ["Öden", "öDEN", "öden"])
+
     def test_word_boundary_protection_valdris_vs_valdrisian(self) -> None:
         pron_dict = PronunciationDictionary(
             [
@@ -610,6 +676,28 @@ class TestTextPreparationServiceDB(unittest.TestCase):
         by_id = {p.utterance_id: p.result.spoken_text for p in prepared}
         self.assertEqual(by_id["utt-a"], "Bring 5 gold to Osthaven.")
         self.assertEqual(by_id["utt-b"], "Report to Sergeant Vorgak.")
+
+    def test_batch_reads_one_dictionary_and_next_batch_picks_up_changes(self) -> None:
+        self._insert_utterance("utt-a", "Ember.", "quest:210")
+        self._insert_utterance("utt-b", "Ember.", "quest:211")
+        service = TextPreparationService(self.db)
+        with patch.object(
+            PronunciationDictionary, "load_from_db", wraps=PronunciationDictionary.load_from_db
+        ) as reads:
+            for idx, word in enumerate(("Fire", "Glow"), 1):
+                PronunciationDictionary([PronunciationEntry("Ember", word)]).save_to_db(
+                    self.db, "proj-1"
+                )
+                prepared = service.prepare_project("proj-1", locale="enUS")
+                self.assertEqual([p.result.spoken_text for p in prepared], [word + "."] * 2)
+                self.assertEqual(reads.call_count, idx)
+            injected = PronunciationDictionary()
+            normalizer = TextNormalizer(pronunciation_dict=injected)
+            injected.add(PronunciationEntry("Ember", "Coal"))
+            custom = TextPreparationService(self.db, normalizer=normalizer)
+            prepared = custom.prepare_project("proj-1")
+            self.assertEqual([p.result.spoken_text for p in prepared], ["Coal."] * 2)
+            self.assertEqual(reads.call_count, 2)
 
     def test_unsupported_token_utterance_flagged_needs_review_in_db(self) -> None:
         self._insert_utterance("utt-bad", "Report to $Z about <name>.", "quest:202")

@@ -179,7 +179,7 @@ class LLMReviser:
         project_id: str,
         locale: str,
         pronunciation_dict: PronunciationDictionary | None,
-    ) -> tuple[TextNormalizer, PronunciationDictionary]:
+    ) -> TextNormalizer:
         if pronunciation_dict is None:
             if self._explicit_normalizer is not None:
                 pronunciation_dict = self._explicit_normalizer.pronunciation_dict
@@ -201,14 +201,13 @@ class LLMReviser:
                 policy=self.policy,
                 max_chunk_chars=self.max_chunk_chars,
             )
-        return norm, pronunciation_dict
+        return norm
 
     def _build_scoped_revision_context(
         self,
         utterance_row: Any,
         npc_row: Any | None,
-        pron_dict: PronunciationDictionary,
-        source_text: str,
+        normalized: NormalizationResult,
     ) -> dict[str, Any]:
         raw_context: dict[str, Any] = {
             "game_flavor": str(utterance_row["game_flavor"]),
@@ -228,20 +227,16 @@ class LLMReviser:
             if isinstance(zones, list) and zones and isinstance(zones[0], str):
                 raw_context["zone"] = zones[0]
 
-        # Only include pronunciation entries relevant to this utterance's source text
-        locale = str(utterance_row["locale"])
-        source_lower = source_text.lower()
-        hints: list[dict[str, str]] = []
-        for entry in pron_dict.for_locale(locale).entries:
-            matched = (
-                entry.term in source_text
-                if entry.case_sensitive
-                else entry.term.lower() in source_lower
-            )
-            if matched:
-                hints.append({"term": entry.term, "spoken_form": entry.spoken_form})
+        # Reuse actual matches so the prompt respects word boundaries and overlaps.
+        hints = {
+            step["rule_id"].removeprefix("pronunciation:"): step["after"]
+            for step in normalized.transformation_log
+            if step["stage"] == 4 and step["rule_id"].startswith("pronunciation:")
+        }
         if hints:
-            raw_context["pronunciation_hints"] = hints
+            raw_context["pronunciation_hints"] = [
+                {"term": term, "spoken_form": spoken} for term, spoken in hints.items()
+            ]
 
         return scope_revision_context(raw_context)
 
@@ -368,7 +363,7 @@ class LLMReviser:
         source_text = str(utt_row["effective_source_text"])
 
         # Step 1: Deterministic 6-stage normalization ALWAYS runs first
-        normalizer, pron_dict = self._resolve_normalizer(project_id, locale, pronunciation_dict)
+        normalizer = self._resolve_normalizer(project_id, locale, pronunciation_dict)
         det_result = normalizer.normalize(
             source_text,
             locale=locale,
@@ -411,7 +406,7 @@ class LLMReviser:
 
         # Step 2: Optional LLM call with strictly scoped factual context
         context_facts = self._build_scoped_revision_context(
-            utt_row, npc_row, pron_dict, source_text
+            utt_row, npc_row, det_result
         )
 
         proposal: SpeechRevisionProposal | None = None

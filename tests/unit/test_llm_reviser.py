@@ -201,6 +201,7 @@ class TestLLMReviser(unittest.TestCase):
                 PronunciationEntry(term="Valdris", spoken_form="Vahl-driss"),
                 PronunciationEntry(term="Thalor", spoken_form="Thah-lor"),
                 PronunciationEntry(term="Zulveth", spoken_form="Zool-veth"),
+                PronunciationEntry(term="Thal", spoken_form="unrelated partial name"),
             ]
         ).save_to_db(self.db, "proj-1")
 

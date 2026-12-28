@@ -564,11 +564,15 @@ class StudioService:
             reviser = LLMReviser(
                 self.db, text_provider, policy=eff_policy, max_chunk_chars=max_chunk_chars
             )
+            pronunciations = PronunciationDictionary.load_from_db(
+                self.db, self.project_id, locale=eff_locale
+            )
             unavailable = None
             outcomes = []
             for uid in target_ids:
                 outcome = reviser.propose_revision(
-                    uid, policy=eff_policy, unavailable_code=unavailable
+                    uid, policy=eff_policy, unavailable_code=unavailable,
+                    pronunciation_dict=pronunciations,
                 )
                 outcomes.append(outcome)
                 # A line-specific response error should not disable the entire batch.

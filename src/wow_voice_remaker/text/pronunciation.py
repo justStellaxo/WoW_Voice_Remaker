@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from wow_voice_remaker.database import ProjectDatabase
-from wow_voice_remaker.domain import sha256_text, utc_now_iso
+from wow_voice_remaker.domain import sha256_text, strict_json_loads, utc_now_iso
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,8 +111,8 @@ class PronunciationEntry:
         )
 
 
-def _entry_key(term: str, locale: str, case_sensitive: bool) -> tuple[str, str]:
-    return (locale, term if case_sensitive else term.lower())
+def _entry_key(term: str, locale: str, case_sensitive: bool) -> tuple[str, bool, str]:
+    return (locale, case_sensitive, term if case_sensitive else term.lower())
 
 
 def _build_entry_pattern(entry: PronunciationEntry) -> str:
@@ -129,14 +129,10 @@ class PronunciationDictionary:
     """In-memory, JSON-serializable, and SQLite-backed pronunciation substitution dictionary."""
 
     def __init__(self, entries: Iterable[PronunciationEntry] = ()) -> None:
-        self._entries: dict[tuple[str, str], PronunciationEntry] = {}
+        self._entries: dict[tuple[str, bool, str], PronunciationEntry] = {}
         self._compiled_cache: dict[
             str,
-            tuple[
-                re.Pattern[str] | None,
-                dict[str, PronunciationEntry],
-                dict[str, PronunciationEntry],
-            ],
+            tuple[re.Pattern[str] | None, tuple[PronunciationEntry, ...]],
         ] = {}
         for entry in entries:
             self.add(entry)
@@ -158,6 +154,7 @@ class PronunciationDictionary:
                     -len(e.term),
                     0 if e.case_sensitive else 1,
                     e.term.lower(),
+                    e.term,
                 ),
             )
         )
@@ -165,41 +162,29 @@ class PronunciationDictionary:
     def add(self, entry: PronunciationEntry) -> None:
         """Add or replace a pronunciation entry."""
         key = _entry_key(entry.term, entry.locale, entry.case_sensitive)
+        # SQLite identifies the exact spelling independently of a change in case mode.
+        other_key = _entry_key(entry.term, entry.locale, not entry.case_sensitive)
+        other = self._entries.get(other_key)
+        if other is not None and other.term == entry.term:
+            del self._entries[other_key]
         self._entries[key] = entry
         self._compiled_cache.pop(entry.locale, None)
 
     def remove(self, term: str, *, locale: str = "enUS") -> bool:
         """Remove a pronunciation entry matching term and locale."""
-        stripped = term.strip()
-        removed = False
-        for key in list(self._entries):
-            entry = self._entries[key]
-            if entry.locale != locale:
-                continue
-            if entry.term == stripped or (
-                not entry.case_sensitive and entry.term.lower() == stripped.lower()
-            ):
-                del self._entries[key]
-                removed = True
-        if removed:
-            self._compiled_cache.pop(locale, None)
-        return removed
+        entry = self.get(term, locale=locale)
+        if entry is None:
+            return False
+        del self._entries[_entry_key(entry.term, locale, entry.case_sensitive)]
+        self._compiled_cache.pop(locale, None)
+        return True
 
     def get(self, term: str, *, locale: str = "enUS") -> PronunciationEntry | None:
         """Look up an entry by term and locale (exact match first, then case-insensitive)."""
         stripped = term.strip()
-        exact = self._entries.get((locale, stripped))
-        if exact is not None:
-            return exact
-        lowered = stripped.lower()
-        for entry in self._entries.values():
-            if (
-                entry.locale == locale
-                and not entry.case_sensitive
-                and entry.term.lower() == lowered
-            ):
-                return entry
-        return None
+        return self._entries.get(_entry_key(stripped, locale, True)) or self._entries.get(
+            _entry_key(stripped, locale, False)
+        )
 
     def for_locale(self, locale: str) -> PronunciationDictionary:
         """Return a sub-dictionary containing only entries for the requested locale."""
@@ -212,44 +197,22 @@ class PronunciationDictionary:
             for e in self._entries.values()
             if e.watchlist and (locale is None or e.locale == locale)
         ]
-        return tuple(sorted(set(terms), key=lambda t: (-len(t), t.lower())))
+        return tuple(sorted(set(terms), key=lambda t: (-len(t), t.lower(), t)))
 
     def _compile_for_locale(
         self, locale: str
-    ) -> tuple[
-        re.Pattern[str] | None,
-        dict[str, PronunciationEntry],
-        dict[str, PronunciationEntry],
-    ]:
+    ) -> tuple[re.Pattern[str] | None, tuple[PronunciationEntry, ...]]:
         cached = self._compiled_cache.get(locale)
         if cached is not None:
             return cached
 
-        locale_entries = [e for e in self._entries.values() if e.locale == locale]
-        if not locale_entries:
-            result = (None, {}, {})
-            self._compiled_cache[locale] = result
-            return result
-
-        # Sort strictly longest-match-first, with case-sensitive ahead of case-insensitive ties
-        ordered = sorted(
-            locale_entries,
-            key=lambda e: (-len(e.term), 0 if e.case_sensitive else 1, e.term.lower()),
-        )
-        cs_map: dict[str, PronunciationEntry] = {}
-        ci_map: dict[str, PronunciationEntry] = {}
-        parts: list[str] = []
-        for entry in ordered:
-            parts.append(_build_entry_pattern(entry))
-            if entry.case_sensitive:
-                cs_map[entry.term] = entry
-            else:
-                ci_map.setdefault(entry.term.lower(), entry)
-
-        compiled = re.compile("|".join(parts))
-        result = (compiled, cs_map, ci_map)
-        self._compiled_cache[locale] = result
-        return result
+        ordered = tuple(entry for entry in self.entries if entry.locale == locale)
+        # Mark the winning branch only once its word boundaries have matched. Putting
+        # the capture first makes each failed branch save and restore group state.
+        parts = (f"{_build_entry_pattern(entry)}()" for entry in ordered)
+        pattern = re.compile("|".join(parts)) if ordered else None
+        self._compiled_cache[locale] = (pattern, ordered)
+        return pattern, ordered
 
     def apply(
         self,
@@ -261,7 +224,7 @@ class PronunciationDictionary:
         if not text:
             return text, ()
 
-        pattern, cs_map, ci_map = self._compile_for_locale(locale)
+        pattern, ordered = self._compile_for_locale(locale)
         if pattern is None:
             return text, ()
 
@@ -269,9 +232,8 @@ class PronunciationDictionary:
 
         def _replace(match: re.Match[str]) -> str:
             matched = match.group(0)
-            entry = cs_map.get(matched) or ci_map.get(matched.lower())
-            if entry is None:
-                return matched
+            assert match.lastindex is not None
+            entry = ordered[match.lastindex - 1]
             replacement = entry.spoken_form
             logs.append(
                 {
@@ -328,7 +290,7 @@ class PronunciationDictionary:
     def from_json_file(cls, path: Path | str) -> PronunciationDictionary:
         """Import pronunciation entries from a UTF-8 JSON file."""
         file_path = Path(path).expanduser()
-        payload = json.loads(file_path.read_text(encoding="utf-8"))
+        payload = strict_json_loads(file_path.read_text(encoding="utf-8"))
         return cls.from_json_data(payload)
 
     @classmethod
@@ -346,7 +308,7 @@ class PronunciationDictionary:
                 SELECT term, spoken_form, ipa, locale, case_sensitive, whole_word, watchlist, notes
                 FROM pronunciation_entry
                 WHERE project_id = ? AND locale = ?
-                ORDER BY LENGTH(term) DESC, term ASC
+                ORDER BY updated_at ASC, rowid ASC
                 """,
                 (project_id, locale),
             )
@@ -356,7 +318,7 @@ class PronunciationDictionary:
                 SELECT term, spoken_form, ipa, locale, case_sensitive, whole_word, watchlist, notes
                 FROM pronunciation_entry
                 WHERE project_id = ?
-                ORDER BY locale ASC, LENGTH(term) DESC, term ASC
+                ORDER BY updated_at ASC, rowid ASC
                 """,
                 (project_id,),
             )
@@ -381,6 +343,19 @@ class PronunciationDictionary:
         now = utc_now_iso()
         saved = 0
         with db.transaction():
+            # SQLite NOCASE folds only ASCII. Retire a superseded spelling using
+            # the same Unicode key as add(), keeping unrelated rules untouched.
+            if any(not entry.case_sensitive for entry in self._entries.values()):
+                existing = db.fetchall(
+                    """SELECT id, locale, term FROM pronunciation_entry
+                       WHERE project_id = ? AND case_sensitive = 0""",
+                    (project_id,),
+                )
+                for row in existing:
+                    key = _entry_key(row["term"], row["locale"], False)
+                    replacement = self._entries.get(key)
+                    if replacement is not None and replacement.term != row["term"]:
+                        db.execute("DELETE FROM pronunciation_entry WHERE id = ?", (row["id"],))
             for entry in self.entries:
                 entry_id = f"pron-{sha256_text(f'{project_id}|{entry.locale}|{entry.term}')[:16]}"
                 db.execute(
