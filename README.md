@@ -215,6 +215,18 @@ and `--max-jobs` limits the entire queue run. Each synthetic subprocess has one
 active job. Custom model workers, in-process synthesis and shared ASR calls stay
 serial. Pausing drains running jobs and leaves unstarted jobs pending.
 
+The standalone listening test can also use spare cores. The following command
+renders the bundled synthetic corpus with two sample rates and three seeds.
+
+```bash
+wow-voice-remaker eval run --workers 8 --out ./outputs/listening
+```
+
+Open the reported `blind_review.html` to compare samples. The separate key
+contains engine names and seeds. A repeated run keeps the prior packet intact.
+Parallel evaluation is available for the built-in synthetic providers with
+simulated or disabled ASR. Other providers run one sample at a time.
+
 ### Installed local speech engines
 
 `queue run` uses the project's selected provider. For the built-in synthetic

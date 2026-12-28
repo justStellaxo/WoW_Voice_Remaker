@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
@@ -113,6 +114,54 @@ class BakeoffTests(unittest.TestCase):
         latest = self._run()
         self.assertNotEqual(original.output_dir, latest.output_dir)
         self.assertEqual(hashes, [sha256_file(p) for p in files])
+
+    def test_parallel_synthetic_evaluation_keeps_audio_and_blind_order(self) -> None:
+        baseline = self._run(seeds=(42, 43), max_workers=1)
+        original = SyntheticTTSProvider.synthesize
+        barrier = threading.Barrier(2, timeout=5)
+
+        def concurrent(provider, request):
+            barrier.wait()
+            return original(provider, request)
+
+        with (
+            patch("wow_voice_remaker.eval.bakeoff.cpu_worker_count", return_value=2),
+            patch.object(SyntheticTTSProvider, "synthesize", concurrent),
+        ):
+            parallel = self._run(seeds=(42, 43), max_workers=2)
+        for report in (baseline, parallel):
+            self.assertTrue(all(s.succeeded for s in report.samples))
+        self.assertEqual(
+            json.loads(baseline.blind_json_path.read_text(encoding="utf-8"))["trials"],
+            json.loads(parallel.blind_json_path.read_text(encoding="utf-8"))["trials"],
+        )
+        for first, second in zip(baseline.samples, parallel.samples, strict=True):
+            self.assertEqual(first.seed, second.seed)
+            self.assertEqual(
+                sha256_file(baseline.output_dir / first.audio_rel_path),
+                sha256_file(parallel.output_dir / second.audio_rel_path),
+            )
+
+    def test_real_or_external_providers_are_never_shared_between_threads(self) -> None:
+        provider = Mock(model_revision="external")
+        with self.assertRaisesRegex(ValueError, "synthetic"):
+            self._run(provider, seeds=(41, 42), max_workers=2)
+        provider.synthesize.assert_not_called()
+
+    def test_cli_accepts_a_worker_limit_with_and_without_a_project(self) -> None:
+        from wow_voice_remaker.services import StudioService
+
+        project = self.tmp / "studio"
+        with StudioService.init_project(project):
+            pass
+        for project_args in ([], ["--project", str(project)]):
+            with self.subTest(project=bool(project_args)):
+                code, out, err = run_cli_capture([
+                    "eval", "run", *project_args, "--corpus", str(self.file), "--workers", "2",
+                    "--out", str(self.tmp / "run"), "--json",
+                ])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["sample_count"], 6)
 
     def test_no_successful_audio_causes_cli_failure_and_a_report(self) -> None:
         with patch.object(SyntheticTTSProvider, "synthesize", side_effect=ValueError("offline")):

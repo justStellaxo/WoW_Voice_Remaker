@@ -698,6 +698,7 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
                 output_dir=args.out,
                 asr_provider=asr_provider,
                 max_items=args.max_items,
+                max_workers=args.workers,
             )
     else:
         bakeoff_mod = importlib.import_module("wow_voice_remaker.eval.bakeoff")
@@ -725,6 +726,7 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
             watchlist_path=watchlist_path,
             seeds=seeds,
             max_items=args.max_items,
+            max_workers=args.workers,
         )
 
     payload = report.to_dict()
@@ -1111,6 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev_run.add_argument("--out", type=Path, default=None)
     ev_run.add_argument("--seeds", default="101,202,303")
     ev_run.add_argument("--max-items", type=int, default=None)
+    _add_workers_arg(ev_run)
     ev_run.add_argument("--asr-provider", choices=("mock", "none"), default="mock")
     ev_run.add_argument("--json", action="store_true")
     ev_run.set_defaults(handler=_cmd_eval_run)

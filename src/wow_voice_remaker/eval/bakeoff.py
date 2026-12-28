@@ -8,6 +8,7 @@ import math
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,13 +16,17 @@ from typing import Any
 from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools
 from wow_voice_remaker.audio.presets import CLASSIC_VOICEOVER_MP3_64K, MasteringPreset
 from wow_voice_remaker.audio.worker_wav import verify_synthesis_result
+from wow_voice_remaker.config import cpu_worker_count
 from wow_voice_remaker.domain import DeliveryPlan, RemakerError, sha256_text, utc_now_iso
 from wow_voice_remaker.providers.contracts import ASRProvider, SynthesisRequest, TTSProvider
+from wow_voice_remaker.providers.mock_asr import MockASRProvider
+from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.qc.signal_qc import SignalQCAnalyzer
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, check_entity_watchlist
 from wow_voice_remaker.security.secrets import LogRedactor
 
 DEFAULT_BAKEOFF_SEEDS: tuple[int, ...] = (101, 202, 303)
+_SampleTask = tuple[str, str, TTSProvider, dict[str, Any], int]
 
 
 def load_eval_corpus(path: Path | str) -> dict[str, Any]:
@@ -176,11 +181,13 @@ class BakeoffReport:
     samples: tuple[BakeoffSampleMetrics, ...]
     generated_at: str
     asr_mode: str = "none"
+    cpu_workers: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "output_dir": str(self.output_dir),
             "asr_mode": self.asr_mode,
+            "cpu_workers": self.cpu_workers,
             "blind_json_path": str(self.blind_json_path),
             "blind_html_path": str(self.blind_html_path),
             "unblinding_key_path": str(self.unblinding_key_path),
@@ -290,10 +297,18 @@ class BakeoffRunner:
         max_items: int | None = None,
         item_ids: Sequence[str] | None = None,
         packet_salt: str = "wvr-bakeoff-v1",
+        max_workers: int | None = None,
     ) -> BakeoffReport:
         """Run evaluation across all configured engines & seeds and emit blind review artifacts."""
         if not engines:
             raise ValueError("BakeoffRunner.run requires at least one TTSProvider engine")
+        workers = cpu_worker_count(max_workers)
+        if any(type(p) is not SyntheticTTSProvider for p in engines.values()) or (
+            self.asr_provider is not None and type(self.asr_provider) is not MockASRProvider
+        ):
+            if max_workers is not None and max_workers > 1:
+                raise ValueError("Parallel evaluation requires built-in synthetic providers")
+            workers = 1
         seed_tuple = tuple(seeds)
         if not all(type(seed) is int for seed in seed_tuple):
             raise ValueError("Bake-off seeds must be integers")
@@ -356,7 +371,7 @@ class BakeoffRunner:
         )
 
         # Assign anonymized deterministic sample IDs in shuffled blind order
-        raw_tasks: list[tuple[str, str, TTSProvider, dict[str, Any], int]] = []
+        raw_tasks: list[_SampleTask] = []
         for engine_label in sorted(engines.keys()):
             provider = engines[engine_label]
             for item in raw_items:
@@ -367,7 +382,7 @@ class BakeoffRunner:
 
         raw_tasks.sort(key=lambda t: t[0])
 
-        sample_metrics: list[BakeoffSampleMetrics] = []
+        workers = min(workers, len(raw_tasks))
         trials_by_item: dict[str, dict[str, Any]] = {}
         for item in raw_items:
             iid = str(item["id"])
@@ -382,9 +397,8 @@ class BakeoffRunner:
         with tempfile.TemporaryDirectory(prefix="wvr_bakeoff_") as raw_tmp:
             tmp_dir = Path(raw_tmp)
 
-            for idx, (_sort_key, engine_label, provider, item, seed) in enumerate(
-                raw_tasks, start=1
-            ):
+            def evaluate(task: tuple[int, _SampleTask]) -> BakeoffSampleMetrics:
+                idx, (_, engine_label, provider, item, seed) = task
                 sample_id = f"S{idx:04d}"
                 item_id = str(item["id"])
                 category = str(item.get("category", "general"))
@@ -485,13 +499,6 @@ class BakeoffRunner:
                         watchlist_hits=watchlist_hits,
                         missing_entities=missing_entities,
                     )
-                    trials_by_item[item_id]["candidates"].append(
-                        {
-                            "sample_id": sample_id,
-                            "audio_rel_path": delivery_rel,
-                            "duration_ms": master_res.duration_ms,
-                        }
-                    )
                 except Exception as exc:
                     delivery_abs.unlink(missing_ok=True)
                     metrics = BakeoffSampleMetrics(
@@ -518,7 +525,27 @@ class BakeoffRunner:
                         missing_entities=(),
                     )
 
-                sample_metrics.append(metrics)
+                finally:
+                    raw_wav.unlink(missing_ok=True)
+                return metrics
+
+            # Only the owning thread builds the packet, in the preassigned blind order.
+            indexed = enumerate(raw_tasks, start=1)
+            if workers == 1:
+                sample_metrics = list(map(evaluate, indexed))
+            else:
+                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="bakeoff") as pool:
+                    sample_metrics = list(pool.map(evaluate, indexed))
+
+        for sample in sample_metrics:
+            if sample.succeeded:
+                trials_by_item[sample.item_id]["candidates"].append(
+                    {
+                        "sample_id": sample.sample_id,
+                        "audio_rel_path": sample.audio_rel_path,
+                        "duration_ms": sample.duration_ms,
+                    }
+                )
 
         # Compute per-engine aggregate summaries
         summaries: list[BakeoffEngineSummary] = []
@@ -614,6 +641,7 @@ class BakeoffRunner:
             samples=tuple(sample_metrics),
             generated_at=generated_at,
             asr_mode=asr_mode,
+            cpu_workers=workers,
         )
         report_json_path.write_text(
             json.dumps(report.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",

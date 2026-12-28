@@ -1998,6 +1998,7 @@ class StudioService:
         max_items: int | None = None,
         item_ids: Sequence[str] | None = None,
         tools: FFmpegTools | None = None,
+        max_workers: int | None = None,
     ) -> BakeoffReport:
         """Run a multi-seed evaluation bake-off and emit blind A/B HTML/JSON review bundles."""
         repo_root = find_repo_root()
@@ -2048,6 +2049,7 @@ class StudioService:
             seeds=seeds,
             max_items=max_items,
             item_ids=item_ids,
+            max_workers=max_workers,
         )
 
 

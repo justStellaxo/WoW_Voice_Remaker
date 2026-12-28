@@ -418,3 +418,13 @@ Encoding and decoding now publish from temporary files. Mastering checks
 the requested channel count, sample rate and container and finishes any
 requested archive operations before replacing the target. An input WAV
 cannot also be its delivery path.
+
+## Parallel listening tests
+
+The built-in synthetic evaluation now runs independent samples concurrently
+and assembles each packet in its original blind order. With eight CPU jobs,
+33 texts, two synthetic providers and three seeds, the complete run finished
+in 120.9 seconds. All 198 samples passed the signal checks. The JSON, HTML
+and FFprobe tags of all clips were checked for provider and seed disclosures.
+ASR was simulated. A separate serial versus parallel test checks identical
+MP3 hashes and candidate order. Real and third-party providers stay serial.
