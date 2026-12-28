@@ -13,6 +13,7 @@ from typing import Any
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
+    JobState,
     QCStatus,
     RemakerError,
     canonical_json,
@@ -20,11 +21,20 @@ from wow_voice_remaker.domain import (
 )
 from wow_voice_remaker.qc.signal_qc import (
     QC_DECODE_FAILED,
+    QC_HASH_MISMATCH,
     QCCheckItem,
     SignalQCAnalyzer,
     SignalQCReport,
 )
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, TextQCReport
+
+
+def _read_summary(raw: str | None) -> dict[str, Any]:
+    try:
+        value = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +78,7 @@ class QCPipeline:
         text_analyzer: TextQCAnalyzer | None = None,
     ) -> None:
         self.db = db
-        self.signal_analyzer = signal_analyzer or SignalQCAnalyzer()
+        self.signal_analyzer = signal_analyzer
         self.text_analyzer = text_analyzer
 
     def _load_project_watchlist(self, project_id: str, locale: str) -> list[str]:
@@ -96,26 +106,28 @@ class QCPipeline:
     ) -> QCReport:
         """Evaluate an artifact's audio + optional ASR transcript and persist QC results."""
         artifact_row = self.db.fetchone(
-            "SELECT id, project_id, approval_status FROM artifact WHERE id = ?",
+            "SELECT id, project_id, sha256 FROM artifact WHERE id = ?",
             (artifact_id,),
         )
         if artifact_row is None:
             raise RemakerError(f"Artifact not found: {artifact_id!r}")
 
         project_id = str(artifact_row["project_id"])
-        current_approval = str(artifact_row["approval_status"])
         path = Path(audio_path)
 
-        signal_report = self.signal_analyzer.analyze(
+        analyzer = self.signal_analyzer or SignalQCAnalyzer()
+        signal_report = analyzer.analyze(
             path,
             spoken_text=spoken_text,
             is_mastered=is_mastered,
+            expected_sha256=str(artifact_row["sha256"]),
         )
 
         text_report: TextQCReport | None = None
         if (
             self.text_analyzer is not None
             and QC_DECODE_FAILED not in signal_report.failed_codes
+            and QC_HASH_MISMATCH not in signal_report.failed_codes
         ):
             db_watchlist = self._load_project_watchlist(project_id, locale)
             combined_watchlist = (*db_watchlist, *watchlist)
@@ -126,6 +138,28 @@ class QCPipeline:
                 watchlist=combined_watchlist,
             )
 
+        return self.persist_analysis(
+            artifact_id, signal_report, text_report, replace_existing=replace_existing
+        )
+
+    def _withdraw_job_approval(self, artifact_id: str) -> None:
+        self.db.execute(
+            """
+            UPDATE render_job SET state = ?, updated_at = ?
+            WHERE delivery_artifact_id = ? AND state = ?
+            """,
+            (JobState.SUCCEEDED.value, utc_now_iso(), artifact_id, JobState.APPROVED.value),
+        )
+
+    def persist_analysis(
+        self,
+        artifact_id: str,
+        signal_report: SignalQCReport,
+        text_report: TextQCReport | None,
+        *,
+        replace_existing: bool = True,
+    ) -> QCReport:
+        """Store automated checks alongside the latest human review and override history."""
         all_checks: tuple[QCCheckItem, ...] = signal_report.checks + (
             text_report.checks if text_report is not None else ()
         )
@@ -178,14 +212,27 @@ class QCPipeline:
             ),
         }
 
-        next_approval = current_approval
-        if qc_status == QCStatus.FAILED and current_approval == ApprovalStatus.APPROVED.value:
-            next_approval = ApprovalStatus.NEEDS_REVIEW.value
-
         with self.db.transaction():
+            artifact = self.db.fetchone(
+                "SELECT approval_status, qc_summary_json FROM artifact WHERE id = ?",
+                (artifact_id,),
+            )
+            if artifact is None:
+                raise RemakerError(f"Artifact not found: {artifact_id!r}")
+            next_approval = str(artifact["approval_status"])
+            if qc_status == QCStatus.FAILED:
+                if next_approval == ApprovalStatus.APPROVED.value:
+                    next_approval = ApprovalStatus.NEEDS_REVIEW.value
+                self._withdraw_job_approval(artifact_id)
+
+            previous = _read_summary(artifact["qc_summary_json"])
+            for key in ("approval", "rejection"):
+                if key in previous:
+                    summary[key] = previous[key]
+
             if replace_existing:
                 self.db.execute(
-                    "DELETE FROM qc_result WHERE artifact_id = ?",
+                    "DELETE FROM qc_result WHERE artifact_id = ? AND check_category != 'review'",
                     (artifact_id,),
                 )
             for item in all_checks:
@@ -274,16 +321,7 @@ class QCPipeline:
             )
 
         now = utc_now_iso()
-        summary: dict[str, Any] = {}
-        raw_summary = row["qc_summary_json"]
-        if raw_summary:
-            try:
-                loaded = json.loads(str(raw_summary))
-                if isinstance(loaded, dict):
-                    summary = loaded
-            except json.JSONDecodeError:
-                summary = {}
-
+        summary = _read_summary(row["qc_summary_json"])
         overridden = bool(reason) and qc_status in (
             QCStatus.FAILED,
             QCStatus.PENDING,
@@ -370,14 +408,7 @@ class QCPipeline:
             raise RemakerError(f"Artifact not found: {artifact_id!r}")
 
         now = utc_now_iso()
-        summary: dict[str, Any] = {}
-        if row["qc_summary_json"]:
-            try:
-                loaded = json.loads(str(row["qc_summary_json"]))
-                if isinstance(loaded, dict):
-                    summary = loaded
-            except json.JSONDecodeError:
-                summary = {}
+        summary = _read_summary(row["qc_summary_json"])
         summary["rejection"] = {
             "reviewed_by": reviewer,
             "rejected_at": now,
@@ -389,6 +420,7 @@ class QCPipeline:
                 "UPDATE artifact SET approval_status = ?, qc_summary_json = ? WHERE id = ?",
                 (ApprovalStatus.REJECTED.value, canonical_json(summary), artifact_id),
             )
+            self._withdraw_job_approval(artifact_id)
 
         return {
             "artifact_id": artifact_id,

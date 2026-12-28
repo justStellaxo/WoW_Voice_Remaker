@@ -18,10 +18,11 @@ from wow_voice_remaker.audio.mastering import (
     verify_decode_back,
 )
 from wow_voice_remaker.audio.pcm import PCMStats, analyze_wav_pcm
-from wow_voice_remaker.domain import AudioMasteringError, QCStatus
+from wow_voice_remaker.domain import AudioMasteringError, QCStatus, sha256_file
 
 # Standardized signal QC failure codes
 QC_DECODE_FAILED = "QC_DECODE_FAILED"
+QC_HASH_MISMATCH = "QC_HASH_MISMATCH"
 QC_DEAD_SILENCE = "QC_DEAD_SILENCE"
 QC_CLIPPING_EXCEEDED = "QC_CLIPPING_EXCEEDED"
 QC_TRUE_PEAK_EXCEEDED = "QC_TRUE_PEAK_EXCEEDED"
@@ -192,6 +193,7 @@ class SignalQCAnalyzer:
         spoken_text: str = "",
         *,
         is_mastered: bool = True,
+        expected_sha256: str | None = None,
     ) -> SignalQCReport:
         """Run all signal QC checks on an audio file and return a structured report."""
         path = Path(audio_path)
@@ -216,6 +218,17 @@ class SignalQCAnalyzer:
                 is_mastered=is_mastered,
                 qc_status=QCStatus.FAILED,
                 checks=tuple(checks),
+            )
+
+        if expected_sha256 is not None and sha256_file(path) != expected_sha256:
+            return SignalQCReport(
+                audio_path=path,
+                is_mastered=is_mastered,
+                qc_status=QCStatus.FAILED,
+                checks=(QCCheckItem(
+                    category="signal", code=QC_HASH_MISMATCH, passed=False, severity="fail",
+                    details={"reason": "Audio SHA-256 differs from the recorded artifact"},
+                ),),
             )
 
         decode_ok = verify_decode_back(path, tools=self.tools)
@@ -617,6 +630,7 @@ __all__ = [
     "QC_DC_OFFSET_EXCEEDED",
     "QC_DEAD_SILENCE",
     "QC_DECODE_FAILED",
+    "QC_HASH_MISMATCH",
     "QC_DURATION_TOO_LONG",
     "QC_DURATION_TOO_SHORT",
     "QC_EXCESSIVE_SILENCE_RATIO",

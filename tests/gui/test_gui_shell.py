@@ -736,7 +736,9 @@ class TestStudioShellPurePython(unittest.TestCase):
                     )
 
                 bulk_approved = shell.quality_review.approve_passing_artifacts("gui-tester")
-                self.assertEqual(bulk_approved["approved_count"], 6)
+                self.assertEqual(bulk_approved["approved_count"], 5)
+                self.assertNotIn(first_art_id, bulk_approved["approved_artifact_ids"])
+                shell.quality_review.approve_artifact(first_art_id, "gui-tester")
 
                 # --- 7. Export ---
                 self.assertEqual(shell.navigate_to("Export"), 6)

@@ -1,0 +1,103 @@
+"""Approval state and file integrity across mastering, repeat QC and export."""
+
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from tests.helpers import fixture_path, temp_dir
+from wow_voice_remaker.domain import ExportValidationError, RemakerError
+from wow_voice_remaker.services import StudioService
+
+
+class TestReviewState(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = self.enterContext(temp_dir("wvr_review_"))
+        csv = tmp / "line.csv"
+        lines = fixture_path("vertical_slice", "voiceover_sample.csv").read_text("utf-8")
+        csv.write_text("\n".join(lines.splitlines()[:2]) + "\n", encoding="utf-8")
+        svc = self.enterContext(StudioService.init_project(tmp / "project"))
+        self.svc = svc
+        svc.apply_corpus(
+            "voiceover_csv", csv, source_name="one", upstream_revision="v1",
+            license_notes="Original test fixture",
+        )
+        svc.prepare_text(auto_approve_deterministic=True, reviewed_by="tester")
+        svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+        svc.assign_voices()
+        svc.build_render_queue()
+        self.assertEqual(svc.run_render_queue().succeeded, 1)
+
+    def _checked_delivery(self) -> str:
+        result = self.svc.master_succeeded_jobs()
+        self.assertEqual(result["mastered_count"], 1)
+        self.assertEqual(self.svc.run_qc()["passed"], 1)
+        return result["delivery_artifact_ids"][0]
+
+    def _audio(self, artifact_id: str) -> Path:
+        row = self.svc.db.fetchone("SELECT rel_path FROM artifact WHERE id=?", (artifact_id,))
+        assert row
+        return self.svc.artifact_store.resolve_path(row["rel_path"])
+
+    def test_bulk_approval_respects_human_rejection_and_preserves_audit(self) -> None:
+        aid = self._checked_delivery()
+        self.svc.approve_artifact(aid, "reviewer")
+        self.svc.reject_artifact(aid, "director", "Change the emphasis")
+        self.assertEqual(self.svc.approve_passing_artifacts("operator")["approved_count"], 0)
+        self.assertEqual(self.svc.list_render_jobs()[0]["state"], "succeeded")
+        self.assertEqual(self.svc.run_qc(include_already_checked=True)["passed"], 1)
+        row = self.svc.list_qc_results()[0]
+        self.assertEqual(row["approval_status"], "rejected")
+        self.assertEqual(row["qc_summary"]["rejection"]["reason"], "Change the emphasis")
+        self.assertEqual(row["qc_summary"]["approval"]["reviewed_by"], "reviewer")
+        with self.assertRaises(ExportValidationError):
+            self.svc.build_export()
+        self.svc.approve_artifact(aid, "director")
+        self.assertEqual(self.svc.list_render_jobs()[0]["state"], "approved")
+
+    def test_changed_master_is_never_used_for_new_delivery(self) -> None:
+        master = self._audio(self.svc.list_render_jobs()[0]["master_artifact_id"])
+        with master.open("ab") as file:
+            file.write(b"changed")
+        result = self.svc.master_succeeded_jobs()
+        self.assertEqual((result["mastered_count"], result["failed_count"]), (0, 1))
+        self.assertIn("SHA-256", result["errors"][0]["error"])
+        self.assertIsNone(self.svc.list_render_jobs()[0]["delivery_artifact_id"])
+
+    def test_changed_delivery_invalidates_approval_and_needs_new_review(self) -> None:
+        aid = self._checked_delivery()
+        audio = self._audio(aid)
+        original = audio.read_bytes()
+        self.svc.approve_artifact(aid, "reviewer")
+        audio.write_bytes(original + b"changed")
+        with self.assertRaises(RemakerError):
+            self.svc.approve_artifact(aid, "second", override_reason="Liked the original")
+        report = self.svc.run_qc(include_already_checked=True)
+        self.assertIn("QC_HASH_MISMATCH", report["reports"][0]["failed_codes"])
+        self.assertEqual(self.svc.list_render_jobs()[0]["state"], "succeeded")
+        audio.write_bytes(original)
+        self.assertEqual(self.svc.run_qc(include_already_checked=True)["passed"], 1)
+        self.assertEqual(self.svc.approve_passing_artifacts("operator")["approved_count"], 0)
+        self.assertEqual(self.svc.list_qc_results()[0]["approval_status"], "needs_review")
+
+    def test_remaster_detaches_previous_delivery_and_requires_a_new_review(self) -> None:
+        first = self._checked_delivery()
+        self.svc.approve_artifact(first, "listener")
+        second = self.svc.master_succeeded_jobs(force_remaster=True)["delivery_artifact_ids"][0]
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.svc.list_render_jobs()[0]["state"], "succeeded")
+        self.assertEqual(self.svc.run_qc()["passed"], 1)
+        third = self.svc.master_succeeded_jobs(force_remaster=True)["delivery_artifact_ids"][0]
+        self.assertEqual(self.svc.run_qc()["passed"], 1)
+        approved = self.svc.approve_passing_artifacts("listener")
+        self.assertEqual(approved["approved_artifact_ids"], [third])
+        self.assertEqual(self.svc.list_render_jobs()[0]["state"], "approved")
+
+    def test_qc_recheck_keeps_manual_override_record(self) -> None:
+        aid = self.svc.master_succeeded_jobs()["delivery_artifact_ids"][0]
+        self.svc.approve_artifact(aid, "listener", override_reason="Reviewed offline")
+        self.assertEqual(self.svc.run_qc()["passed"], 1)
+        checks = self.svc.list_qc_results(artifact_id=aid)
+        self.assertTrue(any(c["check_code"] == "QC_MANUAL_OVERRIDE" for c in checks))
+        row = self.svc.list_qc_results()[0]
+        self.assertEqual(row["qc_summary"]["approval"]["override_reason"], "Reviewed offline")

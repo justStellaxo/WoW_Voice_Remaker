@@ -55,3 +55,17 @@ They pass with the new checks, including rollback on a receipt write failure
 and separation of ZIP, staging and live destinations. The vertical slice and
 crash-resume tests passed for the four adapter targets using temporary game
 folders, synthetic audio and FFmpeg. In-game playback still needs a client.
+
+## Quality review and approval
+
+All five cases in `tests/e2e/test_review_state.py` failed against the original
+implementation. Bulk approval could reverse a human rejection and include
+detached deliveries. Rechecking deleted manual override evidence. A remaster
+could keep an approved job state, even with a new draft delivery. Mastering
+and approval also accepted audio changed since its original import.
+
+The studio checks stored audio digests, requires review after remastering,
+and limits bulk approval to current draft deliveries. Rechecking replaces
+automated results and preserves reviewer notes and manual overrides.
+Failed rechecks and rejections withdraw approval from the linked jobs.
+The GUI regression verifies a rejected clip needs an explicit new decision.

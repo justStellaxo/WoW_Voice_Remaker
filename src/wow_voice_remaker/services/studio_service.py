@@ -83,7 +83,11 @@ from wow_voice_remaker.providers.contracts import (
 )
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.qc.pipeline import QCPipeline
-from wow_voice_remaker.qc.signal_qc import SignalQCAnalyzer
+from wow_voice_remaker.qc.signal_qc import (
+    QC_DECODE_FAILED,
+    QC_HASH_MISMATCH,
+    SignalQCAnalyzer,
+)
 from wow_voice_remaker.qc.text_qc import TextQCAnalyzer
 from wow_voice_remaker.queue.manager import (
     QueueBuildReport,
@@ -1244,11 +1248,12 @@ class StudioService:
                 rj.id AS job_id,
                 rj.mastering_preset_id AS mastering_preset_id,
                 rj.master_artifact_id AS master_artifact_id,
+                rj.delivery_artifact_id, rj.state,
                 a.rel_path AS master_rel_path,
                 a.sha256 AS master_sha256
             FROM render_job rj
-            JOIN artifact a ON a.id = rj.master_artifact_id
-            WHERE rj.project_id = ?
+            JOIN artifact a ON a.id = rj.master_artifact_id AND a.project_id = rj.project_id
+            WHERE rj.project_id = ? AND a.kind = 'masters'
               AND rj.state IN ({placeholders})
               AND rj.master_artifact_id IS NOT NULL
               {delivery_filter}
@@ -1258,6 +1263,7 @@ class StudioService:
         )
 
         allowed_jobs = set(job_ids) if job_ids is not None else None
+        snapshots = {str(r["job_id"]): r for r in rows}
         work_items: list[tuple[str, Path, MasteringPreset]] = []
         for row in rows:
             jid = str(row["job_id"])
@@ -1287,7 +1293,9 @@ class StudioService:
                 item: tuple[str, Path, MasteringPreset],
             ) -> tuple[str, MasteringResult, Path]:
                 jid, master_path, preset = item
-                out_file = tmp_dir / f"{jid}.{preset.format}"
+                if sha256_file(master_path) != snapshots[jid]["master_sha256"]:
+                    raise RemakerError("Master SHA-256 differs from the recorded artifact")
+                out_file = tmp_dir / f"{uuid.uuid4().hex}.{preset.format}"
                 pipeline = AudioMasteringPipeline(artifact_store=None, tools=resolved_tools)
                 res = pipeline.master_audio(master_path, out_file, preset, archive=False)
                 return jid, res, out_file
@@ -1312,6 +1320,19 @@ class StudioService:
             now = utc_now_iso()
             with self.db.transaction():
                 for jid, res, out_file in mastered_results:
+                    snapshot = snapshots[jid]
+                    current = self.db.fetchone(
+                        """
+                        SELECT id FROM render_job
+                        WHERE id = ? AND project_id = ? AND state = ?
+                          AND master_artifact_id = ? AND delivery_artifact_id IS ?
+                        """,
+                        (jid, self.project_id, snapshot["state"], snapshot["master_artifact_id"],
+                         snapshot["delivery_artifact_id"]),
+                    )
+                    if current is None:
+                        errors.append({"job_id": jid, "error": "Job changed while mastering"})
+                        continue
                     stored = self._artifact_store.store_file("delivery", out_file, ext=res.format)
                     art_id = f"art-{uuid.uuid4().hex[:16]}"
                     self.db.execute(
@@ -1342,10 +1363,11 @@ class StudioService:
                         UPDATE render_job
                         SET delivery_artifact_id = ?,
                             mastering_preset_id = ?,
+                            state = ?,
                             updated_at = ?
                         WHERE id = ?
                         """,
-                        (art_id, res.preset_id, now, jid),
+                        (art_id, res.preset_id, JobState.SUCCEEDED.value, now, jid),
                     )
                     delivery_artifact_ids.append(art_id)
 
@@ -1375,11 +1397,11 @@ class StudioService:
             f"""
             SELECT
                 a.id AS artifact_id,
-                a.rel_path AS rel_path,
+                a.rel_path AS rel_path, a.sha256,
                 ur.spoken_text AS spoken_text,
                 u.locale AS locale
             FROM artifact a
-            JOIN render_job rj ON rj.delivery_artifact_id = a.id
+            JOIN render_job rj ON rj.delivery_artifact_id = a.id AND rj.project_id = a.project_id
             JOIN utterance_revision ur ON ur.id = rj.utterance_revision_id
             JOIN utterance u ON u.id = ur.utterance_id
             WHERE a.project_id = ?
@@ -1391,7 +1413,7 @@ class StudioService:
         )
 
         allowed = set(artifact_ids) if artifact_ids is not None else None
-        targets: list[tuple[str, Path, str, str]] = []
+        targets: list[tuple[str, Path, str, str, str]] = []
         seen_art: set[str] = set()
         for row in rows:
             aid = str(row["artifact_id"])
@@ -1401,7 +1423,9 @@ class StudioService:
                 continue
             seen_art.add(aid)
             audio_path = self._artifact_store.resolve_path(str(row["rel_path"]))
-            targets.append((aid, audio_path, str(row["spoken_text"]), str(row["locale"])))
+            targets.append((
+                aid, audio_path, str(row["spoken_text"]), str(row["locale"]), str(row["sha256"])
+            ))
 
         if not targets:
             return {
@@ -1421,7 +1445,7 @@ class StudioService:
 
         # Load DB watchlists per locale upfront on the main thread
         locale_watchlists: dict[str, tuple[str, ...]] = {}
-        for _, _, _, loc in targets:
+        for _, _, _, loc, _ in targets:
             if loc not in locale_watchlists:
                 wrows = self.db.fetchall(
                     """
@@ -1435,11 +1459,15 @@ class StudioService:
 
         asr_lock = Lock()
 
-        def _analyze_one(item: tuple[str, Path, str, str]) -> tuple[str, Any, Any]:
-            aid, audio_path, spoken_text, loc = item
-            sig_rep = signal_analyzer.analyze(audio_path, spoken_text=spoken_text, is_mastered=True)
+        def _analyze_one(item: tuple[str, Path, str, str, str]) -> tuple[str, Any, Any]:
+            aid, audio_path, spoken_text, loc, digest = item
+            sig_rep = signal_analyzer.analyze(
+                audio_path, spoken_text=spoken_text, is_mastered=True, expected_sha256=digest
+            )
             txt_rep = None
-            if text_analyzer is not None and "QC_DECODE_FAILED" not in sig_rep.failed_codes:
+            if text_analyzer is not None and not (
+                {QC_DECODE_FAILED, QC_HASH_MISMATCH} & set(sig_rep.failed_codes)
+            ):
                 # A single shared ASR model can load lazily and is not necessarily reentrant.
                 with asr_lock:
                     txt_rep = text_analyzer.analyze(
@@ -1459,108 +1487,38 @@ class StudioService:
                 analyzed = list(pool.map(_analyze_one, targets))
 
         # Persist QC results atomically on the main SQLite thread
-        checked_at = utc_now_iso()
-        passed = 0
-        warning = 0
-        failed = 0
+        pipeline = QCPipeline(self.db, signal_analyzer, text_analyzer)
         reports_out: list[dict[str, Any]] = []
-
         with self.db.transaction():
             for aid, sig_rep, txt_rep in analyzed:
-                all_checks = sig_rep.checks + (txt_rep.checks if txt_rep is not None else ())
-                failed_codes = tuple(c.code for c in all_checks if not c.passed)
-                warning_codes = tuple(c.code for c in all_checks if c.severity == "warning")
-
-                if failed_codes:
-                    qc_status = QCStatus.FAILED
-                    failed += 1
-                elif warning_codes:
-                    qc_status = QCStatus.WARNING
-                    warning += 1
-                else:
-                    qc_status = QCStatus.PASSED
-                    passed += 1
-
-                summary = {
-                    "qc_status": qc_status.value,
-                    "checked_at": checked_at,
-                    "total_checks": len(all_checks),
-                    "failed_codes": list(failed_codes),
-                    "warning_codes": list(warning_codes),
-                    "duration_ms": (
-                        sig_rep.probe.duration_ms if sig_rep.probe is not None else None
-                    ),
-                    "wer": (
-                        txt_rep.wer if txt_rep is not None and not txt_rep.skipped else None
-                    ),
-                    "cer": (
-                        txt_rep.cer if txt_rep is not None and not txt_rep.skipped else None
-                    ),
-                }
-
-                self.db.execute("DELETE FROM qc_result WHERE artifact_id = ?", (aid,))
-                for chk in all_checks:
-                    self.db.execute(
-                        """
-                        INSERT INTO qc_result (
-                            id, artifact_id, check_category, check_code, passed,
-                            severity, measured_value, threshold_value, details_json, checked_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            f"qcr-{uuid.uuid4().hex[:16]}",
-                            aid,
-                            chk.category,
-                            chk.code,
-                            1 if chk.passed else 0,
-                            chk.severity,
-                            chk.measured_value,
-                            chk.threshold_value,
-                            canonical_json(chk.details),
-                            checked_at,
-                        ),
-                    )
-
-                cur_row = self.db.fetchone(
-                    "SELECT approval_status FROM artifact WHERE id = ?",
-                    (aid,),
-                )
-                cur_approval = (
-                    str(cur_row["approval_status"]) if cur_row else ApprovalStatus.DRAFT.value
-                )
-                is_failed_approved = (
-                    qc_status == QCStatus.FAILED
-                    and cur_approval == ApprovalStatus.APPROVED.value
-                )
-                next_approval = (
-                    ApprovalStatus.NEEDS_REVIEW.value if is_failed_approved else cur_approval
-                )
-                self.db.execute(
-                    """
-                    UPDATE artifact
-                    SET qc_status = ?, qc_summary_json = ?, approval_status = ?
-                    WHERE id = ?
-                    """,
-                    (qc_status.value, canonical_json(summary), next_approval, aid),
-                )
-                reports_out.append(
-                    {
-                        "artifact_id": aid,
-                        "qc_status": qc_status.value,
-                        "passed": qc_status != QCStatus.FAILED,
-                        "failed_codes": list(failed_codes),
-                        "warning_codes": list(warning_codes),
-                        "checked_at": checked_at,
-                    }
-                )
+                report = pipeline.persist_analysis(aid, sig_rep, txt_rep)
+                reports_out.append({
+                    "artifact_id": aid,
+                    "qc_status": report.qc_status.value,
+                    "passed": report.passed,
+                    "failed_codes": list(report.failed_codes),
+                    "warning_codes": list(report.warning_codes),
+                    "checked_at": report.checked_at,
+                })
 
         return {
             "evaluated": len(reports_out),
-            "passed": passed,
-            "warning": warning,
-            "failed": failed,
+            "passed": sum(r["qc_status"] == QCStatus.PASSED.value for r in reports_out),
+            "warning": sum(r["qc_status"] == QCStatus.WARNING.value for r in reports_out),
+            "failed": sum(r["qc_status"] == QCStatus.FAILED.value for r in reports_out),
             "reports": reports_out,
         }
+
+    def _require_delivery(self, artifact_id: str, *, verify: bool = False) -> None:
+        row = self.db.fetchone(
+            "SELECT rel_path, sha256 FROM artifact "
+            "WHERE project_id = ? AND id = ? AND kind = 'delivery'",
+            (self.project_id, artifact_id),
+        )
+        if row is None:
+            raise RemakerError(f"Delivery artifact not found in this project: {artifact_id!r}")
+        if verify and not self._artifact_store.verify(row["rel_path"], row["sha256"]):
+            raise RemakerError(f"Delivery is missing or its SHA-256 changed: {artifact_id!r}")
 
     def list_qc_results(
         self,
@@ -1570,6 +1528,7 @@ class StudioService:
     ) -> list[dict[str, Any]]:
         """List delivery artifacts and their persisted QC results."""
         if artifact_id is not None:
+            self._require_delivery(artifact_id)
             return QCPipeline(self.db).get_qc_results(artifact_id)
 
         clauses = ["a.project_id = ?", "a.kind = 'delivery'"]
@@ -1610,27 +1569,21 @@ class StudioService:
         override_reason: str | None = None,
     ) -> dict[str, Any]:
         """Approve a delivery artifact (enforcing QC gating) and promote linked render jobs."""
-        pipeline = QCPipeline(self.db)
-        result = pipeline.approve_artifact(
-            artifact_id,
-            reviewed_by,
-            allow_warning=allow_warning,
-            override_reason=override_reason,
-        )
-        # Promote linked succeeded render_job rows to `approved`
-        mgr = RenderQueueManager(self.db, self._artifact_store)
-        jobs = self.db.fetchall(
-            """
-            SELECT id FROM render_job
-            WHERE project_id = ?
-              AND delivery_artifact_id = ?
-              AND state = ?
-            """,
-            (self.project_id, artifact_id, JobState.SUCCEEDED.value),
-        )
-        for jrow in jobs:
-            mgr.mark_approved(str(jrow["id"]), delivery_artifact_id=artifact_id)
-        return result
+        with self.db.transaction():
+            self._require_delivery(artifact_id, verify=True)
+            result = QCPipeline(self.db).approve_artifact(
+                artifact_id, reviewed_by, allow_warning=allow_warning,
+                override_reason=override_reason,
+            )
+            self.db.execute(
+                """
+                UPDATE render_job SET state = ?, updated_at = ?
+                WHERE project_id = ? AND delivery_artifact_id = ? AND state = ?
+                """,
+                (JobState.APPROVED.value, utc_now_iso(), self.project_id, artifact_id,
+                 JobState.SUCCEEDED.value),
+            )
+            return result
 
     def reject_artifact(
         self,
@@ -1639,7 +1592,9 @@ class StudioService:
         reason: str,
     ) -> dict[str, Any]:
         """Mark an artifact rejected with reviewer provenance."""
-        return QCPipeline(self.db).reject_artifact(artifact_id, reviewed_by, reason)
+        with self.db.transaction():
+            self._require_delivery(artifact_id)
+            return QCPipeline(self.db).reject_artifact(artifact_id, reviewed_by, reason)
 
     def approve_passing_artifacts(
         self,
@@ -1647,37 +1602,38 @@ class StudioService:
         *,
         allow_warning: bool = True,
     ) -> dict[str, Any]:
-        """Bulk-approve all QC-passing (and optionally QC-warning) delivery artifacts."""
+        """Approve eligible drafts linked to current jobs, preserving all human decisions."""
         statuses = (
             (QCStatus.PASSED.value, QCStatus.WARNING.value)
             if allow_warning
             else (QCStatus.PASSED.value,)
         )
         placeholders = ",".join("?" for _ in statuses)
-        rows = self.db.fetchall(
-            f"""
-            SELECT id FROM artifact
-            WHERE project_id = ?
-              AND kind = 'delivery'
-              AND qc_status IN ({placeholders})
-              AND approval_status != ?
-            ORDER BY created_at ASC, id ASC
-            """,
-            [self.project_id, *statuses, ApprovalStatus.APPROVED.value],
-        )
+        active_delivery = """
+            FROM render_job rj
+            JOIN artifact a ON a.id = rj.delivery_artifact_id AND a.project_id = rj.project_id
+            WHERE rj.project_id = ? AND rj.state = ? AND a.kind = 'delivery'
+        """
         approved_ids: list[str] = []
-        for row in rows:
-            aid = str(row["id"])
-            self.approve_artifact(aid, reviewed_by, allow_warning=allow_warning)
-            approved_ids.append(aid)
+        with self.db.transaction():
+            rows = self.db.fetchall(
+                f"""
+                SELECT DISTINCT a.id, a.created_at {active_delivery}
+                  AND a.qc_status IN ({placeholders})
+                  AND a.approval_status = ?
+                ORDER BY a.created_at ASC, a.id ASC
+                """,
+                [self.project_id, JobState.SUCCEEDED.value, *statuses, ApprovalStatus.DRAFT.value],
+            )
+            for row in rows:
+                aid = str(row["id"])
+                self.approve_artifact(aid, reviewed_by, allow_warning=allow_warning)
+                approved_ids.append(aid)
 
-        failed_row = self.db.fetchone(
-            """
-            SELECT COUNT(*) AS cnt FROM artifact
-            WHERE project_id = ? AND kind = 'delivery' AND qc_status = ?
-            """,
-            (self.project_id, QCStatus.FAILED.value),
-        )
+            failed_row = self.db.fetchone(
+                f"SELECT COUNT(DISTINCT a.id) AS cnt {active_delivery} AND a.qc_status = ?",
+                (self.project_id, JobState.SUCCEEDED.value, QCStatus.FAILED.value),
+            )
         return {
             "approved_count": len(approved_ids),
             "approved_artifact_ids": approved_ids,
