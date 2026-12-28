@@ -2,7 +2,8 @@
 
 ## Phase 0: foundation
 
-Status: complete for model-free development (MIT license selected; ready for GPU hardware handoff).
+The model-free foundation is complete. See the [implementation review](REVIEW.md)
+for measured results, upgrade instructions and outstanding hardware checks.
 
 - [x] Repository documentation (including [Implementation plan and model-free test concept](IMPLEMENTATION_PLAN.md))
 - [x] Dependency-light CLI
@@ -24,7 +25,8 @@ Target: 200 English Vanilla lines covering at least 20 NPCs and eight voice arch
 - [x] Import a small, original synthetic fixture in the established VoiceOver CSV schema (`fixtures/vertical_slice/`).
 - [x] Preserve source text and create deterministic spoken revisions.
 - [x] Verify the full end-to-end pipeline locally without AI weights using a deterministic synthetic TTS worker (real WAV/MP3 mastering via FFmpeg, signal QC, lookup tables, golden snapshots, crash-resume, and addon export).
-- [ ] Implement the first real local GPU worker (Ming-3.0-tts, VoxCPM2, or Qwen3-TTS Base) in an isolated subprocess on target RTX 4090 hardware.
+- [x] Implement isolated local workers for Ming-3.0-tts, VoxCPM2 and Qwen3-TTS and test the subprocess protocol with substitutes.
+- [ ] Verify local inference with real weights and authorized test material on the target RTX 4090.
 - [ ] Import or create authorized voice references.
 - [x] Generate WAV masters and MP3 delivery assets (verified locally with synthetic masters; pending real GPU renders).
 - [x] Verify registration and quest and gossip lookups with the VoiceOver v1 player code and synthetic audio in Lua 5.1.
@@ -36,27 +38,24 @@ Exit condition: the full pipeline passes deterministic automated tests on CPU-on
 
 ## Phase 2: model bake-off and Voice Studio
 
-- Add Ming-3.0-tts (`0.5B` and `tiny` MoE) voice design and cloning worker.
-- Add VoxCPM2 (Voice Design, Controllable Cloning, Ultimate Cloning) worker.
-- Add Qwen3-TTS (Base + VoiceDesign) worker.
+- Evaluate Ming-3.0-tts (`0.5B` and `tiny` MoE) voice design and cloning.
+- Evaluate VoxCPM2 voice design and cloning modes.
+- Evaluate Qwen3-TTS Base and VoiceDesign with reusable prompts.
 - Add MOSS-TTS v1.5 (`Local-Transformer` / `8B`) and OmniVoice workers.
 - Optionally evaluate Fish Audio Drama 3 (INT4 / MoE offload or API) for dramatic acting scenes.
-- Create the Warcraft evaluation set and scoring tool.
-- Add blind A/B auditioning.
-- Add profile versioning, delivery anchors, and assignment fallbacks.
+- Run the existing evaluation corpus and blind listening tool with real speech.
+- Compare profile versions, delivery anchors and assignment fallbacks by ear.
 - Select one default engine while retaining provider independence.
 
 Exit condition: a documented, reproducible decision based on human preference, intelligibility, identity, accent, stability, speed, VRAM, and license.
 
 ## Phase 3: full Vanilla corpus
 
-- Add importers for the original VoiceOver export and CMaNGOS Classic DB.
-- Add Questie reconciliation/corrections.
+- Validate the VoiceOver CSV and CMaNGOS extract adapters on approved snapshots.
+- Review Questie reconciliation decisions against the selected corpus.
 - Build coverage and conflict dashboards.
-- Add pronunciation dictionary tooling.
-- Add optional Qwen3.8 structured NPC/text analysis.
-- Add resumable bulk generation.
-- Add automatic ASR and signal QC.
+- Review pronunciations and optional local Glimmer drafts on representative lines.
+- Measure resumable bulk generation, local ASR and signal checks at corpus scale.
 - Split exports into practical modules where necessary.
 
 Exit condition: complete reviewed enUS quest accept/progress/completion and supported gossip coverage for the selected Vanilla snapshot.
@@ -66,7 +65,7 @@ Exit condition: complete reviewed enUS quest accept/progress/completion and supp
 - Add CMaNGOS TBC and community TBC VoiceOver import adapters.
 - Reconcile reused Vanilla IDs and changed records.
 - Add TBC races, factions, zones, archetypes, and pronunciations.
-- Implement and test TBC Anniversary and legacy 2.4.3 exporters.
+- Verify the TBC Anniversary and legacy 2.4.3 exports in both live clients.
 - Publish coverage and known-gap reports.
 
 Exit condition: a versioned TBC module passes automated validation and the in-game test matrix.

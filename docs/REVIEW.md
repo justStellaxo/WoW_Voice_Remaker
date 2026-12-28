@@ -1,9 +1,50 @@
 # Studio implementation review
 
-The WoW Voice team is reviewing the six implementation commits from `cb334b6`
-through `4985e79` on `master` against the original `89d9018` documentation.
-The review covers the 168 changed files, including the fixtures and test suite.
-This page tracks reproduced defects, their checks and remaining evidence.
+We reviewed the six implementation commits from `cb334b6` through `4985e79`
+against the original `89d9018` documentation. The changes touched 168 files,
+including fixtures, build scripts and tests. The checks below distinguish
+local results from work that still requires hardware or a game client.
+
+## Upgrading an existing project
+
+1. **Back up the workspace before opening it.** Close Studio first. Opening
+   a matching workspace [migrates the database to schema 2](#conflict-resolution-and-upgrades).
+   The build tagged `v0.1.0` only reads schema 1. Keep the backup if you
+   need to use that build again.
+2. **Review the selected source and spoken text.** The original import and
+   prior revisions stay in the database. Prepare lines again after changing
+   a source decision. To pick up [new locale rules](#locale-specific-wording)
+   or placeholder fixes, prepare and review the affected scripts again.
+3. **Check voice permissions.** Profiles with custom rights labels may need
+   [review](CONTENT_POLICY.md#voice-review-in-studio). API clients that want
+   to approve the original catalog voices when adding them must explicitly
+   send `"auto_approve": true` to `POST /api/voices/seed`.
+4. **Update local model inputs where needed.** Recreate [Qwen version 1
+   prompts](MODELS.md#qwen-reusable-prompts) from the authorized WAV and
+   transcript. Reinstall older Faster-Whisper checkpoints if the
+   [repository or required files](MODELS.md#offline-transcription-files)
+   differ from the current recipe. Keep voice files private.
+5. **Rebuild affected jobs and exports.** For real model jobs incorrectly
+   marked `synthetic-v1`, select the intended model and run
+   `wow-voice-remaker queue build --project PATH`. Rebuild older VoiceOver
+   modules with the [new loader](#voiceover-v1-integration). Reuse approved
+   audio that still matches the project. Check [supported events and legacy
+   titles](ADDON_EXPORT.md#supported-events) and review the original gossip
+   strings and names included in the module before sharing it.
+
+## What we verified
+
+| Area | Result on 2026-12-28 |
+| --- | --- |
+| Tests at `01abedf` | Python 3.12 with Qt and Lua ran 547 of 551 tests and skipped four. The minimal Python 3.14 environment ran 538 and skipped 13. Both passed with warnings treated as errors. A separate CPU environment passed the two PyTorch prompt tests with artificial tensors. |
+| [Command line](../README.md#parallel-cpu-jobs) | In a fresh workspace, all 12 setup and parallel CPU commands from the README completed using the installed wheel. The 200 synthetic clips passed signal checks without warnings. |
+| [CPU jobs](#cpu-execution) | For 32 synthetic lines, eight jobs took 16.30 seconds and one job took 53.36 seconds. WAV and MP3 files were byte-identical. |
+| [Installed studio](#editing-spoken-text-and-the-full-synthetic-pack) | A 200-line import required two script corrections. After review the packaged module and test installation matched, and the upstream Lua player resolved 200 of 200 events. |
+| [Listening test](#parallel-listening-tests) | All 198 synthetic samples passed signal checks. Simulated transcripts exercise the workflow only. |
+| [Desktop packages](#installer-contents-and-startup) | Tested the packaged Linux resources with the Python service and a simulated browser environment. Native Windows startup passed in CI. The Linux host blocked native Chromium sandbox startup. |
+
+Real speech quality, GPU throughput, macOS distribution and in-game playback
+remain unverified. These checks used original test material.
 
 ## Installation and release builds
 
@@ -124,8 +165,8 @@ authentication headers from redirects and checks resumed transfers. It
 rejects duplicate paths, empty model trees and incomplete downloads before
 replacing a model. Partial presets and external runtime instructions do
 not activate a stack. Eleven isolated tests use synthetic bytes, including
-a resumed transfer and a changed file of the same size. This review did
-not download model weights or contact a model hosting service.
+a resumed transfer and a changed file of the same size. The download
+tests ran without fetching model weights.
 
 ## Local files and archives
 
@@ -684,7 +725,7 @@ catalogs and two evaluation files. The Electron archive holds only the
 entry point, preload, three renderer files and its package metadata.
 
 A local Linux build produced both an AppImage and a Debian package. Each
-extracted backend had 108 files at this revision, with byte-for-byte matches
+extracted backend had 109 files at `01abedf`, with byte-for-byte matches
 against the source. Both copies of the packaged desktop code passed 17 tests
 with simulated native windows and a real Python process, including the
 temporary AddOns installation. The isolated wheel install and synthetic

@@ -2,9 +2,15 @@
 
 WOW Voice Remaker is a local-first Python production studio for creating consistent AI voice packs for World of Warcraft Classic and The Burning Crusade. It imports versioned quest and NPC data, prepares text for speech, assigns stable voices to characters, generates and reviews audio, and exports data modules for the existing VoiceOver addon player.
 
-The application is intended to do the expensive AI work before the game starts. The WoW addon only plays packaged audio; it does not connect to a model server while the game is running.
+The studio generates the audio before the game starts. The VoiceOver addon
+plays the packaged files locally.
 
-> Project status: complete model-free application foundation and end-to-end pipeline verified on CPU-only hardware (CLI, SQLite schema + migrations, content-addressed artifact store, Dec 2026 model recipes, stdio JSON-RPC worker supervisor, VRAM scheduler, synthetic/mock providers, corpus importers + reconciliation, 6-stage deterministic text normalizer, voice registry + 40 fantasy archetypes, persistent render queue, real FFmpeg mastering + signal/ASR QC, VoiceOver addon exporter + strict validator + backup installer, PySide6 7-view desktop shell, and Linux/Windows CI). Real GPU model workers and Warcraft bake-off are the next milestone on target RTX 4090 hardware.
+> **Verified on CPU.** The installed studio processed 200 synthetic clips
+> through rendering, FFmpeg, review, packaging and a test installation. The
+> VoiceOver player resolved all 200 events in Lua with simulated game APIs.
+> Real model quality, GPU throughput and in-game playback still need testing.
+> Read the [upgrade notes](docs/REVIEW.md#upgrading-an-existing-project)
+> before opening a v0.1.0 workspace.
 
 ## Goals
 
@@ -69,7 +75,9 @@ The application must not hard-code one model. The local bake-off targets single-
 - **Non-commercial open-weight models** such as [Higgs Audio v3 (`bosonai/higgs-audio-v3-tts-4b`)](https://huggingface.co/bosonai/higgs-audio-v3-tts-4b) and [Mistral Voxtral TTS (`mistralai/Voxtral-4B-TTS-2603`)](https://huggingface.co/mistralai/Voxtral-4B-TTS-2603) (CC-BY-NC 4.0) are excluded from the permissive default stack.
 - **Optional hosted API providers** (for users opting into cloud backends via the same provider interface): late-2026 Speech Arena leaders such as **Qwen-Audio-3.1-TTS (Plus/Flash)**, **Fish Audio S3 Pro**, **StepAudio 3 TTS**, and **MOSS-TTS 2.0 Pro (Preview)** are API-only without downloadable open weights.
 
-Qwen3.8-27B is a text/image model, not a TTS model. It is an optional text-analysis provider for NPC classification, pronunciation planning, and structured delivery metadata. The current Ollama Q4 package is about 18 GB, so the 24 GB target uses sequential GPU scheduling: unload the text model before loading TTS.
+The studio can request [local Glimmer drafts](#optional-local-text-drafts).
+The text service runs separately. The production plan schedules large
+text and speech models sequentially on a single GPU.
 
 See [docs/MODELS.md](docs/MODELS.md) for selection criteria, deployment rules, and the bake-off design.
 
@@ -77,7 +85,9 @@ See [docs/MODELS.md](docs/MODELS.md) for selection criteria, deployment rules, a
 
 Quest text, gossip, IDs, NPC names, display models, race, sex, faction, zone, and quest associations are mostly available from community databases and existing VoiceOver projects. Complete canonical personality descriptions and authorized unique reference voices for every NPC are not available as a clean dataset.
 
-Initial import adapters are planned for:
+Studio can import VoiceOver CSV files, CMaNGOS extracts, Questie Lua tables
+and SavedVariables. Check the [input formats](docs/DATA_SOURCES.md) before
+selecting a file. The following projects inform the adapters and mappings.
 
 - [mrthinger/wow-voiceover](https://github.com/mrthinger/wow-voiceover), including its established dialogue and addon lookup contract.
 - [carevass/wow-voiceover-tbc-wotlk](https://github.com/carevass/wow-voiceover-tbc-wotlk) for TBC/WotLK mappings and generation experience.
@@ -85,7 +95,7 @@ Initial import adapters are planned for:
 - [CMaNGOS Classic DB](https://github.com/cmangos/classic-db) and [CMaNGOS TBC DB](https://github.com/cmangos/tbc-db) as versioned world-data sources.
 - SavedVariables captured by an addon, for dialogue missing from static sources.
 
-The normal workflow will use pinned repository/database snapshots rather than scraping Wowhead. See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+Use a pinned snapshot and record the source and revision when importing it.
 
 ## Voice strategy
 
@@ -107,38 +117,44 @@ exact NPC profile
 
 For engines that support both voice design and cloning (such as Ming-3.0-tts, VoxCPM2, and Qwen3-TTS), the preferred rights-conscious workflow is to design an original voice from text, approve a short reference clip, and then reuse that locked reference (or reusable clone prompt, as in Qwen3-TTS Base) for all of that character's lines. User-supplied cloning references must be accompanied by appropriate permission.
 
-## Desktop experience (Electron Cookbook App & PySide6 Shell)
+## Desktop experience
 
-The primary desktop distribution is a **cross-platform Electron app** ([desktop/](desktop/README.md)) backed by the local-only authenticated Python API (`wow-voice-remaker serve-api`), featuring an **Odysseus-inspired Hardware-Aware Model Cookbook**:
+The [Electron app](desktop/README.md) connects to a Python service on
+the same computer. The **Model Cookbook** checks the GPU, disk and FFmpeg,
+recommends [presets](recipes/cookbook_presets.json) and shows model terms
+before downloading weights. It checks sizes and SHA-256 digests, including
+upstream hashes where available. A recipe without a pinned revision follows
+`main`. [Worker runtimes](#installed-local-speech-engines) need a separate
+installation. The app can store a Hugging Face token in the system keyring
+or keep it for the current session when no keyring is available.
 
-0. **Model Cookbook (One-Click Setup)** scans GPU, VRAM, disk space, and FFmpeg, recommends curated open-weight stacks from [recipes/cookbook_presets.json](recipes/cookbook_presets.json) (`Fits RTX 4090`, `Fits 8 GB`, `CPU Ready`, `INT4 Heavy`), optionally links a Hugging Face token in the OS keyring, displays mandatory upstream license/disclosure terms, and downloads pinned Hugging Face weights with live progress and SHA-256 verification.
-1. **First Run** checks GPU, VRAM, Python, FFmpeg, disk space, WoW installations, and model runtimes.
-2. **Corpus** imports and reconciles snapshots, showing coverage and conflicts.
-3. **Voice Studio** builds, auditions, assigns, versions, and locks voices.
-4. **Script Review** shows immutable source text beside its speech-safe revision.
-5. **Generation Queue** provides estimates, pause/resume, retries, logs, and crash-safe checkpoints.
-6. **Quality Review** combines ASR, signal checks, pronunciation flags, and human approval.
-7. **Export** validates and builds versioned VoiceOver data modules and optionally installs them.
+1. **First Run** creates or opens a workspace and runs system diagnostics.
+2. **Corpus** previews an import, applies it and reports coverage.
+3. **Voice Studio** adds and approves original catalog voices and assigns them to NPCs.
+4. **Script Review** displays the source, saves spoken edits as drafts and lets you approve the drafts on the current page.
+5. **Generation Queue** builds and runs a batch with a configurable CPU job limit.
+6. **Quality Review** masters audio with FFmpeg, checks the signal and optionally transcribes it with local Faster-Whisper. You choose whether to include warnings in bulk approval.
+7. **Export** builds and validates a VoiceOver module, packages it as a ZIP and can install a selected build.
 
-An optional lightweight **PySide6** desktop shell (`pip install -e '.[gui]'`, `wow-voice-remaker-gui`) is also included and shares the exact same `StudioService` layer.
+The optional **PySide6** shell uses the same `StudioService`. It also provides
+individual profile creation and approval and queue pause and resume.
 
 ## Technology choices
 
-- Python 3.11+
-- PySide6 for the desktop GUI
-- SQLite for projects, provenance, state, and the persistent job queue
-- Managed subprocesses for CUDA model isolation
-- `llama-server`, Ollama, or an OpenAI-compatible endpoint for optional text analysis
-- Official Python inference packages for TTS engines
-- FFmpeg and SoundFile for audio conversion and inspection
-- faster-whisper or an equivalent local ASR engine for optional QC
-- OS keyring storage for API secrets
+- Python 3.11+ and SQLite for project state, provenance and the job queue
+- Electron for the main desktop and PySide6 for the optional Qt shell
+- Isolated subprocesses for local GPU models
+- A loopback OpenAI-compatible endpoint for optional text drafts
+- FFmpeg and FFprobe for audio conversion and inspection
+- Faster-Whisper for optional local transcription
 
-The core package remains dependency-light. GUI and model backends are optional dependency groups so database and export tooling can run without installing PyTorch.
+The core package uses the Python standard library. The GUI, test tools and
+model runtimes can be installed independently.
 
 ## Quick start for contributors
 
-Create an environment and install the foundation package:
+From the repository root, create a Python environment and install the CLI.
+Install FFmpeg and FFprobe on your system for the audio steps.
 
 ```bash
 python -m venv .venv
@@ -151,7 +167,7 @@ Run the system doctor, inspect hardware-matched cookbook presets, and initialize
 ```bash
 wow-voice-remaker doctor
 wow-voice-remaker cookbook list
-wow-voice-remaker init-db
+wow-voice-remaker init-db --project ./projects/demo
 wow-voice-remaker list-models
 ```
 
@@ -159,7 +175,7 @@ To start the [Electron app](desktop/README.md) from source, use Node.js
 22.12 or newer and install its locked dependencies.
 
 ```bash
-cd desktop && npm ci && npm start
+(cd desktop && npm ci && npm start)
 ```
 
 Or install the optional PySide6 shell:
@@ -169,7 +185,8 @@ python -m pip install -e '.[gui]'
 wow-voice-remaker-gui
 ```
 
-Run the dependency-free test suite (zero AI models, zero PyTorch, zero GPU required):
+Run the Python tests without model weights or a GPU. The suite skips
+optional integrations when their dependencies are missing.
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
@@ -181,7 +198,7 @@ Text preparation uses deterministic rules by default. To request speech
 drafts from an already running local Glimmer service, use
 
 ```bash
-wow-voice-remaker text prepare --project ./studio --use-llm --json
+wow-voice-remaker text prepare --project ./projects/demo --use-llm --json
 ```
 
 The client uses the `glimmer-local` alias at `http://127.0.0.1:8000/v1`
@@ -199,9 +216,21 @@ The Qt script review option applies to the selected line.
 
 ### Parallel CPU jobs
 
-After preparing a workspace and building its synthetic render queue, run each step with
-your preferred CPU limit. The **Generation Queue** view in the Electron app has the
-same setting for all three steps.
+Use the empty demo workspace from the quick start to try the bundled
+200-line CSV. These commands approve the built-in voice designs and the
+deterministic lines that pass the rules. Two sample lines contain unresolved
+variables and need edits and separate review before a full export.
+
+```bash
+wow-voice-remaker corpus apply --project ./projects/demo --adapter voiceover_csv --path fixtures/vertical_slice/voiceover_sample.csv
+wow-voice-remaker voices seed-archetypes --project ./projects/demo --auto-approve
+wow-voice-remaker voices assign --project ./projects/demo
+wow-voice-remaker text prepare --project ./projects/demo --auto-approve
+wow-voice-remaker queue build --project ./projects/demo
+```
+
+Choose the number of CPU workers for each step. The Electron app uses
+one setting in **Generation Queue** for all three steps.
 
 ```bash
 wow-voice-remaker queue run --project ./projects/demo --workers 8
@@ -270,7 +299,7 @@ failures. Simulated transcripts are labeled in the review screen.
 ```text
 .github/workflows/ci.yml      Linux + Windows model-free CI matrix
 .github/workflows/release.yml Cross-platform Electron installer + Python wheel GitHub Releases
-desktop/                      Electron desktop app (Odysseus-style Model Cookbook + 7-view Studio)
+desktop/                      Electron desktop app with Model Cookbook and seven studio views
 docs/                         Architecture, model cookbook, roadmap, implementation & test plan
 fixtures/                     100% original synthetic vertical-slice & bake-off fixtures (no Blizzard IP)
 recipes/                      Reviewed model catalog, one-click cookbook presets, 40 archetypes, pronunciations
@@ -297,7 +326,7 @@ src/wow_voice_remaker/
   eval/                       Multi-seed bake-off runner and blind A/B review bundler
   services/                   Shared GUI-free StudioService facade
   gui/                        Optional PySide6 7-view desktop shell
-tests/                        7-layer test suite (unit, ipc, providers, audio, e2e, gui, gpu_conformance)
+tests/                        Python suites, Electron integration tests and installed-wheel checks
 ```
 
 Runtime content is placed under a user-selected project directory and ignored by Git:
@@ -308,7 +337,8 @@ data/references/              User-authorized voice references
 data/cache/                   Model and derived caches
 data/masters/                 Lossless generated masters
 data/delivery/                Encoded addon audio
-data/exports/                 Built addon modules and ZIPs
+data/staging/                 Built addon modules
+data/exports/                 Packaged ZIPs
 ```
 
 ## Documentation
