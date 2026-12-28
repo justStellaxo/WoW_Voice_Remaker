@@ -17,12 +17,15 @@ from wow_voice_remaker.server.api import StudioAPIServer
 from wow_voice_remaker.services import StudioService
 from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.gpu_probe import MockGpuProbe
-from wow_voice_remaker.workers.local_models import LocalWorkerSpec, worker_spec
+from wow_voice_remaker.workers.local_models import LocalWorkerSpec, local_tts_session, worker_spec
 
 
 class TestModelRouting(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = self.enterContext(temp_dir("wvr_routing_"))
+        self.enterContext(patch.dict(os.environ, {
+            "HOME": str(self.tmp), "USERPROFILE": str(self.tmp),
+        }))
         csv = self.tmp / "one.csv"
         lines = fixture_path("vertical_slice", "voiceover_sample.csv").read_text("utf-8")
         csv.write_text("\n".join(lines.splitlines()[:2]) + "\n", encoding="utf-8")
@@ -150,6 +153,29 @@ class TestModelRouting(unittest.TestCase):
             self.svc.run_render_queue_subprocess(engine_id=engine)
         self.assertFalse(start.call_args.kwargs["needs_voice_design"])
 
+    def test_tts_handshake_requires_the_selected_worker_on_the_probed_device(self) -> None:
+        self._install_fixture()
+        spec = worker_spec(self.engine)
+        assert spec
+        for worker_id, device in (
+            ("other", "cuda:0"), (spec.worker_id, "cpu"), (spec.worker_id, "cuda:1"),
+        ):
+            cmd = [
+                sys.executable, "-m", spec.default_module, "--worker-id", worker_id,
+                "--device", device, *spec.args,
+            ]
+            with (
+                self.subTest(worker_id=worker_id, device=device),
+                patch("wow_voice_remaker.workers.local_models.NvidiaSmiGpuProbe",
+                      return_value=MockGpuProbe()),
+                patch.object(LocalWorkerSpec, "command", return_value=cmd),
+                self.assertRaisesRegex(ConfigError, "worker|device"),
+                local_tts_session(
+                    self.svc.recipe_registry, self.engine, models_root=self.tmp / "models",
+                ),
+            ):
+                self.fail("accepted misconfigured worker")
+
     def test_lazy_model_load_failure_releases_attempt_and_process(self) -> None:
         self._build()
         self._install_fixture()
@@ -163,8 +189,10 @@ class TestModelRouting(unittest.TestCase):
             patch.dict(os.environ, {"PYTHONPATH": python_path}),
             patch("wow_voice_remaker.workers.local_models.NvidiaSmiGpuProbe",
                   return_value=MockGpuProbe()),
-            patch.object(LocalWorkerSpec, "command",
-                         return_value=[sys.executable, "-m", spec.default_module, *spec.args]),
+            patch.object(LocalWorkerSpec, "command", return_value=[
+                sys.executable, "-m", spec.default_module, "--worker-id", spec.worker_id,
+                *spec.args,
+            ]),
             self.assertRaisesRegex(ConfigError, "E_MODEL_LOAD"),
         ):
             self.svc.run_render_queue_subprocess(models_root=self.tmp / "models")
@@ -240,7 +268,10 @@ class MingTTS:
             patch.object(
                 LocalWorkerSpec,
                 "command",
-                return_value=[sys.executable, "-m", spec.default_module, *spec.args],
+                return_value=[
+                    sys.executable, "-m", spec.default_module, "--worker-id", spec.worker_id,
+                    *spec.args,
+                ],
             ),
         ):
             _, response = server._dispatch("POST", "/api/queue/run", {})

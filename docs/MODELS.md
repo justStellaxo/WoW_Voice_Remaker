@@ -17,6 +17,16 @@ Qwen3.8-27B Q4 weights occupy roughly 18 GB in the current Ollama package before
 
 On development or CI hardware without a GPU or installed model weights, the entire pipeline (CLI, database, corpus import, normalization, voice registry, worker IPC, FFmpeg mastering, QC, addon export, and GUI) must run and pass tests using deterministic mock/synthetic providers implementing the exact same provider contracts.
 
+## Concurrent local jobs
+
+Studio and the CLI share one slot per OS user for bundled local TTS and
+Faster-Whisper. The lock lives in the user's application cache and covers
+GPU preflight, worker startup, inference and shutdown. A second request
+reports that the slot is busy and leaves the queue available for a later run.
+The OS releases the lock on process exit. CPU-only rendering, mastering and
+signal checks can still run in parallel. Independently managed inference
+servers and custom commands must coordinate their own GPU usage.
+
 ## Initial recipes
 
 Machine-readable metadata lives in `recipes/models.json`. A recipe records:

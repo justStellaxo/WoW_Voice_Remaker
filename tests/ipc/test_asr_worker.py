@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -67,6 +68,7 @@ class TestASRWorker(unittest.TestCase):
         self.audio = root / "speech.mp3"
         self.audio.write_bytes(b"example")
         self.enterContext(patch.dict(os.environ, {
+            "HOME": str(root), "USERPROFILE": str(root),
             "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")]),
             "WOW_VR_MODELS_DIR": str(root / "models"),
         }))
@@ -78,6 +80,59 @@ class TestASRWorker(unittest.TestCase):
             LocalWorkerSpec, "command",
             return_value=[sys.executable, "-m", ASR_WORKER.default_module],
         ))
+
+    def test_separate_cli_process_cannot_start_tts_until_asr_exits(self) -> None:
+        program = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from wow_voice_remaker.domain import ConfigError
+from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.workers import MockGpuProbe, local_models
+spec = local_models.worker_spec("ming-3.0-tts-0.5b")
+cmd = [sys.executable, "-m", spec.default_module, "--worker-id", spec.worker_id, *spec.args]
+with (
+    patch.object(local_models, "_installed_folder", return_value=Path.cwd()),
+    patch.object(local_models, "_worker_command", return_value=cmd),
+    patch.object(local_models, "NvidiaSmiGpuProbe", return_value=MockGpuProbe()) as probe,
+):
+    try:
+        with local_models.local_tts_session(RecipeRegistry.load_default(), spec.recipe_id,
+                                            models_root=Path("another-model-root")):
+            print("started")
+    except ConfigError as exc:
+        if "already in use" not in str(exc):
+            raise
+        probe.assert_not_called()
+        print("occupied")
+"""
+
+        def try_tts() -> str:
+            return subprocess.check_output(
+                [sys.executable, "-c", program], text=True, timeout=20
+            ).strip()
+
+        with local_asr_session(self.registry):
+            self.assertEqual(try_tts(), "occupied")
+        self.assertEqual(try_tts(), "started")
+        self.assertFalse(self.events.exists())
+
+    def test_slot_recovered_after_process_exit_and_reentrant_request(self) -> None:
+        subprocess.run(
+            [sys.executable, "-c", """
+import os
+from wow_voice_remaker.workers.local_models import _local_model_slot
+with _local_model_slot():
+    os._exit(0)
+"""],
+            check=True, timeout=20,
+        )
+        with local_asr_session(self.registry) as provider:
+            with self.assertRaisesRegex(ConfigError, "already in use"):
+                with local_asr_session(self.registry):
+                    self.fail("overlapping sessions")
+            self.assertTrue(provider._supervisor.is_running)
+        self.assertFalse(provider._supervisor.is_running)
 
     def test_isolated_worker_receives_only_audio_and_reuses_one_model(self) -> None:
         with local_asr_session(self.registry) as provider:

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import math
 import os
+import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock
 
 from wow_voice_remaker.cookbook.downloader import default_models_root
 from wow_voice_remaker.cookbook.model_files import (
@@ -16,17 +16,16 @@ from wow_voice_remaker.cookbook.model_files import (
     has_verified_receipt,
     model_directory,
 )
-from wow_voice_remaker.domain import ConfigError, ModelRecipe
+from wow_voice_remaker.domain import ConfigError, ModelRecipe, WorkerError
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.workers.gpu_probe import NvidiaSmiGpuProbe
+from wow_voice_remaker.workers.protocol import E_MODEL_LOAD
 from wow_voice_remaker.workers.supervisor import (
     SubprocessASRProvider,
     SubprocessTTSProvider,
     WorkerSupervisor,
 )
 from wow_voice_remaker.workers.vram_scheduler import GpuWorkloadKind, VramScheduler
-
-_MODEL_SLOT = Lock()
 
 WORKER_VENVS_DIR_ENV_VAR = "WOW_VR_WORKER_VENVS_DIR"
 _MODULES = "wow_voice_remaker.workers.real_worker_templates"
@@ -115,6 +114,62 @@ def _worker_command(spec: LocalWorkerSpec) -> list[str]:
 
 
 @contextmanager
+def _local_model_slot() -> Iterator[None]:
+    """Reserve one slot across Studio and CLI processes, including other projects."""
+    # Separate from both project and model directories, which can vary by invocation.
+    # SQLite's file lock survives until close and the OS releases it on process exit.
+    path = Path.home() / ".cache" / "wow-voice-remaker" / "local-model.sqlite3"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = sqlite3.connect(path, timeout=0, isolation_level=None)
+    except (OSError, sqlite3.Error) as exc:
+        raise ConfigError("Cannot open the local model lock in the user cache") from exc
+    with closing(handle):
+        try:
+            handle.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as exc:
+            code = getattr(exc, "sqlite_errorcode", None)
+            if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise ConfigError(
+                    "Local model slot already in use by another Studio or CLI job"
+                ) from exc
+            raise ConfigError("Cannot reserve the local model slot") from exc
+        yield
+
+
+@contextmanager
+def _local_supervisor(
+    spec: LocalWorkerSpec, recipe: ModelRecipe, command: list[str],
+    *, kind: GpuWorkloadKind, required_gb: float, timeout_s: float,
+) -> Iterator[WorkerSupervisor]:
+    """Hold the slot from preflight through shutdown, including failed handshakes."""
+    expected = {
+        "worker_id": spec.worker_id,
+        "engine_id": recipe.id,
+        "model_revision": recipe.model_identifier,
+        "device": "cuda" if kind == GpuWorkloadKind.ASR else "cuda:0",
+    }
+    with _local_model_slot():
+        scheduler = VramScheduler(NvidiaSmiGpuProbe())
+        with scheduler.gpu_lease(
+            kind, workload_id=spec.recipe_id, required_vram_mb=math.ceil(required_gb * 1024),
+        ):
+            supervisor = WorkerSupervisor(
+                command, default_timeout_s=timeout_s, expected_handshake=expected,
+            )
+            try:
+                supervisor.start_and_handshake()
+            except WorkerError as exc:
+                if exc.code != E_MODEL_LOAD:
+                    raise
+                raise ConfigError(exc.message) from exc
+            try:
+                yield supervisor
+            finally:
+                supervisor.shutdown()
+
+
+@contextmanager
 def local_asr_session(
     registry: RecipeRegistry, *, models_root: Path | None = None, timeout_s: float = 180.0
 ) -> Iterator[SubprocessASRProvider]:
@@ -124,22 +179,11 @@ def local_asr_session(
     root = models_root.resolve() if models_root else default_models_root()
     checkpoint = _installed_folder(root, recipe)
     command = [*_worker_command(spec), "--checkpoint", str(checkpoint)]
-    with _MODEL_SLOT:
-        scheduler = VramScheduler(NvidiaSmiGpuProbe())
-        with scheduler.gpu_lease(
-            GpuWorkloadKind.ASR,
-            workload_id=spec.recipe_id,
-            required_vram_mb=math.ceil(recipe.vram_estimate_gb * 1024),
-        ), WorkerSupervisor(command, default_timeout_s=timeout_s) as supervisor:
-            provider = SubprocessASRProvider(supervisor)
-            info = supervisor.handshake_info or {}
-            if (
-                info.get("worker_id") != spec.worker_id or info.get("device") != "cuda"
-                or provider.provider_id != recipe.id
-                or provider.model_revision != recipe.model_identifier
-            ):
-                raise ConfigError("The installed ASR worker reported a different model or device")
-            yield provider
+    with _local_supervisor(
+        spec, recipe, command, kind=GpuWorkloadKind.ASR,
+        required_gb=recipe.vram_estimate_gb, timeout_s=timeout_s,
+    ) as supervisor:
+        yield SubprocessASRProvider(supervisor)
 
 
 @contextmanager
@@ -170,20 +214,8 @@ def local_tts_session(
         command.extend(["--checkpoint", str(checkpoint)])
     command.extend(["--engine-id", spec.recipe_id, "--model-revision", recipe.model_identifier])
 
-    # The desktop and service may run on different threads in the same process.
-    # Hold the slot until the subprocess has exited, including failed handshakes.
-    with _MODEL_SLOT:
-        scheduler = VramScheduler(NvidiaSmiGpuProbe())
-        with scheduler.gpu_lease(
-            GpuWorkloadKind.TTS,
-            workload_id=spec.recipe_id,
-            required_vram_mb=math.ceil(required_gb * 1024),
-        ):
-            supervisor = WorkerSupervisor(command, default_timeout_s=timeout_s)
-            with closing(SubprocessTTSProvider(supervisor)) as provider:
-                if (provider.provider_id, provider.model_revision) != (
-                    spec.recipe_id,
-                    recipe.model_identifier,
-                ):
-                    raise ConfigError("The installed TTS worker reported a different model")
-                yield provider
+    with _local_supervisor(
+        spec, recipe, command, kind=GpuWorkloadKind.TTS,
+        required_gb=required_gb, timeout_s=timeout_s,
+    ) as supervisor:
+        yield SubprocessTTSProvider(supervisor)

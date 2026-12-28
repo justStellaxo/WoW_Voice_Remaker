@@ -29,6 +29,7 @@ from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.workers.protocol import (
     E_CUDA_OOM,
     E_MALFORMED_FRAME,
+    E_MODEL_LOAD,
     E_TIMEOUT,
     E_WORKER_CRASHED,
     MAX_FRAME_BYTES,
@@ -78,10 +79,12 @@ class WorkerSupervisor:
         oom_callback: Callable[[WorkerError], None] | None = None,
         initial_batch_size: int = 16,
         auto_recycle_on_oom: bool = False,
+        expected_handshake: Mapping[str, str] | None = None,
     ) -> None:
         if not command:
             raise ValueError("WorkerSupervisor requires a non-empty command sequence")
         self._command: list[str] = [str(part) for part in command]
+        self._expected_handshake = dict(expected_handshake or {})
         self._cwd = Path(cwd) if cwd is not None else None
         self._env = dict(env) if env is not None else None
         self._default_timeout_s = float(default_timeout_s)
@@ -650,6 +653,10 @@ class WorkerSupervisor:
             or result["pid"] <= 0
         ):
             raise WorkerError(E_MALFORMED_FRAME, "Invalid worker handshake")
+        if any(result.get(key) != value for key, value in self._expected_handshake.items()):
+            raise WorkerError(
+                E_MODEL_LOAD, "The installed worker reported a different model, worker ID or device"
+            )
         with self._lock:
             self._handshake_info = dict(result)
         return result

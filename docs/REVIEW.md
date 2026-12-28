@@ -652,7 +652,7 @@ The existing Faster-Whisper adapter had no worker entrypoint. The
 `asr-whisper` environment now accepts a `transcribe` request with only an
 audio path, locale and job ID. It uses the checked local folder and reports
 the public catalog model identifier. One process per batch shares the
-in-process model lock with TTS until shutdown. The supervisor validates
+per-user model lock with TTS until shutdown. The supervisor validates
 the model, device and response before scoring. The worker keeps diagnostics
 off the protocol stream.
 
@@ -714,3 +714,18 @@ without writing output, then rendered a valid job in the same process. The
 portable Qwen test records the seeds received by its simulated model runtime.
 The local Qwen adapter now seeds after each lazy checkpoint load, including
 the first call and switches between voice design and cloning.
+
+## Separate local model processes
+
+The original in-process lock allowed CLI synthesis to start during a desktop
+recognition job. A two-process test reproduced the overlap. Bundled local
+speech workers now share a per-user SQLite lock, even with separate project,
+environment and model directories. A competing request stops before the
+GPU probe. Tests also cover a nested request, a process exiting without
+cleanup, and successful startup immediately after release. Normal synthetic
+and CPU audio jobs remain independent.
+
+TTS previously accepted the right model on a different worker or device.
+The supervisor checks the worker ID, engine, revision and probed device on
+every handshake. The tests reject an unexpected identity, CPU fallback and
+a different GPU index using model-free processes and a simulated GPU probe.
