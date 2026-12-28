@@ -14,6 +14,7 @@ import unittest
 import wave
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from wow_voice_remaker.domain import DeliveryPlan, ProviderError, WorkerError, sha256_file
 from wow_voice_remaker.providers.contracts import (
@@ -182,14 +183,6 @@ class _FakeTorchContext:
         fake_torch.float16 = "fp16"  # type: ignore[attr-defined]
         fake_torch.float32 = "fp32"  # type: ignore[attr-defined]
         fake_torch.manual_seed = lambda _seed: None  # type: ignore[attr-defined]
-        def _fake_save(obj: Any, path_str: str) -> None:
-            Path(path_str).write_bytes(b"PT:" + repr(obj).encode("utf-8"))
-
-        def _fake_load(path_str: str, **_kw: Any) -> dict[str, Any]:
-            return {"prompt_items": Path(path_str).read_bytes()}
-
-        fake_torch.save = _fake_save  # type: ignore[attr-defined]
-        fake_torch.load = _fake_load  # type: ignore[attr-defined]
         sys.modules["torch"] = fake_torch
         return self
 
@@ -1003,6 +996,10 @@ class TestFasterWhisperASRProvider(unittest.TestCase):
 class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
     """Verifies real backend adapters lazily bind upstream APIs and release GPU memory."""
 
+    @patch.dict(sys.modules, {
+        "torch": None, "faster_whisper": None, "qwen_tts": None, "ming_tts": None,
+        "ming_tiny": None, "voxcpm": None,
+    })
     def test_missing_ml_packages_raise_clean_load_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out_wav = Path(tmp) / "missing.wav"
@@ -1114,19 +1111,14 @@ class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
                     output_wav_path=q_wav,
                 )
                 self.assertEqual(q_d["sample_rate_hz"], 24000)
-                q_prompt = root / "q.prompt"
-                qb.extract_prompt(
-                    reference_audio_path=q_wav,
-                    reference_transcript="Hold fast.",
-                    output_prompt_path=q_prompt,
-                )
                 q_out = root / "q_line.wav"
                 q_s = qb.synthesize(
                     text="March at dawn.",
                     locale="enUS",
                     seed=2,
                     output_wav_path=q_out,
-                    reusable_prompt_path=q_prompt,
+                    reference_audio_path=q_wav,
+                    reference_transcript="Hold fast.",
                 )
                 self.assertEqual(q_s["sample_rate_hz"], 24000)
                 qb.unload()

@@ -166,3 +166,11 @@ and ambiguous multichannel input. The queue checks the last frame, SHA-256,
 duration, channel count and sample rate against the actual WAV before storage.
 The worker, batch and queue test group passed 41 cases, including new checks
 for truncated masters and incorrect provider metadata.
+
+The original Qwen loader accepted serialized Python objects and returned stale
+prompts after a file was replaced. Version 2 uses Safetensors. Older prompts
+must be re-extracted from an authorized reference. The optional
+`tests.unit.test_voice_prompt_files` round-trip passed with CPU PyTorch 2.11
+and Safetensors 0.8, real BF16 and integer tensors, and a stand-in for the Qwen
+model. It checks a new reader, both prompt modes, file replacement, mismatched
+checkpoints and legacy rejection. No model weights were loaded.

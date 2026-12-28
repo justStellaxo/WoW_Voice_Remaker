@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol, TextIO, runtime_checkable
 
 from wow_voice_remaker.audio.worker_wav import inspect_wav_file, write_wav_atomic
-from wow_voice_remaker.domain import CapabilitySet, DeliveryPlan, WorkerError, sha256_file
+from wow_voice_remaker.domain import (
+    CapabilitySet,
+    DeliveryPlan,
+    WorkerError,
+    sha256_file,
+    sha256_text,
+)
 from wow_voice_remaker.workers.gpu_probe import GpuProbe, NvidiaSmiGpuProbe
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
@@ -219,7 +225,6 @@ class Qwen3TTSBackend:
 
         self._base_model: Any = None
         self._design_model: Any = None
-        self._prompt_cache: dict[str, Any] = {}
 
     def _resolve_torch_dtype(self, torch_mod: Any) -> Any:
         mapping = {
@@ -305,53 +310,93 @@ class Qwen3TTSBackend:
         reference_transcript: str,
         output_prompt_path: Path,
     ) -> dict[str, Any]:
-        import torch  # type: ignore[import-not-found]
+        try:
+            from safetensors.torch import save_file
+        except ImportError as exc:
+            raise WorkerError(E_MODEL_LOAD, "Qwen prompts require safetensors") from exc
 
         model = self._ensure_base_model()
-        x_vector_only = not bool(reference_transcript.strip())
+        transcript = reference_transcript.strip()
         prompt_items = model.create_voice_clone_prompt(
             ref_audio=str(reference_audio_path),
-            ref_text=reference_transcript if not x_vector_only else None,
-            x_vector_only_mode=x_vector_only,
+            ref_text=transcript or None,
+            x_vector_only_mode=not transcript,
         )
+        if len(prompt_items) != 1:
+            raise WorkerError(E_SYNTHESIS_FAILED, "Expected a single voice prompt")
+        item = prompt_items[0]
+        tensors = {"ref_spk_embedding": item.ref_spk_embedding.detach().cpu().contiguous()}
+        if transcript:
+            tensors["ref_code"] = item.ref_code.detach().cpu().contiguous()
+
         output_prompt_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = output_prompt_path.parent / f".tmp-{uuid.uuid4().hex}-{output_prompt_path.name}"
         try:
-            torch.save(
-                {
-                    "format_version": "1",
-                    "checkpoint": self.base_checkpoint,
-                    "reference_transcript": reference_transcript,
-                    "prompt_items": prompt_items,
-                },
+            save_file(
+                tensors,
                 str(tmp_path),
+                metadata={
+                    "format_version": "2",
+                    "checkpoint_hash": sha256_text(str(self.base_checkpoint)),
+                    "ref_text": transcript,
+                },
             )
             os.replace(tmp_path, output_prompt_path)
-        except BaseException:
+        finally:
             tmp_path.unlink(missing_ok=True)
-            raise
-        digest = sha256_file(output_prompt_path)
-        self._prompt_cache[str(output_prompt_path.resolve())] = prompt_items
         return {
             "reusable_prompt_path": str(output_prompt_path),
-            "sha256": digest,
-            "format_version": "1",
+            "sha256": sha256_file(output_prompt_path),
+            "format_version": "2",
         }
 
-    def _load_saved_prompt(self, prompt_path: Path) -> Any:
-        key = str(prompt_path.resolve())
-        if key in self._prompt_cache:
-            return self._prompt_cache[key]
-        import torch  # type: ignore[import-not-found]
+    def _load_saved_prompt(self, prompt_path: Path) -> list[Any]:
+        # A prompt can outlive a worker or be replaced at the same path. Read
+        # only tensor data and construct the runtime's own class locally.
+        try:
+            from qwen_tts import VoiceClonePromptItem
+            from safetensors import SafetensorError, safe_open
+        except ImportError as exc:
+            raise WorkerError(
+                E_MODEL_LOAD, "Qwen prompts require qwen-tts and safetensors"
+            ) from exc
 
-        payload = torch.load(str(prompt_path), map_location="cpu", weights_only=False)
-        prompt_items = (
-            payload["prompt_items"]
-            if isinstance(payload, dict) and "prompt_items" in payload
-            else payload
-        )
-        self._prompt_cache[key] = prompt_items
-        return prompt_items
+        try:
+            with safe_open(str(prompt_path), framework="pt", device="cpu") as source:
+                meta = source.metadata() or {}
+                if (
+                    meta.get("format_version") != "2"
+                    or meta.get("checkpoint_hash") != sha256_text(str(self.base_checkpoint))
+                    or "ref_text" not in meta
+                ):
+                    raise ValueError("Incompatible voice prompt")
+                transcript = meta["ref_text"]
+                keys = {"ref_spk_embedding", "ref_code"} if transcript else {"ref_spk_embedding"}
+                if set(source.keys()) != keys:
+                    raise ValueError("Incomplete voice prompt")
+                embedding = source.get_tensor("ref_spk_embedding")
+                code = source.get_tensor("ref_code") if transcript else None
+                if (
+                    embedding.ndim != 1 or not embedding.numel()
+                    or not embedding.is_floating_point()
+                    or (code is not None and (code.ndim not in (1, 2) or not code.numel()))
+                ):
+                    raise ValueError("Unexpected voice prompt dimensions")
+        except (SafetensorError, ValueError, OSError) as exc:
+            raise WorkerError(
+                E_INVALID_PARAMS,
+                "Invalid, legacy or mismatched Qwen prompt. Re-extract it from the reference WAV.",
+                retryable=False,
+            ) from exc
+        return [
+            VoiceClonePromptItem(
+                ref_code=code,
+                ref_spk_embedding=embedding,
+                x_vector_only_mode=not transcript,
+                icl_mode=bool(transcript),
+                ref_text=transcript or None,
+            )
+        ]
 
     def synthesize(
         self,
@@ -369,8 +414,8 @@ class Qwen3TTSBackend:
         language = map_locale_to_qwen_language(locale)
 
         if reusable_prompt_path is not None:
-            model = self._ensure_base_model()
             prompt_items = self._load_saved_prompt(reusable_prompt_path)
+            model = self._ensure_base_model()
             wavs, sr = model.generate_voice_clone(
                 text=text,
                 language=language,
@@ -417,7 +462,6 @@ class Qwen3TTSBackend:
         }
 
     def unload(self) -> None:
-        self._prompt_cache.clear()
         if self._base_model is not None:
             del self._base_model
             self._base_model = None
@@ -624,7 +668,7 @@ class Qwen3TTSWorker(BaseStdioWorker):
             )
         return {
             "reusable_prompt_path": str(out_path),
-            "sha256": str(raw.get("sha256") or sha256_file(out_path)),
+            "sha256": sha256_file(out_path),
             "format_version": str(raw.get("format_version") or "1"),
         }
 

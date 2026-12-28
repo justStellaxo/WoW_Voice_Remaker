@@ -156,3 +156,14 @@ Text LLM access is optional and provider-neutral. Supported endpoints may includ
 The model may infer an age band, vocal texture, pace, energy, role, and accent family. Every inferred field contains confidence and evidence source IDs. It may not claim that inferred material is canonical biography.
 
 Deterministic normalization always runs first; the LLM is not required to generate a valid pack.
+
+### Qwen reusable prompts
+
+The Qwen worker writes version 2 prompt files in
+[Safetensors format](https://huggingface.co/docs/safetensors/api/torch).
+A file contains the voice embedding and, when available, speech codes and
+reference text. Treat these files as private voice data. The worker checks
+the base checkpoint identity and constructs a
+[Qwen prompt item](https://github.com/QwenLM/Qwen3-TTS/blob/main/qwen_tts/inference/qwen3_tts_model.py)
+from the tensors. Regenerate version 1 prompts using the authorized reference
+WAV and transcript. The worker does not deserialize old Python object files.
