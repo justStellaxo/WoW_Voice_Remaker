@@ -522,7 +522,7 @@
     },
     {
       "id": "fish-audio-drama-3",
-      "display_name": "Fish Audio Drama 3 (35.9B MoE INT4)",
+      "display_name": "Fish Audio Drama 3 (35.9B MoE FP8)",
       "task": "tts",
       "default_tier": "optional_heavy",
       "upstream_project": "Fish Audio Drama 3 (fish-speech)",
@@ -531,9 +531,9 @@
       "license_id": "Fish-Audio-Community-License",
       "license_url": "https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE",
       "commercial_allowed": true,
-      "recommended_dtype": "int4",
+      "recommended_dtype": "fp8",
       "recommended_runtime": "pytorch-worker-venv",
-      "vram_estimate_gb": 20.5,
+      "vram_estimate_gb": 48.0,
       "requires_remote_code": false,
       "requires_auth": false,
       "download_revision": null,
@@ -575,7 +575,7 @@
         "revenue_cap_notice",
         "no_third_party_tts_api"
       ],
-      "notes": "Optional heavy 35.9B MoE (3B active, 80+ languages) dramatic acting tier with plain-language acting direction and multi-speaker scenes. Requires INT4 (~20.5 GB VRAM) or CPU MoE expert offload on RTX 4090. Fish Audio Community License: free commercial use below USD 500,000 annual gross revenue, attribution required, no third-party hosted TTS API resale."
+      "notes": "Optional heavy 35.9B MoE (3B active, 80+ languages) dramatic acting tier with plain-language acting direction and multi-speaker scenes. The published BF16/FP8 checkpoint is 39.6 GB and the vendor asks for at least 48 GB of VRAM, so it does not fit on an RTX 4090. Smaller INT4 versions come only from third parties and are not tested here. Fish Audio Community License: free commercial use below USD 500,000 annual gross revenue, attribution required, no third-party hosted TTS API resale."
     },
     {
       "id": "chatterbox-multilingual-v3",

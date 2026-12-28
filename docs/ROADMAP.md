@@ -42,7 +42,7 @@ Exit condition: the full pipeline passes deterministic automated tests on CPU-on
 - Evaluate VoxCPM2 voice design and cloning modes.
 - Evaluate Qwen3-TTS Base and VoiceDesign with reusable prompts.
 - Run the MOSS-TTS v1.5 (`Local-Transformer` / `8B`) and OmniVoice workers with real weights. The adapters exist and pass model-free tests. OmniVoice weights are non-commercial (CC-BY-NC).
-- Optionally evaluate Fish Audio Drama 3 (INT4 / MoE offload or API) for dramatic acting scenes.
+- Optionally evaluate Fish Audio Drama 3 (at least 48 GB VRAM) for dramatic acting scenes.
 - Run the existing evaluation corpus and blind listening tool with real speech.
 - Find an engine or rights-cleared recordings that produce the accents of the [speech cultures](SPEECH_CULTURES.md). Qwen3-TTS VoiceDesign ignored all 11 accents from the British Isles in our test. No accent is confirmed by ear yet.
 - Compare profile versions, delivery anchors and assignment fallbacks by ear.

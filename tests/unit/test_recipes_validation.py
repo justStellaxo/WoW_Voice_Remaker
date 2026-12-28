@@ -123,8 +123,8 @@ class TestDefaultModelCatalog(unittest.TestCase):
     def test_special_disclosures_and_tasks(self) -> None:
         fish = self.registry.get("fish-audio-drama-3")
         self.assertEqual(fish.default_tier, ModelTier.OPTIONAL_HEAVY)
-        self.assertEqual(fish.recommended_dtype, "int4")
-        self.assertGreaterEqual(fish.vram_estimate_gb, 20.0)
+        self.assertEqual(fish.recommended_dtype, "fp8")
+        self.assertGreaterEqual(fish.vram_estimate_gb, 48.0)
         self.assertEqual(
             set(fish.disclosure_requirements),
             {"fish_community_attribution", "revenue_cap_notice", "no_third_party_tts_api"},

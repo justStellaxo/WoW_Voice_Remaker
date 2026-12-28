@@ -11,7 +11,7 @@ Qwen3.8-27B belongs to the first category. Dedicated local TTS engines such as M
 
 ## RTX 4090 deployment policy
 
-Use BF16 or FP16 for primary local TTS models. Four-bit quantization is not required for the core default candidates (`Ming-3.0-tts-0.5B`, `Ming-3.0-tts-tiny`, `VoxCPM2`, `Qwen3-TTS 1.7B`, `OmniVoice`, and `MOSS-TTS-Local-Transformer-v1.5`) because they fit at standard precision on 24 GB VRAM and unofficial quantization may alter audio quality. For OmniVoice and MOSS-TTS this is calculated, not measured. Optional heavy MoE tiers such as `Fish Audio Drama 3` (35.9B MoE) are the exception and require INT4 (~20-21 GB) or CPU expert offloading on a single 24 GB card.
+Use BF16 or FP16 for primary local TTS models. Four-bit quantization is not required for the core default candidates (`Ming-3.0-tts-0.5B`, `Ming-3.0-tts-tiny`, `VoxCPM2`, `Qwen3-TTS 1.7B`, `OmniVoice`, and `MOSS-TTS-Local-Transformer-v1.5`) because they fit at standard precision on 24 GB VRAM and unofficial quantization may alter audio quality. For OmniVoice and MOSS-TTS this is calculated, not measured. `Fish Audio Drama 3` (35.9B MoE) does not fit on this card: its vendor asks for at least 48 GB.
 
 Qwen3.8-27B Q4 weights occupy roughly 18 GB in the current Ollama package before context and runtime overhead. Limit context to the amount required for one NPC or a bounded batch, normally 8K-16K, and unload the text server before loading TTS. The scheduler must measure actual free VRAM instead of assuming a model will fit.
 
@@ -139,7 +139,7 @@ Flagship open-weight dramatic acting engine (`fishaudio/drama-3` via `fishaudio/
 
 Operational and licensing constraints keep it in the optional heavy tier rather than the permissive default stack:
 
-- Full BF16/FP8 weights require ~40-78 GB VRAM; running locally on a single RTX 4090 requires INT4 quantization (~20-21 GB VRAM) or CPU MoE expert offloading.
+- The published BF16/FP8 checkpoint is 39.6 GB, and the vendor asks for at least 48 GB of VRAM. That rules out an RTX 4090. INT4 versions exist only from third parties, and we have not tested them.
 - Licensed under the **Fish Audio Community License** (free for research, non-commercial, and commercial use below USD 500,000 annual gross revenue; attribution required; no third-party hosted TTS API resale).
 
 ### Optional hosted API providers

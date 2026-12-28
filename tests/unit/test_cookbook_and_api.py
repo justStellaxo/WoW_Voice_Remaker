@@ -199,7 +199,7 @@ class TestCookbookPresetsAndMatcher(unittest.TestCase):
         self.assertEqual(by_preset["rtx4090-high-capacity-moe"].fit_status, FitStatus.RECOMMENDED)
         self.assertEqual(
             by_preset["rtx4090-dramatic-acting-heavy"].fit_status,
-            FitStatus.COMPATIBLE,
+            FitStatus.NEEDS_MORE_VRAM,
         )
         self.assertIn(
             "fish_community_attribution",

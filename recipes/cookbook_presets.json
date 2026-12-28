@@ -125,12 +125,12 @@
     },
     {
       "id": "rtx4090-dramatic-acting-heavy",
-      "title": "Dramatic Acting Heavy (Fish Audio Drama 3 INT4)",
-      "tagline": "35.9B MoE INT4 dramatic acting engine with plain-language acting direction (conditional Fish Audio Community License).",
-      "recommended_for": "24 GB VRAM GPUs producing dramatic boss/hero dialogue (free commercial use <$500k/yr + mandatory attribution).",
-      "min_vram_gb": 20.5,
-      "recommended_vram_gb": 24.0,
-      "estimated_disk_gb": 28.0,
+      "title": "Dramatic Acting Heavy (Fish Audio Drama 3)",
+      "tagline": "35.9B MoE dramatic acting engine with plain-language acting direction (conditional Fish Audio Community License).",
+      "recommended_for": "GPUs with at least 48 GB VRAM producing dramatic boss/hero dialogue (free commercial use <$500k/yr + mandatory attribution).",
+      "min_vram_gb": 48.0,
+      "recommended_vram_gb": 96.0,
+      "estimated_disk_gb": 48.0,
       "tts_recipe_id": "fish-audio-drama-3",
       "voice_design_recipe_id": null,
       "text_recipe_id": null,
@@ -147,9 +147,8 @@
       "tags": [
         "heavy",
         "dramatic",
-        "int4",
-        "conditional-license",
-        "rtx-4090"
+        "fp8",
+        "conditional-license"
       ],
       "one_click_ready": true
     },
