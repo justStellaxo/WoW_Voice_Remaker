@@ -20,14 +20,13 @@ from wow_voice_remaker.domain import (
     JobState,
     SecurityError,
     SpeakerKey,
-    sha256_file,
     sha256_text,
 )
 from wow_voice_remaker.export.base import (
     ExportAdapterSpec,
     ExportRecord,
     StagingResult,
-    create_staging_module,
+    create_staging_modules,
 )
 from wow_voice_remaker.export.lua_writer import (
     render_lookup_table_lua,
@@ -35,6 +34,13 @@ from wow_voice_remaker.export.lua_writer import (
 )
 from wow_voice_remaker.export.manifest import build_export_manifest
 from wow_voice_remaker.export.player import MODULE_FILE, PLAYER_METADATA, render_player_module
+from wow_voice_remaker.export.split import (
+    MANIFEST_PATH,
+    ModulePart,
+    part_spec,
+    plan_modules,
+    staged_digest,
+)
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import (
@@ -393,10 +399,11 @@ def _render_modern_toc(spec: ExportAdapterSpec, locale: str) -> str:
     return "\n".join(lines)
 
 
-class _ModernVoiceOverAdapterBase:
-    """Shared staging orchestration for modern VoiceOver Classic/TBC data modules."""
+class VoiceOverAdapterBase:
+    """Shared staging of one or several data modules. Clients differ in spec and TOC."""
 
     _spec: ExportAdapterSpec
+    _render_toc = staticmethod(_render_modern_toc)
 
     @property
     def spec(self) -> ExportAdapterSpec:
@@ -414,11 +421,14 @@ class _ModernVoiceOverAdapterBase:
         build_id: str | None = None,
         recipe_registry: RecipeRegistry | None = None,
         known_limitations: Sequence[str] = (),
+        max_module_clips: int | None = None,
+        max_module_audio_bytes: int | None = None,
     ) -> StagingResult:
         project_row = db.get_project(project_id)
         if project_row is None:
             raise KeyError(f"Project not found: {project_id!r}")
 
+        spec = self._spec
         target_locale = (locale or str(project_row["locale"])).strip()
         resolved_build_id = (
             build_id.strip() if build_id else f"exp-{uuid.uuid4().hex[:12]}"
@@ -429,108 +439,122 @@ class _ModernVoiceOverAdapterBase:
                 db=db,
                 artifact_store=artifact_store,
                 project_id=project_id,
-                spec=self._spec,
+                spec=spec,
                 locale=target_locale,
             )
         )
 
         if missing_ids and not allow_partial:
+            event_data = (
+                "a quest ID and title, or a gossip speaker name"
+                if spec.legacy_mode else "a valid ID"
+            )
             raise ExportValidationError(
                 f"Export build {resolved_build_id!r} blocked: {len(missing_ids)} utterance(s) "
-                f"lack approved revisions, approved voices, or approved {self._spec.audio_format} "
-                "delivery audio, or cannot map to a player event with a valid ID "
+                f"lack approved revisions, approved voices, or approved {spec.audio_format} "
+                f"delivery audio, or cannot map to a player event with {event_data} "
                 "(pass allow_partial=True for an explicitly partial build)",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
         if not records:
             raise ExportValidationError(
                 f"Export build {resolved_build_id!r} found zero approved exportable utterances "
-                f"for {self._spec.game_flavor.value}/{target_locale}",
+                f"for {spec.game_flavor.value}/{target_locale}",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
 
-        lookup_lua = render_lookup_table_lua(
-            records,
-            table_name=self._spec.lookup_table_global,
-            module_name=self._spec.module_name,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            adapter_id=self._spec.adapter_id,
+        plan = plan_modules(
+            records, max_clips=max_module_clips, max_audio_bytes=max_module_audio_bytes
         )
+        modules: list[tuple[ExportAdapterSpec, list[ExportRecord], ModulePart | None, str]] = []
+        for number, module_records in enumerate(plan, start=1):
+            divided = len(plan) > 1
+            module_spec = part_spec(spec, number, len(plan)) if divided else spec
+            modules.append((
+                module_spec,
+                module_records,
+                ModulePart(number, len(plan), len(records)) if divided else None,
+                render_lookup_table_lua(
+                    module_records,
+                    table_name=module_spec.lookup_table_global,
+                    module_name=module_spec.module_name,
+                    game_flavor=spec.game_flavor.value,
+                    locale=target_locale,
+                    adapter_id=spec.adapter_id,
+                ),
+            ))
 
-        module_dir = create_staging_module(
-            staging_root, resolved_build_id, self._spec.module_name
-        )
+        names = tuple(module_spec.module_name for module_spec, *_ in modules)
+        dirs = create_staging_modules(staging_root, resolved_build_id, names)
+        for module_dir, (module_spec, module_records, part, lookup_lua) in zip(
+            dirs, modules, strict=True
+        ):
+            for rec in module_records:
+                dest_audio = module_dir / rec.staged_rel_path
+                dest_audio.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(rec.artifact_abs_path, dest_audio)
 
-        # Copy approved delivery audio files into staged tree
-        for rec in records:
-            dest_audio = module_dir / rec.staged_rel_path
-            dest_audio.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(rec.artifact_abs_path, dest_audio)
+            (module_dir / module_spec.toc_filename).write_text(
+                self._render_toc(module_spec, target_locale), encoding="utf-8"
+            )
+            (module_dir / MODULE_FILE).write_text(
+                render_player_module(module_spec), encoding="utf-8", newline="\n"
+            )
+            (module_dir / "generated" / "lookup-data.lua").write_text(
+                lookup_lua, encoding="utf-8"
+            )
+            length_lua = render_sound_length_table_lua(
+                module_records,
+                table_name=module_spec.sound_length_table_global,
+                module_name=module_spec.module_name,
+                game_flavor=spec.game_flavor.value,
+                locale=target_locale,
+                adapter_id=spec.adapter_id,
+            )
+            (module_dir / "generated" / "sound-length-data.lua").write_text(
+                length_lua, encoding="utf-8"
+            )
 
-        # Write deterministic TOC
-        toc_path = module_dir / self._spec.toc_filename
-        toc_path.write_text(_render_modern_toc(self._spec, target_locale), encoding="utf-8")
+            manifest_payload = build_export_manifest(
+                db=db,
+                project_id=project_id,
+                build_id=resolved_build_id,
+                spec=module_spec,
+                locale=target_locale,
+                records=module_records,
+                total_utterances=total_utterances,
+                missing_utterance_ids=missing_ids,
+                excluded_dynamic_count=excluded_dynamic_count,
+                staging_dir=module_dir,
+                recipe_registry=recipe_registry,
+                known_limitations=known_limitations,
+                part=part,
+            )
+            (module_dir / MANIFEST_PATH).write_text(
+                json.dumps(manifest_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
 
-        # Write deterministic Lua lookup & sound-length tables
-        (module_dir / MODULE_FILE).write_text(
-            render_player_module(self._spec), encoding="utf-8", newline="\n"
-        )
-        (module_dir / "generated" / "lookup-data.lua").write_text(lookup_lua, encoding="utf-8")
-
-        length_lua = render_sound_length_table_lua(
-            records,
-            table_name=self._spec.sound_length_table_global,
-            module_name=self._spec.module_name,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            adapter_id=self._spec.adapter_id,
-        )
-        (module_dir / "generated" / "sound-length-data.lua").write_text(
-            length_lua, encoding="utf-8"
-        )
-
-        # Write provenance & disclosure manifest
-        manifest_payload = build_export_manifest(
-            db=db,
-            project_id=project_id,
-            build_id=resolved_build_id,
-            spec=self._spec,
-            locale=target_locale,
-            records=records,
-            total_utterances=total_utterances,
-            missing_utterance_ids=missing_ids,
-            excluded_dynamic_count=excluded_dynamic_count,
-            staging_dir=module_dir,
-            recipe_registry=recipe_registry,
-            known_limitations=known_limitations,
-        )
-        manifest_path = module_dir / "generated" / "manifest.json"
-        manifest_path.write_text(
-            json.dumps(manifest_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        manifest_sha = sha256_file(manifest_path)
-
+        staging_dir = dirs[0] if len(dirs) == 1 else dirs[0].parent
         return StagingResult(
             build_id=resolved_build_id,
-            adapter_id=self._spec.adapter_id,
-            module_name=self._spec.module_name,
-            staging_dir=module_dir,
-            game_flavor=self._spec.game_flavor.value,
+            adapter_id=spec.adapter_id,
+            module_name=spec.module_name,
+            staging_dir=staging_dir,
+            game_flavor=spec.game_flavor.value,
             locale=target_locale,
             exported_count=len(records),
             missing_count=len(missing_ids),
             excluded_dynamic_count=excluded_dynamic_count,
             build_completeness="partial" if missing_ids else "complete",
-            manifest_path=manifest_path,
-            manifest_sha256=manifest_sha,
+            module_names=names,
+            manifest_sha256=staged_digest(staging_dir),
             records=tuple(records),
             missing_utterance_ids=tuple(missing_ids),
         )
 
 
-class ClassicEraVoiceOverAdapter(_ModernVoiceOverAdapterBase):
+class ClassicEraVoiceOverAdapter(VoiceOverAdapterBase):
     """VoiceOver data-module exporter targeting modern WoW Classic Era (1.15.x)."""
 
     _spec = ExportAdapterSpec(
@@ -557,7 +581,7 @@ class ClassicEraVoiceOverAdapter(_ModernVoiceOverAdapterBase):
     )
 
 
-class TBCAnniversaryVoiceOverAdapter(_ModernVoiceOverAdapterBase):
+class TBCAnniversaryVoiceOverAdapter(VoiceOverAdapterBase):
     """VoiceOver data-module exporter targeting modern WoW TBC Anniversary (2.5.x)."""
 
     _spec = ExportAdapterSpec(
@@ -587,6 +611,7 @@ class TBCAnniversaryVoiceOverAdapter(_ModernVoiceOverAdapterBase):
 __all__ = [
     "ClassicEraVoiceOverAdapter",
     "TBCAnniversaryVoiceOverAdapter",
+    "VoiceOverAdapterBase",
     "compute_modern_voiceover_keys",
     "query_approved_export_records",
 ]

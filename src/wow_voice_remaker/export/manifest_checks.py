@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from wow_voice_remaker.domain import CreationMethod, ModelTask
+from wow_voice_remaker.export.split import manifest_part
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.voices.registry import verified_rights_status
 
@@ -131,9 +132,12 @@ def check_coverage(manifest: Mapping[str, Any], entries: LookupEntries) -> None:
     )
     if any(type(coverage.get(k)) is not int or coverage[k] < 0 for k in counts):
         raise ValueError("Invalid coverage counts")
-    eligible = len(entries) + len(missing)
+    part = manifest_part(manifest)
+    built = part.exported_count if part else len(entries)
+    eligible = built + len(missing)
     if (
         len(set(missing)) != len(missing)
+        or len(entries) > built
         or type(manifest.get("missing_count")) is not int
         or manifest["missing_count"] != len(missing)
         or manifest.get("build_completeness") != ("partial" if missing else "complete")
@@ -142,7 +146,7 @@ def check_coverage(manifest: Mapping[str, Any], entries: LookupEntries) -> None:
         or coverage["eligible_utterances"] != eligible
         or coverage["total_utterances"] != eligible + coverage["excluded_dynamic_count"]
         or type(coverage.get("completion_ratio")) not in (float, int)
-        or coverage["completion_ratio"] != round(len(entries) / eligible, 4)
+        or coverage["completion_ratio"] != round(built / eligible, 4)
     ):
         raise ValueError("Manifest coverage is inconsistent with the staged recordings")
     for key, counts_by_key in (

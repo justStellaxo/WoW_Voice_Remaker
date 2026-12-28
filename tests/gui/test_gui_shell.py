@@ -991,6 +991,25 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_export_view_passes_the_module_limit(self) -> None:
+        from unittest.mock import patch
+
+        assert MainWindow is not None
+        with temp_dir("wvr_qt_split_") as tmp, StudioService.init_project(tmp / "p") as svc:
+            window = MainWindow(service=svc)
+            try:
+                view = window.export_view
+                built = {"build_id": "exp-1", "exported_count": 3, "module_names": ["A", "B"]}
+                with patch.object(svc, "build_export", return_value=built) as build:
+                    view.build_button.click()
+                    self.assertIsNone(build.call_args.kwargs["max_module_clips"])
+                    view.module_clips_input.setValue(500)
+                    view.build_button.click()
+                    self.assertEqual(build.call_args.kwargs["max_module_clips"], 500)
+                self.assertIn("Modules: A, B", view.validation_view.toPlainText())
+            finally:
+                window.close()
+
     def test_conflicts_and_missing_work_are_reviewed_in_the_corpus_view(self) -> None:
         assert MainWindow is not None
         with temp_dir("wvr_qt_conflicts_") as tmp, StudioService.init_project(

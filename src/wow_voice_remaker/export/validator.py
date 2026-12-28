@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -41,6 +42,12 @@ from wow_voice_remaker.export.player_checks import (
     VAL_IMPLAUSIBLE_DURATION,
     VAL_PLAYER_CONTRACT,
     validate_player_files,
+)
+from wow_voice_remaker.export.split import (
+    check_module_set,
+    manifest_part,
+    module_dirs,
+    part_spec,
 )
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 
@@ -148,6 +155,12 @@ def _validate_inventory(
     spec = next(
         (s for s in list_export_adapters() if s.adapter_id == manifest.get("adapter_id")), None
     )
+    try:
+        part = manifest_part(manifest)
+        if spec is not None and part is not None:
+            spec = part_spec(spec, part.part, part.parts)
+    except ValueError:
+        spec = None
     if (
         spec is None
         or manifest.get("module_name") != spec.module_name
@@ -223,14 +236,40 @@ class StagingValidator:
             self._tools = FFmpegTools.resolve()
         return self._tools
 
+    def _validate_modules(
+        self, root: Path, modules: tuple[Path, ...], max_package_bytes: int | None
+    ) -> ValidationReport:
+        reports = [self.validate(m, max_package_bytes=max_package_bytes) for m in modules]
+        issues = [
+            replace(issue, path=f"{module.name}/{issue.path}" if issue.path else module.name)
+            for module, report in zip(modules, reports, strict=True) for issue in report.issues
+        ]
+        if all(report.passed for report in reports):
+            issues += check_module_set(modules)
+        return ValidationReport(
+            staging_dir=str(root),
+            passed=not any(issue.severity == "error" for issue in issues),
+            issues=tuple(issues),
+            checked_files=sum(report.checked_files for report in reports),
+            checked_audio_files=sum(report.checked_audio_files for report in reports),
+            total_bytes=sum(report.total_bytes for report in reports),
+            validated_at=utc_now_iso(),
+        )
+
     def validate(
         self,
         staging_dir: Path | str,
         *,
         max_package_bytes: int | None = None,
     ) -> ValidationReport:
-        """Execute all 9 strict staging validation checks and return a full ValidationReport."""
+        """Check one module, or every module of a divided build and how they fit together.
+
+        The size limit applies to each module.
+        """
         raw_root = Path(staging_dir)
+        modules = module_dirs(raw_root)
+        if modules != (raw_root,):
+            return self._validate_modules(raw_root, modules, max_package_bytes)
         validated_at = utc_now_iso()
         issues: list[ValidationIssue] = []
 

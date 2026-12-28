@@ -698,9 +698,11 @@ def _cmd_export_build(args: argparse.Namespace) -> int:
             locale=args.locale,
             allow_partial=args.allow_partial,
             max_package_bytes=args.max_bytes,
+            max_module_clips=args.split_clips,
+            max_module_audio_bytes=args.split_audio_bytes,
         )
     text = (
-        f"Built export {result['build_id']} ({result['module_name']}): "
+        f"Built export {result['build_id']} ({', '.join(result['module_names'])}): "
         f"exported={result['exported_count']}, missing={result['missing_count']}, "
         f"completeness={result['build_completeness']}\n"
         f"  Staging: {result['staging_dir']}"
@@ -749,8 +751,8 @@ def _cmd_export_install(args: argparse.Namespace) -> int:
         )
     payload = receipt.to_dict()
     text = (
-        f"Installed {receipt.module_name} -> {receipt.installed_path}\n"
-        f"  Backup:  {receipt.backup_path or 'none'}\n"
+        f"Installed {receipt.module_name} -> {', '.join(receipt.installed_paths)}\n"
+        f"  Backup:  {', '.join(receipt.backup_paths) or 'none'}\n"
         f"  Receipt: {receipt.receipt_path}"
     )
     _emit(payload, as_json=args.json, text=text)
@@ -1223,10 +1225,18 @@ def build_parser() -> argparse.ArgumentParser:
     e_build.add_argument("--locale", default=None)
     e_build.add_argument("--allow-partial", action="store_true")
     e_build.add_argument("--max-bytes", type=int, default=None)
+    e_build.add_argument(
+        "--split-clips", type=int, default=None,
+        help="Divide a larger pack into modules of at most this many recordings.",
+    )
+    e_build.add_argument(
+        "--split-audio-bytes", type=int, default=None,
+        help="Divide a larger pack into modules of at most this much audio.",
+    )
     e_build.set_defaults(handler=_cmd_export_build)
 
     e_val = export_sub.add_parser("validate", help="Run strict staging validation checks.")
-    e_val.add_argument("--staging", type=Path, required=True, help="Staged module directory.")
+    e_val.add_argument("--staging", type=Path, required=True, help="Staged module or build folder.")
     e_val.add_argument("--max-bytes", type=int, default=None)
     e_val.add_argument("--json", action="store_true")
     e_val.set_defaults(handler=_cmd_export_validate)

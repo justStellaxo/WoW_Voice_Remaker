@@ -66,6 +66,43 @@ AI_VoiceOverData_<Flavor>/
 
 `manifest.json` is for desktop/release tooling and is not required to be loaded by WoW.
 
+### Dividing a large pack
+
+A build is one module unless you set a limit:
+
+```text
+wow-voice-remaker export build --project <folder> --split-clips 5000
+wow-voice-remaker export build --project <folder> --split-audio-bytes 500000000
+```
+
+The app offers the clip limit under Export. Both limits can be combined. A
+pack within the limits stays a single module with its usual name. Otherwise
+the build folder holds `AI_VoiceOverData_<Flavor>_P01`, `_P02` and so on, each
+with its own TOC, Lua globals, audio and manifest. Up to 99 modules are possible.
+
+The v1 player supports this. `EnumerateAddons` loads every on-demand data
+module and `Register` stores each one by its addon name. The lookups then ask
+all modules in order of priority and name. Two rules follow from
+`GetQuestID`, which legacy clients need to identify a quest:
+
+- A title that leads to a single quest ID ends the search, even if a later
+  module has another quest of that title. Quests that share a title therefore
+  stay in one module, as do all events of a quest.
+- Gossip is merged across modules. All gossip of a speaker stays together, and
+  two recordings for the same speaker name and text fail the build.
+
+Modules fill up in order of quest ID, followed by gossip in order of speaker.
+The same recordings and limits always give the same division. New lines can
+move later ones to another module, so replace all modules of a pack together.
+If one inseparable group exceeds a limit, the build fails and names it.
+
+Dividing a pack keeps individual files and downloads small. It does not reduce
+memory use in the game, because the player loads every module at login.
+
+Each manifest records its position and the clip count of the whole build in
+`module_set`. Coverage totals and omitted lines describe the whole build, while
+`exported_count`, files, voices and models describe the module.
+
 Each audio entry in `files` links to its corpus snapshot, voice profile
 and rendering model through `source_id`, `profile_id`, `provider_id`
 and `model_revision`. Rebuild older staging folders to add these links.
@@ -109,6 +146,7 @@ The exporter fails validation when:
 - the manifest has ambiguous JSON fields or invalid disclosure and license metadata
 - completion counts or the claimed content breakdown differ from the lookup tables
 - the module exceeds a configured packaging limit
+- a divided build lacks a module, mixes builds, or repeats a quest, title or speaker in two modules
 
 Golden tests compare a small generated module to known-working structures from each supported player version.
 
@@ -121,11 +159,16 @@ The GUI detects candidate WoW installations but requires the user to confirm the
 3. Backing up the previous module outside AddOns and keeping it locally for rollback.
 4. Swapping the new module into place and committing the receipt. A failure during the swap or receipt commit restores the previous module.
 
+The modules of a divided build are swapped together, or not at all. Modules left
+from an earlier build of the same pack, divided or not, move to the backup as
+well. Otherwise the player would keep using their lines. The receipt lists
+all installed and backed up folders.
+
 Development mode may use symlinks only when the user selects it explicitly.
 
 ## Packaging
 
-Build separate modules by expansion and locale. If practical limits require more splitting, prefer stable content partitions such as base/expansion or zone groups rather than arbitrary file counts.
+Build separate modules by expansion and locale. Divide a pack further only if a practical limit requires it. A divided build is packaged as a folder with one ZIP per module. Offer all of them together, since each contains different lines.
 
 Every ZIP release includes:
 

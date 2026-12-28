@@ -1,31 +1,17 @@
 """Isolated legacy WoW 1.12.1 and 2.4.3 VoiceOver export adapters.
 
-These adapters are intentionally separated from modern Classic Era / TBC Anniversary
+Their specs and TOC files are separate from the modern Classic Era / TBC Anniversary
 adapters because legacy clients differ in Interface numbers, TOC path separators,
 strict CBR MP3 framing (no ID3v2 / no bit reservoir), and lack of StopSound handles.
 """
 
 from __future__ import annotations
 
-import json
-import shutil
-import uuid
-from collections.abc import Sequence
-from pathlib import Path
-
 from wow_voice_remaker import __version__
-from wow_voice_remaker.database import ProjectDatabase
-from wow_voice_remaker.domain import ExportValidationError, GameFlavor, sha256_file
-from wow_voice_remaker.export.base import ExportAdapterSpec, StagingResult, create_staging_module
-from wow_voice_remaker.export.lua_writer import (
-    render_lookup_table_lua,
-    render_sound_length_table_lua,
-)
-from wow_voice_remaker.export.manifest import build_export_manifest
-from wow_voice_remaker.export.player import MODULE_FILE, PLAYER_METADATA, render_player_module
-from wow_voice_remaker.export.voiceover_classic import query_approved_export_records
-from wow_voice_remaker.recipes.registry import RecipeRegistry
-from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.domain import GameFlavor
+from wow_voice_remaker.export.base import ExportAdapterSpec
+from wow_voice_remaker.export.player import MODULE_FILE, PLAYER_METADATA
+from wow_voice_remaker.export.voiceover_classic import VoiceOverAdapterBase
 
 
 def _render_legacy_toc(spec: ExportAdapterSpec, locale: str) -> str:
@@ -52,146 +38,10 @@ def _render_legacy_toc(spec: ExportAdapterSpec, locale: str) -> str:
     return "\n".join(lines)
 
 
-class _LegacyVoiceOverAdapterBase:
-    """Isolated staging implementation for legacy 1.12.1 and 2.4.3 client targets."""
+class _LegacyVoiceOverAdapterBase(VoiceOverAdapterBase):
+    """Staging for legacy 1.12.1 and 2.4.3 clients, which need their own TOC format."""
 
-    _spec: ExportAdapterSpec
-
-    @property
-    def spec(self) -> ExportAdapterSpec:
-        return self._spec
-
-    def stage_build(
-        self,
-        db: ProjectDatabase,
-        artifact_store: ArtifactStore,
-        project_id: str,
-        staging_root: Path,
-        *,
-        locale: str | None = None,
-        allow_partial: bool = False,
-        build_id: str | None = None,
-        recipe_registry: RecipeRegistry | None = None,
-        known_limitations: Sequence[str] = (),
-    ) -> StagingResult:
-        project_row = db.get_project(project_id)
-        if project_row is None:
-            raise KeyError(f"Project not found: {project_id!r}")
-
-        target_locale = (locale or str(project_row["locale"])).strip()
-        resolved_build_id = (
-            build_id.strip() if build_id else f"exp-{uuid.uuid4().hex[:12]}"
-        )
-
-        records, missing_ids, excluded_dynamic_count, total_utterances = (
-            query_approved_export_records(
-                db=db,
-                artifact_store=artifact_store,
-                project_id=project_id,
-                spec=self._spec,
-                locale=target_locale,
-            )
-        )
-
-        if missing_ids and not allow_partial:
-            raise ExportValidationError(
-                f"Legacy export {resolved_build_id!r} ({self._spec.adapter_id}) blocked: "
-                f"{len(missing_ids)} utterance(s) lack approved revisions, approved voices, "
-                "approved delivery audio, or legacy event data "
-                "(quest ID and title, or gossip speaker name)",
-                error_codes=("VAL_INCOMPLETE_BUILD",),
-            )
-        if not records:
-            raise ExportValidationError(
-                f"Legacy export {resolved_build_id!r} found zero approved exportable utterances "
-                f"for {self._spec.game_flavor.value}/{target_locale}",
-                error_codes=("VAL_INCOMPLETE_BUILD",),
-            )
-
-        lookup_lua = render_lookup_table_lua(
-            records,
-            table_name=self._spec.lookup_table_global,
-            module_name=self._spec.module_name,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            adapter_id=self._spec.adapter_id,
-        )
-
-        module_dir = create_staging_module(
-            staging_root, resolved_build_id, self._spec.module_name
-        )
-
-        for rec in records:
-            dest_audio = module_dir / rec.staged_rel_path
-            dest_audio.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(rec.artifact_abs_path, dest_audio)
-
-        (module_dir / self._spec.toc_filename).write_text(
-            _render_legacy_toc(self._spec, target_locale),
-            encoding="utf-8",
-        )
-
-        (module_dir / MODULE_FILE).write_text(
-            render_player_module(self._spec), encoding="utf-8", newline="\n"
-        )
-        (module_dir / "generated" / "lookup-data.lua").write_text(lookup_lua, encoding="utf-8")
-
-        length_lua = render_sound_length_table_lua(
-            records,
-            table_name=self._spec.sound_length_table_global,
-            module_name=self._spec.module_name,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            adapter_id=self._spec.adapter_id,
-        )
-        (module_dir / "generated" / "sound-length-data.lua").write_text(
-            length_lua, encoding="utf-8"
-        )
-
-        limitations = list(known_limitations)
-        if any(rec.mastering_preset_id != self._spec.required_preset_id for rec in records):
-            limitations.append(
-                "Warning: one or more clips were not mastered with the recommended legacy "
-                f"strict-CBR preset ({self._spec.required_preset_id})."
-            )
-
-        manifest_payload = build_export_manifest(
-            db=db,
-            project_id=project_id,
-            build_id=resolved_build_id,
-            spec=self._spec,
-            locale=target_locale,
-            records=records,
-            total_utterances=total_utterances,
-            missing_utterance_ids=missing_ids,
-            excluded_dynamic_count=excluded_dynamic_count,
-            staging_dir=module_dir,
-            recipe_registry=recipe_registry,
-            known_limitations=limitations,
-        )
-        manifest_path = module_dir / "generated" / "manifest.json"
-        manifest_path.write_text(
-            json.dumps(manifest_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        manifest_sha = sha256_file(manifest_path)
-
-        return StagingResult(
-            build_id=resolved_build_id,
-            adapter_id=self._spec.adapter_id,
-            module_name=self._spec.module_name,
-            staging_dir=module_dir,
-            game_flavor=self._spec.game_flavor.value,
-            locale=target_locale,
-            exported_count=len(records),
-            missing_count=len(missing_ids),
-            excluded_dynamic_count=excluded_dynamic_count,
-            build_completeness="partial" if missing_ids else "complete",
-            manifest_path=manifest_path,
-            manifest_sha256=manifest_sha,
-            records=tuple(records),
-            missing_utterance_ids=tuple(missing_ids),
-        )
+    _render_toc = staticmethod(_render_legacy_toc)
 
 
 class Legacy1121Adapter(_LegacyVoiceOverAdapterBase):

@@ -12,6 +12,7 @@ from wow_voice_remaker import __version__
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import canonical_json, sha256_file, sha256_text, utc_now_iso
 from wow_voice_remaker.export.base import ExportAdapterSpec, ExportRecord, ValidationIssue
+from wow_voice_remaker.export.split import ModulePart
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 
 MANIFEST_SCHEMA_VERSION = "1.0"
@@ -338,8 +339,13 @@ def build_export_manifest(
     recipe_registry: RecipeRegistry | None = None,
     known_limitations: Sequence[str] = (),
     built_at: str | None = None,
+    part: ModulePart | None = None,
 ) -> dict[str, Any]:
-    """Build provenance-complete `generated/manifest.json` payload per content & export policies."""
+    """Build provenance-complete `generated/manifest.json` payload per content & export policies.
+
+    In a divided build, omitted lines and totals describe the whole build. Files, clip
+    counts, models and voices describe this module.
+    """
     missing_count = len(missing_utterance_ids)
     exported_count = len(records)
     build_completeness = "partial" if missing_count > 0 else "complete"
@@ -363,11 +369,14 @@ def build_export_manifest(
     counts_by_content_type = dict(sorted(Counter(rec.content_type for rec in records).items()))
     counts_by_category = dict(sorted(Counter(rec.lookup_category for rec in records).items()))
     eligible_total = max(0, total_utterances - excluded_dynamic_count)
-    completion_ratio = (
-        round(exported_count / eligible_total, 4) if eligible_total > 0 else 1.0
-    )
+    built_count = part.exported_count if part else exported_count
+    completion_ratio = round(built_count / eligible_total, 4) if eligible_total > 0 else 1.0
 
     limitations = list(known_limitations)
+    if part is not None:
+        limitations.append(
+            f"Part {part.part} of {part.parts}. The other modules hold the remaining lines."
+        )
     if missing_count > 0:
         limitations.append(
             f"{missing_count} eligible utterance(s) lack approved audio or a usable "
@@ -394,6 +403,7 @@ def build_export_manifest(
         "built_at": built_at or utc_now_iso(),
         "adapter_id": spec.adapter_id,
         "module_name": spec.module_name,
+        **({"module_set": part.to_dict()} if part else {}),
         "interface_version": spec.interface_version,
         "game_flavor": spec.game_flavor.value,
         "locale": locale,

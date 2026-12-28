@@ -14,7 +14,7 @@ from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 
 
-def create_staging_module(root: Path, build_id: str, module_name: str) -> Path:
+def create_staging_modules(root: Path, build_id: str, names: Sequence[str]) -> list[Path]:
     """Reserve a new build directory without deleting or following existing content."""
     if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}", build_id):
         raise SecurityError("Invalid export build ID")
@@ -25,10 +25,11 @@ def create_staging_module(root: Path, build_id: str, module_name: str) -> Path:
         raise ExportValidationError(
             "Staging build directory already exists", error_codes=("VAL_BUILD_EXISTS",)
         ) from exc
-    module = build / module_name
-    for category in ("quests", "gossip"):
-        (module / "generated" / "sounds" / category).mkdir(parents=True)
-    return module
+    modules = [build / name for name in names]
+    for module in modules:
+        for category in ("quests", "gossip"):
+            (module / "generated" / "sounds" / category).mkdir(parents=True)
+    return modules
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,7 +141,10 @@ class ExportAdapterSpec:
 
 @dataclass(frozen=True, slots=True)
 class StagingResult:
-    """Output summary produced by staging a validated or pending VoiceOver addon build."""
+    """Output summary produced by staging a validated or pending VoiceOver addon build.
+
+    `staging_dir` is the module folder, or the folder around all modules of a divided build.
+    """
 
     build_id: str
     adapter_id: str
@@ -152,7 +156,7 @@ class StagingResult:
     missing_count: int
     excluded_dynamic_count: int
     build_completeness: str
-    manifest_path: Path
+    module_names: tuple[str, ...]
     manifest_sha256: str
     records: tuple[ExportRecord, ...]
     missing_utterance_ids: tuple[str, ...] = ()
@@ -169,7 +173,7 @@ class StagingResult:
             "missing_count": self.missing_count,
             "excluded_dynamic_count": self.excluded_dynamic_count,
             "build_completeness": self.build_completeness,
-            "manifest_path": str(self.manifest_path),
+            "module_names": list(self.module_names),
             "manifest_sha256": self.manifest_sha256,
             "missing_utterance_ids": list(self.missing_utterance_ids),
         }
@@ -239,7 +243,10 @@ class ValidationReport:
 
 @dataclass(frozen=True, slots=True)
 class InstallReceipt:
-    """External installation receipt persisted outside `Interface/AddOns/`."""
+    """External installation receipt persisted outside `Interface/AddOns/`.
+
+    A divided build has one receipt. `installed_path` then names its first module.
+    """
 
     receipt_id: str
     build_id: str | None
@@ -254,6 +261,8 @@ class InstallReceipt:
     total_bytes: int
     use_symlink: bool
     installed_at: str
+    installed_paths: tuple[str, ...] = ()
+    backup_paths: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -270,6 +279,8 @@ class InstallReceipt:
             "total_bytes": self.total_bytes,
             "use_symlink": self.use_symlink,
             "installed_at": self.installed_at,
+            "installed_paths": list(self.installed_paths),
+            "backup_paths": list(self.backup_paths),
         }
 
 
@@ -292,6 +303,8 @@ class ExportAdapter(Protocol):
         build_id: str | None = None,
         recipe_registry: RecipeRegistry | None = None,
         known_limitations: Sequence[str] = (),
+        max_module_clips: int | None = None,
+        max_module_audio_bytes: int | None = None,
     ) -> StagingResult: ...
 
 

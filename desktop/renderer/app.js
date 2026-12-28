@@ -154,7 +154,7 @@
       ]) {
         $(id).checked = false;
       }
-      for (const id of ["export-build-id", "export-addons-dir", "corpus-source-path"]) {
+      for (const id of ["export-build-id", "export-addons-dir", "corpus-source-path", "module-clips"]) {
         $(id).value = "";
       }
       for (const id of [
@@ -1258,12 +1258,16 @@
     $("btn-build-export").addEventListener("click", async () => {
       try {
         $("export-build-id").value = "";
-        const allowPartial = $("allow-partial-export").checked;
+        const request = { allow_partial: $("allow-partial-export").checked };
         $("allow-partial-export").checked = false;
-        const { build } = await apiPost("/api/export/build", { allow_partial: allowPartial });
+        if (!$("module-clips").checkValidity()) throw new Error("Enter a whole number of recordings.");
+        if ($("module-clips").value) request.max_module_clips = Number($("module-clips").value);
+        const { build } = await apiPost("/api/export/build", request);
         $("export-build-id").value = build.build_id;
+        const count = build.module_names.length;
         showToast(
-          `Exported ${build.exported_count} lines. ${build.missing_count} missing.`,
+          `Exported ${build.exported_count} lines in ${count} module${count === 1 ? "" : "s"}. ` +
+          `${build.missing_count} missing.`,
           build.missing_count ? "warning" : "success"
         );
         refreshExports();
@@ -1303,7 +1307,7 @@
           build_id: buildId,
           addons_dir: addonsDir,
         });
-        showToast(`Installed addon module to ${res.receipt.installed_path}`, "success");
+        showToast(`Installed addon to ${res.receipt.installed_paths.join(", ")}`, "success");
       } catch (err) {
         showToast(`Install failed: ${err.message}`, "error");
       }

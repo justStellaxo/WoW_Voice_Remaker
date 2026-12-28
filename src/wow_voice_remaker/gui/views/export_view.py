@@ -108,6 +108,7 @@ class ExportPresenter:
         allow_partial: bool = False,
         max_package_bytes: int | None = None,
         known_limitations: Sequence[str] = (),
+        max_module_clips: int | None = None,
     ) -> dict[str, Any]:
         """Build and validate a staged VoiceOver module via StudioService."""
         svc = self._require_service()
@@ -123,6 +124,7 @@ class ExportPresenter:
             allow_partial=allow_partial,
             max_package_bytes=max_package_bytes,
             known_limitations=known_limitations,
+            max_module_clips=max_module_clips,
         )
         self.last_build = result
         self.refresh()
@@ -213,6 +215,7 @@ if pyside6_available():
         QListWidget,
         QPlainTextEdit,
         QPushButton,
+        QSpinBox,
         QVBoxLayout,
         QWidget,
     )
@@ -244,6 +247,10 @@ if pyside6_available():
                 self,
             )
             build_form.addRow("Completeness:", self.allow_partial_checkbox)
+            self.module_clips_input = QSpinBox(self)
+            self.module_clips_input.setRange(0, 1_000_000)
+            self.module_clips_input.setSpecialValueText("One module")
+            build_form.addRow("Recordings per Module:", self.module_clips_input)
             layout.addLayout(build_form)
 
             build_row = QHBoxLayout()
@@ -363,6 +370,7 @@ if pyside6_available():
                 res = self.presenter.build_export(
                     adapter_id=self.adapter_combo.currentText(),
                     allow_partial=allow_partial,
+                    max_module_clips=self.module_clips_input.value() or None,
                 )
             except Exception as exc:
                 self.presenter.last_error = str(exc)
@@ -374,6 +382,7 @@ if pyside6_available():
             self.validation_view.setPlainText(
                 f"Build ID: {res.get('build_id')}\n"
                 f"Adapter: {res.get('adapter_id')}\n"
+                f"Modules: {', '.join(res.get('module_names', ()))}\n"
                 f"Completeness: {res.get('build_completeness')}\n"
                 f"Validation: {res.get('validation_status')}\n"
                 f"Staging Dir: {res.get('staging_dir')}"
@@ -433,7 +442,8 @@ if pyside6_available():
                 return
             self.confirm_install_checkbox.setChecked(False)
             self.status_label.setText(
-                f"Installed {receipt.module_name} to {receipt.installed_path} "
+                f"Installed {', '.join(Path(p).name for p in receipt.installed_paths)} "
+                f"to {receipt.addons_dir} "
                 f"(receipt: {receipt.receipt_path})."
             )
             self.refresh()

@@ -83,6 +83,12 @@ from wow_voice_remaker.export import (
     query_approved_export_records,
 )
 from wow_voice_remaker.export.manifest import approvals_still_current
+from wow_voice_remaker.export.split import (
+    MANIFEST_PATH,
+    load_manifest,
+    module_dirs,
+    staged_digest,
+)
 from wow_voice_remaker.providers.contracts import (
     ASRProvider,
     DesignVoiceRequest,
@@ -1912,9 +1918,14 @@ class StudioService:
         allow_partial: bool = False,
         max_package_bytes: int | None = None,
         known_limitations: Sequence[str] = (),
+        max_module_clips: int | None = None,
+        max_module_audio_bytes: int | None = None,
         tools: FFmpegTools | None = None,
     ) -> dict[str, Any]:
-        """Build a staged VoiceOver module, validate it strictly, and record it in SQLite."""
+        """Build a staged VoiceOver module, validate it strictly, and record it in SQLite.
+
+        With a module limit, a larger pack is divided into several modules.
+        """
         resolved_adapter_id = adapter_id or default_adapter_id_for_flavor(self.config.game_flavor)
         adapter = get_export_adapter(resolved_adapter_id)
         staging_result = adapter.stage_build(
@@ -1926,6 +1937,8 @@ class StudioService:
             allow_partial=allow_partial,
             recipe_registry=self.recipe_registry,
             known_limitations=known_limitations,
+            max_module_clips=max_module_clips,
+            max_module_audio_bytes=max_module_audio_bytes,
         )
 
         validator = StagingValidator(
@@ -2003,13 +2016,18 @@ class StudioService:
         if build["validation_status"] != "passed" or not build["output_path"]:
             raise ExportValidationError("Export build has not passed staging validation")
         spec = get_export_adapter(str(build["adapter_id"])).spec
-        expected = self._paths.staging_dir / build_id / spec.module_name
-        manifest = expected / "generated" / "manifest.json"
+        root = self._paths.staging_dir / build_id
+        output = Path(str(build["output_path"])).resolve()
+        modules = module_dirs(output)
+        # A build is one module, or the folder around all modules of a divided pack.
+        expected = output == root / spec.module_name or (
+            output == root and modules != (output,)
+        )
+        manifests = [module / MANIFEST_PATH for module in modules]
         if (
-            Path(str(build["output_path"])).resolve() != expected
-            or not manifest.is_file()
-            or manifest.resolve() != manifest
-            or sha256_file(manifest) != build["manifest_sha256"]
+            not expected
+            or any(not m.is_file() or m.resolve() != m for m in manifests)
+            or staged_digest(output) != build["manifest_sha256"]
         ):
             raise ExportValidationError(
                 "Staged export differs from the recorded build. Create a fresh export.",
@@ -2022,8 +2040,9 @@ class StudioService:
             spec=spec,
             locale=str(build["locale"]),
         )
-        if not approvals_still_current(
-            json.loads(manifest.read_text(encoding="utf-8")), self.db, self.project_id, records
+        if not all(
+            approvals_still_current(load_manifest(module), self.db, self.project_id, records)
+            for module in modules
         ):
             raise ExportValidationError(
                 "Export approvals have changed. Review the current takes and rebuild.",
@@ -2039,7 +2058,10 @@ class StudioService:
         max_package_bytes: int | None = None,
         tools: FFmpegTools | None = None,
     ) -> Path:
-        """Validate a recorded export build and package it into a deterministic ZIP archive."""
+        """Validate a recorded export build and package it into a deterministic ZIP archive.
+
+        A divided build is packaged as a folder with one archive per module.
+        """
         build = self._require_export_build(build_id)
         if not build["output_path"]:
             raise RemakerError(f"Export build {build_id!r} has no staged output_path")

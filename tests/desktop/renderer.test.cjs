@@ -378,3 +378,35 @@ test("long review lists are paged and source text cannot create markup", async (
   await click("btn-open-project");
   assert.equal(get("conflicts-tbody").rows.length, 0);
 });
+
+test("a recording limit divides the export and is cleared with the workspace", async (t) => {
+  const { get, click, idle, calls } = await render(t, fakeApi((req) => {
+    if (req.endpoint === "/api/project/open") return loaded(req.body.project_root);
+    if (req.endpoint === "/api/export/build") {
+      return { build: { build_id: "exp-1", exported_count: 9, missing_count: 0, module_names: ["A_P01", "A_P02"] } };
+    }
+    if (req.endpoint === "/api/export/install") {
+      return { receipt: { installed_paths: ["/AddOns/A_P01", "/AddOns/A_P02"] } };
+    }
+  }));
+  const builds = () => calls.filter((c) => c.endpoint === "/api/export/build").map((c) => ({ ...c.body }));
+  get("open-project-root").value = "first";
+  await click("btn-open-project");
+  await click("btn-build-export");
+  get("module-clips").value = "0";
+  get("btn-build-export").click();
+  await idle();
+  assert.match(get("toast-container").textContent, /whole number of recordings/);
+  get("toast-container").replaceChildren();
+  assert.deepEqual(builds(), [{ allow_partial: false }]);
+  get("module-clips").value = "500";
+  await click("btn-build-export");
+  assert.deepEqual(builds()[1], { allow_partial: false, max_module_clips: 500 });
+  assert.match(get("toast-container").textContent, /9 lines in 2 modules/);
+  get("export-addons-dir").value = "/AddOns";
+  await click("btn-install-export");
+  assert.match(get("toast-container").textContent, /A_P01, .*A_P02/);
+  get("open-project-root").value = "second";
+  await click("btn-open-project");
+  assert.equal(get("module-clips").value, "");
+});

@@ -923,6 +923,8 @@ class StudioAPIServer:
                     allow_partial=_boolean(body, "allow_partial"),
                     max_package_bytes=_optional_limit(body, "max_package_bytes"),
                     known_limitations=_strings(body, "known_limitations") or (),
+                    max_module_clips=_optional_limit(body, "max_module_clips"),
+                    max_module_audio_bytes=_optional_limit(body, "max_module_audio_bytes"),
                 )
             )
             return 200, {"ok": True, "build": build}
