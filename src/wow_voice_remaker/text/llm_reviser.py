@@ -22,50 +22,21 @@ from wow_voice_remaker.domain import (
     utc_now_iso,
 )
 from wow_voice_remaker.providers.contracts import SpeechRevisionProposal, TextProvider
-from wow_voice_remaker.providers.text_openai import ContextBudgetExceededError
+from wow_voice_remaker.providers.text_openai import (
+    ALLOWED_NPC_FACT_KEYS,
+    ALLOWED_REVISION_CONTEXT_KEYS,
+    DEFAULT_CONFIDENCE_THRESHOLD,
+    ContextBudgetExceededError,
+    scope_npc_facts,
+    scope_revision_context,
+    validate_casting_brief_payload,
+    validate_speech_revision_payload,
+)
 from wow_voice_remaker.text.normalizer import (
     NormalizationResult,
     TextNormalizer,
 )
 from wow_voice_remaker.text.pronunciation import PronunciationDictionary
-
-DEFAULT_CONFIDENCE_THRESHOLD: float = 0.75
-
-ALLOWED_NPC_FACT_KEYS: frozenset[str] = frozenset(
-    {
-        "entity_type",
-        "entity_id",
-        "game_flavor",
-        "locale",
-        "name",
-        "subname",
-        "race",
-        "sex",
-        "faction",
-        "rank",
-        "zones",
-        "profession",
-        "class",
-        "role_hint",
-        "quest_topics",
-    }
-)
-
-ALLOWED_REVISION_CONTEXT_KEYS: frozenset[str] = frozenset(
-    {
-        "game_flavor",
-        "locale",
-        "content_type",
-        "npc_name",
-        "subname",
-        "race",
-        "sex",
-        "zone",
-        "archetype_id",
-        "pronunciation_hints",
-        "delivery_hint",
-    }
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,104 +83,30 @@ def _parse_json_or_none(raw: Any) -> Any:
         return None
 
 
-def _validate_confidence(value: Any, *, context: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TextSchemaValidationError(f"{context}: confidence must be a float in [0.0, 1.0]")
-    fval = float(value)
-    if not math.isfinite(fval) or not (0.0 <= fval <= 1.0):
-        raise TextSchemaValidationError(
-            f"{context}: confidence out of range [0.0, 1.0]: {fval}"
-        )
-    return fval
-
-
-def _validate_evidence(evidence: Any, *, context: str) -> tuple[str, ...]:
-    if not isinstance(evidence, list | tuple) or not evidence:
-        raise TextSchemaValidationError(f"{context}: evidence must be a non-empty sequence")
-    cleaned: list[str] = []
-    for item in evidence:
-        if not isinstance(item, str) or not item.strip():
-            raise TextSchemaValidationError(
-                f"{context}: every evidence entry must be a non-empty string"
-            )
-        cleaned.append(item.strip())
-    return tuple(cleaned)
-
-
 def _validate_proposal(proposal: Any) -> SpeechRevisionProposal:
-    ctx = "SpeechRevisionProposal"
     if not isinstance(proposal, SpeechRevisionProposal):
-        raise TextSchemaValidationError(
-            f"{ctx}: provider returned {type(proposal).__name__}, expected SpeechRevisionProposal"
-        )
-    if not isinstance(proposal.spoken_text, str) or not proposal.spoken_text.strip():
-        raise TextSchemaValidationError(f"{ctx}: spoken_text must be a non-empty string")
+        raise TextSchemaValidationError("Expected a SpeechRevisionProposal")
     if not isinstance(proposal.model_id, str) or not proposal.model_id.strip():
-        raise TextSchemaValidationError(f"{ctx}: model_id must be a non-empty string")
-    confidence = _validate_confidence(proposal.confidence, context=ctx)
-    evidence = _validate_evidence(proposal.evidence, context=ctx)
-
-    labels: list[str] = []
-    for label in proposal.delivery_labels:
-        if not isinstance(label, str) or not label.strip():
-            raise TextSchemaValidationError(f"{ctx}: delivery_labels must contain non-empty strs")
-        labels.append(label.strip())
-
-    changes: list[dict[str, str]] = []
-    for change in proposal.changes:
-        if not isinstance(change, dict):
-            raise TextSchemaValidationError(f"{ctx}: each entry in changes must be a dict")
-        normalized_change: dict[str, str] = {}
-        for key, val in change.items():
-            if not isinstance(key, str) or not isinstance(val, str):
-                raise TextSchemaValidationError(f"{ctx}: change keys and values must be strings")
-            normalized_change[key] = val
-        changes.append(normalized_change)
-
-    return SpeechRevisionProposal(
-        spoken_text=proposal.spoken_text.strip(),
-        delivery_labels=tuple(labels),
-        changes=tuple(changes),
-        confidence=confidence,
-        evidence=evidence,
+        raise TextSchemaValidationError("Speech revision model_id must be a non-empty string")
+    for value in (proposal.delivery_labels, proposal.changes, proposal.evidence):
+        if not isinstance(value, (list, tuple)):
+            raise TextSchemaValidationError("Expected lists for labels, changes and evidence")
+    return validate_speech_revision_payload(
+        {
+            "spoken_text": proposal.spoken_text,
+            "delivery_labels": list(proposal.delivery_labels),
+            "changes": list(proposal.changes),
+            "confidence": proposal.confidence,
+            "evidence": list(proposal.evidence),
+        },
         model_id=proposal.model_id.strip(),
     )
 
 
 def _validate_casting_brief(brief: Any) -> CastingBrief:
-    ctx = "CastingBrief"
-    if not isinstance(brief, CastingBrief):
-        raise TextSchemaValidationError(
-            f"{ctx}: provider returned {type(brief).__name__}, expected CastingBrief"
-        )
-    str_fields: dict[str, str] = {}
-    for field_name in (
-        "age_band",
-        "pitch",
-        "texture",
-        "pace",
-        "energy",
-        "accent_family",
-        "role",
-    ):
-        val = getattr(brief, field_name)
-        if not isinstance(val, str) or not val.strip():
-            raise TextSchemaValidationError(f"{ctx}: {field_name!r} must be a non-empty string")
-        str_fields[field_name] = val.strip()
-
-    confidence = _validate_confidence(brief.confidence, context=ctx)
-    evidence = _validate_evidence(brief.evidence, context=ctx)
-    return CastingBrief(
-        age_band=str_fields["age_band"],
-        pitch=str_fields["pitch"],
-        texture=str_fields["texture"],
-        pace=str_fields["pace"],
-        energy=str_fields["energy"],
-        accent_family=str_fields["accent_family"],
-        role=str_fields["role"],
-        confidence=confidence,
-        evidence=evidence,
-    )
+    if not isinstance(brief, CastingBrief) or not isinstance(brief.evidence, (list, tuple)):
+        raise TextSchemaValidationError("Expected a CastingBrief with a list of evidence")
+    return validate_casting_brief_payload(brief.to_dict())
 
 
 class LLMReviser:
@@ -345,11 +242,7 @@ class LLMReviser:
         if hints:
             raw_context["pronunciation_hints"] = hints
 
-        return {
-            key: val
-            for key, val in raw_context.items()
-            if key in ALLOWED_REVISION_CONTEXT_KEYS and val is not None
-        }
+        return scope_revision_context(raw_context)
 
     def _build_scoped_npc_facts(self, npc_row: Any) -> dict[str, Any]:
         raw_facts: dict[str, Any] = {
@@ -377,11 +270,7 @@ class LLMReviser:
                     raw_facts[extra_key] = val
 
         # Strictly enforce factual-only allow-list (never includes inferred_brief_json)
-        return {
-            key: val
-            for key, val in raw_facts.items()
-            if key in ALLOWED_NPC_FACT_KEYS and val is not None
-        }
+        return scope_npc_facts(raw_facts)
 
     def _insert_revision(
         self,

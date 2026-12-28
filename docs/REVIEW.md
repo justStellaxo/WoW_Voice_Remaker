@@ -281,3 +281,14 @@ One now performs the upgrade. A deliberately broken final migration rolls
 back all pending changes. A different project ID or unrelated database
 prevents an upgrade. Follow the [workspace upgrade notes](ARCHITECTURE.md)
 when retaining compatibility with v0.1.0.
+
+## Optional text provider
+
+The HTTP client and in-process reviser used different validation code and
+both accepted incomplete change records. They now share response checks,
+including the exact fields of each edit. Nested facts and pronunciation
+hints are filtered before use. Tests cover duplicate keys, invalid UTF-8,
+truncated replies, ambiguous endpoint configuration and string-valued
+booleans. Server messages, refusal text and unexpected request IDs are kept
+out of diagnostics and persisted error strings. All provider tests use
+fixtures or a local test server.

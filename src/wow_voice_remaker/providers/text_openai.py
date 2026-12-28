@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import logging
@@ -513,32 +514,60 @@ def revision_status_for_confidence(
 
 
 def scope_npc_facts(npc_facts: dict[str, Any]) -> dict[str, Any]:
-    """Filter NPC metadata to strictly scoped factual fields for a single NPC."""
-    return {k: v for k, v in npc_facts.items() if k in ALLOWED_NPC_FACT_KEYS and v is not None}
+    """Only vetted scalar fields and lists of names may leave the workspace."""
+    scoped: dict[str, Any] = {}
+    for key, value in npc_facts.items():
+        if key not in ALLOWED_NPC_FACT_KEYS:
+            continue
+        if key in {"zones", "quest_topics"} and isinstance(value, (list, tuple)):
+            names = [item for item in value if isinstance(item, str) and item.strip()]
+            if names:
+                scoped[key] = names
+        elif isinstance(value, str) or (key == "entity_id" and type(value) is int):
+            scoped[key] = value
+    return scoped
 
 
 def scope_revision_context(context_facts: dict[str, Any]) -> dict[str, Any]:
-    """Filter utterance revision context to strictly scoped factual fields."""
-    return {
-        k: v
-        for k, v in context_facts.items()
-        if k in ALLOWED_REVISION_CONTEXT_KEYS and v is not None
+    """Copy the documented context fields, including only term and spoken form in hints."""
+    scoped: dict[str, Any] = {
+        key: value
+        for key, value in context_facts.items()
+        if key in ALLOWED_REVISION_CONTEXT_KEYS
+        and key != "pronunciation_hints" and isinstance(value, str)
     }
+    hints = context_facts.get("pronunciation_hints")
+    if isinstance(hints, (list, tuple)):
+        fields = ("term", "spoken_form")
+        valid = [
+            {key: item[key] for key in fields}
+            for item in hints
+            if isinstance(item, dict)
+            and all(isinstance(item.get(key), str) and item[key].strip() for key in fields)
+        ]
+        if valid:
+            scoped["pronunciation_hints"] = valid
+    return scoped
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return obj
 
 
 def _parse_json_object(raw_content: str, *, context: str) -> dict[str, Any]:
     if not isinstance(raw_content, str) or not raw_content.strip():
         raise TextSchemaValidationError(f"{context}: response content is empty or non-string")
     try:
-        parsed = json.loads(raw_content)
-    except json.JSONDecodeError as exc:
-        raise TextSchemaValidationError(
-            f"{context}: response is not valid JSON ({exc.msg})"
-        ) from exc
+        parsed = json.loads(raw_content, object_pairs_hook=_unique_object)
+        # Disallow non-finite numbers and lone surrogates, including escaped ones.
+        json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError, OverflowError) as exc:
+        raise TextSchemaValidationError(f"{context}: invalid JSON response") from exc
     if not isinstance(parsed, dict):
-        raise TextSchemaValidationError(
-            f"{context}: expected JSON object, got {type(parsed).__name__}"
-        )
+        raise TextSchemaValidationError(f"{context}: expected JSON object")
     return parsed
 
 
@@ -555,12 +584,9 @@ def _validate_confidence(data: dict[str, Any], *, context: str) -> float:
         raise TextSchemaValidationError(
             f"{context}: field 'confidence' must be a number in [0.0, 1.0]"
         )
-    fval = float(val)
-    if not math.isfinite(fval) or not (0.0 <= fval <= 1.0):
-        raise TextSchemaValidationError(
-            f"{context}: field 'confidence' out of range [0.0, 1.0]: {fval}"
-        )
-    return fval
+    if not 0 <= val <= 1:
+        raise TextSchemaValidationError(f"{context}: field 'confidence' out of range [0.0, 1.0]")
+    return float(val)
 
 
 def _validate_evidence(data: dict[str, Any], *, context: str) -> tuple[str, ...]:
@@ -584,7 +610,7 @@ def validate_probe_payload(data: dict[str, Any]) -> bool:
     ctx = "Probe"
     keys = set(data.keys())
     if keys != {"ok"}:
-        raise TextSchemaValidationError(f"{ctx}: expected exact keys ['ok'], got {sorted(keys)}")
+        raise TextSchemaValidationError(f"{ctx}: expected only the 'ok' field")
     val = data.get("ok")
     if not isinstance(val, bool):
         raise TextSchemaValidationError(f"{ctx}: field 'ok' must be a boolean")
@@ -600,7 +626,7 @@ def validate_casting_brief_payload(data: dict[str, Any]) -> CastingBrief:
         raise TextSchemaValidationError(f"{ctx}: missing required fields: {sorted(missing)}")
     extra = keys - CASTING_BRIEF_KEYS
     if extra:
-        raise TextSchemaValidationError(f"{ctx}: unexpected/forbidden fields: {sorted(extra)}")
+        raise TextSchemaValidationError(f"{ctx}: unexpected/forbidden fields")
 
     return CastingBrief(
         age_band=_validate_non_empty_str(data, "age_band", context=ctx),
@@ -628,7 +654,7 @@ def validate_speech_revision_payload(
         raise TextSchemaValidationError(f"{ctx}: missing required fields: {sorted(missing)}")
     extra = keys - SPEECH_REVISION_KEYS
     if extra:
-        raise TextSchemaValidationError(f"{ctx}: unexpected/forbidden fields: {sorted(extra)}")
+        raise TextSchemaValidationError(f"{ctx}: unexpected/forbidden fields")
 
     spoken_text = _validate_non_empty_str(data, "spoken_text", context=ctx)
 
@@ -650,6 +676,10 @@ def validate_speech_revision_payload(
     for item in raw_changes:
         if not isinstance(item, dict):
             raise TextSchemaValidationError(f"{ctx}: every entry in 'changes' must be a dict")
+        if set(item) != {"before", "after", "reason"}:
+            raise TextSchemaValidationError(
+                f"{ctx}: each change must contain exactly 'before', 'after', and 'reason'"
+            )
         normalized_change: dict[str, str] = {}
         for k, v in item.items():
             if not isinstance(k, str) or not isinstance(v, str):
@@ -699,23 +729,18 @@ def _attach_error_meta(
     return err
 
 
-def _parse_server_error_payload(raw_detail: str) -> tuple[str | None, str | None]:
-    if not raw_detail.strip():
-        return None, None
+def _server_error_code(raw_detail: str, status: int) -> str:
+    """Only known codes can enter logs and persisted revision evidence."""
+    default = _HTTP_STATUS_DEFAULT_CODES.get(status, f"http_{status}")
     try:
-        parsed = json.loads(raw_detail)
-    except json.JSONDecodeError:
-        return None, None
-    if not isinstance(parsed, dict):
-        return None, None
-    err_obj = parsed.get("error")
-    if not isinstance(err_obj, dict):
-        return None, None
-    raw_code = err_obj.get("code")
-    raw_msg = err_obj.get("message")
-    code = raw_code.strip() if isinstance(raw_code, str) and raw_code.strip() else None
-    msg = raw_msg.strip() if isinstance(raw_msg, str) and raw_msg.strip() else None
-    return code, msg
+        payload = _parse_json_object(raw_detail, context="Error")
+    except TextSchemaValidationError:
+        return default
+    error = payload.get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, str) and code in {*_HTTP_STATUS_DEFAULT_CODES.values(), "invalid_project"}:
+        return code
+    return default
 
 
 class OpenAICompatibleTextProvider:
@@ -743,20 +768,38 @@ class OpenAICompatibleTextProvider:
         redactor: LogRedactor | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
-        cleaned = base_url.strip().rstrip("/")
-        parsed = urllib.parse.urlparse(cleaned)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError(f"Invalid base_url (expected http:// or https://): {base_url!r}")
-        is_loopback = is_loopback_host(parsed.hostname)
+        flags = (local_only, allow_local_auth, use_strict_json_schema)
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError("Provider switches must be booleans")
+        if not isinstance(base_url, str) or re.search(r"[\s\x00-\x1f\x7f\\?#]", base_url):
+            raise ValueError("Expected a text API base URL without whitespace, query or fragment")
+        cleaned = base_url.rstrip("/")
+        try:
+            parsed = urllib.parse.urlsplit(cleaned)
+            host, port = parsed.hostname, parsed.port
+        except ValueError:
+            raise ValueError("Invalid text API host or port") from None
+        if (
+            parsed.scheme not in ("http", "https") or not host
+            or parsed.username is not None or parsed.password is not None
+            or "%" in parsed.netloc or parsed.netloc.endswith(":") or port == 0
+        ):
+            raise ValueError("Invalid text API base URL. Use a separate secret for authentication.")
+        is_loopback = is_loopback_host(host)
         if local_only and not is_loopback:
-            raise SecurityError(
-                f"Non-loopback host {parsed.hostname!r} rejected when local_only=True "
-                "(allowed: 127.0.0.1, localhost, ::1)"
-            )
+            raise SecurityError("Non-loopback host rejected when local_only=True")
+        if not is_loopback and parsed.scheme != "https" and secret_key:
+            raise SecurityError("Remote text provider authentication requires HTTPS")
 
         clean_project = project_id.strip() if isinstance(project_id, str) else ""
-        if not clean_project or any(ch in clean_project for ch in ("\r", "\n", "\x00")):
-            raise ValueError(f"Invalid project_id: {project_id!r}")
+        if not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", clean_project):
+            raise ValueError("Invalid project_id")
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise ValueError("model_id must be non-empty")
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("timeout_s must be positive and finite")
+        if not math.isfinite(retry_backoff_s) or retry_backoff_s < 0:
+            raise ValueError("retry_backoff_s must be non-negative and finite")
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
             raise ValueError(f"max_tokens must be a positive integer, got {max_tokens!r}")
         if (
@@ -834,6 +877,8 @@ class OpenAICompatibleTextProvider:
             return None
         secret = self._secret_store.get_secret(self._secret_key)
         if secret:
+            if not re.fullmatch(r"[!-~]+", secret):
+                raise SecurityError("Invalid text provider credential format")
             self._redactor.register_secret(secret)
         if self._is_loopback and not self._allow_local_auth:
             if secret:
@@ -970,9 +1015,9 @@ class OpenAICompatibleTextProvider:
 
         self._safe_log(
             logging.DEBUG,
-            f"POST {url} model={self._model_id} project={self._project_id} "
+            f"POST text completion project={self._project_id} "
             f"request_id={request_id} task={user_payload.get('task')} "
-            f"auth={'Bearer ' + api_key if api_key else 'none'}",
+            f"auth={'[REDACTED]' if api_key else 'none'}",
         )
 
         last_exc: Exception | None = None
@@ -984,20 +1029,18 @@ class OpenAICompatibleTextProvider:
                     if echoed_id is not None and echoed_id.strip() != request_id:
                         raise _attach_error_meta(
                             ProviderError(
-                                f"[request_id_mismatch] Echoed X-Request-ID "
-                                f"{echoed_id.strip()!r} does not match sent "
-                                f"X-Request-ID {request_id!r}"
+                                "[request_id_mismatch] Text response belongs to a different request"
                             ),
                             error_code="request_id_mismatch",
                             retryable=False,
                         )
 
                     content_len_hdr = resp.headers.get("Content-Length")
+                    declared_len = None
                     if content_len_hdr is not None:
-                        try:
-                            declared_len = int(content_len_hdr.strip())
-                        except ValueError:
-                            declared_len = -1
+                        if not re.fullmatch(r"[0-9]{1,20}", content_len_hdr.strip()):
+                            raise TextSchemaValidationError("Invalid text response Content-Length")
+                        declared_len = int(content_len_hdr.strip())
                         if declared_len > self._max_response_bytes:
                             raise _attach_error_meta(
                                 ProviderError(
@@ -1019,7 +1062,12 @@ class OpenAICompatibleTextProvider:
                             error_code="response_too_large",
                             retryable=False,
                         )
-                    raw_resp = raw_bytes.decode("utf-8", errors="replace")
+                    if declared_len is not None and len(raw_bytes) != declared_len:
+                        raise TextSchemaValidationError("Truncated text response")
+                    try:
+                        raw_resp = raw_bytes.decode("utf-8")
+                    except UnicodeDecodeError as exc:
+                        raise TextSchemaValidationError("Non-UTF-8 text response") from exc
                 return self._extract_completion_content(raw_resp)
             except urllib.error.HTTPError as exc:
                 status = exc.code
@@ -1035,15 +1083,11 @@ class OpenAICompatibleTextProvider:
                     except Exception:
                         pass
 
-                parsed_code, parsed_msg = _parse_server_error_payload(raw_detail)
-                resolved_code = parsed_code or _HTTP_STATUS_DEFAULT_CODES.get(
-                    status, f"http_{status}"
-                )
-                safe_detail = self._redactor.redact_text(parsed_msg or raw_detail[:300])
+                resolved_code = _server_error_code(raw_detail, status)
                 self._safe_log(
                     logging.WARNING,
                     f"Text LLM HTTP {status} [{resolved_code}] on attempt "
-                    f"{attempt + 1}/{self._max_retries + 1}: {safe_detail}",
+                    f"{attempt + 1}/{self._max_retries + 1}",
                 )
 
                 if resolved_code == "unsupported_schema" or status == 422:
@@ -1051,7 +1095,7 @@ class OpenAICompatibleTextProvider:
                         TextSchemaValidationError(
                             self._redactor.redact_text(
                                 f"[{resolved_code}] Text LLM rejected JSON schema "
-                                f"(HTTP {status}): {safe_detail}"
+                                f"(HTTP {status})"
                             )
                         ),
                         error_code=resolved_code,
@@ -1063,7 +1107,7 @@ class OpenAICompatibleTextProvider:
                     raise ContextBudgetExceededError(
                         self._redactor.redact_text(
                             f"[{resolved_code}] Text LLM context length exceeded "
-                            f"(HTTP {status}): {safe_detail}"
+                            f"(HTTP {status})"
                         ),
                         max_context_tokens=self._context_budget.active_limit_tokens,
                         output_reserve_tokens=output_reserve,
@@ -1082,16 +1126,15 @@ class OpenAICompatibleTextProvider:
                 raise _attach_error_meta(
                     ProviderError(
                         self._redactor.redact_text(
-                            f"[{resolved_code}] Text LLM request failed with HTTP {status}: "
-                            f"{safe_detail}"
+                            f"[{resolved_code}] Text LLM request failed with HTTP {status}"
                         )
                     ),
                     error_code=resolved_code,
                     http_status=status,
                     retryable=is_retryable,
                 ) from exc
-            except OSError as exc:
-                safe_err = self._redactor.redact_text(str(exc))
+            except (OSError, http.client.HTTPException) as exc:
+                safe_err = type(exc).__name__
                 self._safe_log(
                     logging.WARNING,
                     f"Text LLM transport error on attempt {attempt + 1}/{self._max_retries + 1}: "
@@ -1101,7 +1144,8 @@ class OpenAICompatibleTextProvider:
                 if attempt < self._max_retries:
                     time.sleep(self._retry_backoff_s * (2**attempt))
                     continue
-                err_code = "timeout" if isinstance(exc, TimeoutError) else "transport_error"
+                cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+                err_code = "timeout" if isinstance(cause, TimeoutError) else "transport_error"
                 raise _attach_error_meta(
                     ProviderError(
                         self._redactor.redact_text(
@@ -1122,17 +1166,10 @@ class OpenAICompatibleTextProvider:
 
     @staticmethod
     def _extract_completion_content(raw_resp: str) -> str:
-        try:
-            payload = json.loads(raw_resp)
-        except json.JSONDecodeError as exc:
-            raise TextSchemaValidationError(
-                f"Text LLM HTTP body is not valid JSON: {exc.msg}"
-            ) from exc
-        if not isinstance(payload, dict):
-            raise TextSchemaValidationError("Text LLM HTTP body must be a JSON object")
+        payload = _parse_json_object(raw_resp, context="Text LLM HTTP body")
         choices = payload.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise TextSchemaValidationError("Text LLM response missing non-empty 'choices' array")
+        if not isinstance(choices, list) or len(choices) != 1:
+            raise TextSchemaValidationError("Expected exactly one completion choice")
         first = choices[0]
         if not isinstance(first, dict):
             raise TextSchemaValidationError("Text LLM response 'choices[0]' must be an object")
@@ -1140,8 +1177,7 @@ class OpenAICompatibleTextProvider:
         finish_reason = first.get("finish_reason")
         if finish_reason != "stop":
             raise TextSchemaValidationError(
-                f"Text LLM response rejected: finish_reason={finish_reason!r} "
-                "(only finish_reason='stop' is accepted; partial outputs are never adopted)"
+                "Text LLM response rejected. Expected finish_reason='stop'."
             )
 
         message = first.get("message")
@@ -1151,10 +1187,10 @@ class OpenAICompatibleTextProvider:
         refusal = message.get("refusal")
         if refusal is not None and (not isinstance(refusal, str) or refusal.strip()):
             raise TextSchemaValidationError(
-                f"Text LLM response rejected due to model refusal: {refusal!r}"
+                "Text LLM response rejected due to model refusal"
             )
 
-        if message.get("tool_calls"):
+        if message.get("tool_calls") or message.get("function_call"):
             raise TextSchemaValidationError(
                 "Text LLM response rejected: unexpected tool_calls in structured text response"
             )
