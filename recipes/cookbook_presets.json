@@ -17,8 +17,9 @@
       "asr_recipe_id": "faster-whisper-large-v3-turbo",
       "mastering_preset_id": "classic_voiceover_mp3_64k",
       "worker_packages": [
-        "torch>=2.5",
-        "transformers>=4.49",
+        "torch==2.6.0",
+        "torchaudio==2.6.0",
+        "transformers==4.46.3",
         "safetensors>=0.4",
         "soundfile>=0.12",
         "faster-whisper>=1.1"
@@ -105,8 +106,9 @@
       "asr_recipe_id": "faster-whisper-large-v3-turbo",
       "mastering_preset_id": "classic_voiceover_mp3_64k",
       "worker_packages": [
-        "torch>=2.5",
-        "transformers>=4.49",
+        "torch==2.7.1+cu118",
+        "torchaudio==2.7.1+cu118",
+        "transformers==4.46.3",
         "safetensors>=0.4",
         "soundfile>=0.12",
         "faster-whisper>=1.1"
@@ -164,8 +166,9 @@
       "asr_recipe_id": null,
       "mastering_preset_id": "classic_voiceover_mp3_64k",
       "worker_packages": [
-        "torch>=2.5",
-        "transformers>=4.49",
+        "torch==2.6.0",
+        "torchaudio==2.6.0",
+        "transformers==4.46.3",
         "safetensors>=0.4",
         "soundfile>=0.12"
       ],

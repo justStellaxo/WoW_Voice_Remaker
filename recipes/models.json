@@ -14,7 +14,7 @@
       "license_id": "MIT",
       "license_url": "https://opensource.org/licenses/MIT",
       "commercial_allowed": true,
-      "recommended_dtype": "fp16",
+      "recommended_dtype": "bf16",
       "recommended_runtime": "pytorch-worker-venv",
       "vram_estimate_gb": 3.5,
       "requires_remote_code": false,
@@ -47,7 +47,7 @@
         "disclosures": []
       },
       "disclosure_requirements": [],
-      "notes": "Compact single-speaker primary default candidate (MIT, ~3.5 GB FP16). Native 44.1 kHz output, voice design, zero-shot cloning, explicit emotion/speed/pitch/volume controls, and 14 inline paralinguistic tags."
+      "notes": "Compact single-speaker primary default candidate (MIT, ~3.5 GB BF16). Native 44.1 kHz output, voice design, zero-shot cloning, explicit emotion/speed/pitch/volume controls, and 14 inline paralinguistic tags."
     },
     {
       "id": "ming-3.0-tts-tiny",

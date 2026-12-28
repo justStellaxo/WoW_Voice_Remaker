@@ -38,7 +38,7 @@ Recipes are metadata, not permission to download or redistribute a model. The GU
 
 Primary default candidate for English/multilingual pronunciation accuracy and voice cloning under the **MIT** license:
 
-- `inclusionAI/Ming-3.0-tts-0.5B` (~3.5 GB VRAM at FP16) for compact single-speaker synthesis.
+- `inclusionAI/Ming-3.0-tts-0.5B` (~3.5 GB VRAM at BF16) for compact single-speaker synthesis.
 - `inclusionAI/Ming-3.0-tts-tiny` (7.9B MoE / 1.3B active, ~18 GB BF16) for higher capacity and multi-speaker generation on a 24 GB GPU.
 
 Capabilities: native Voice Design from natural-language descriptions, zero-shot voice cloning, 44.1 kHz output, seven core languages (EN, ZH, DE, ES, FR, KO, JA) plus dialects, explicit emotion/speed/pitch/volume controls, and 14 inline paralinguistic tags (`[Laughter]`, `[Sigh]`, `[Cough]`, etc.). Ranks at the top of late-2026 open-weight benchmarks for English pronunciation robustness (~93.2%) and controlled-voice cloning Elo. Its slower autoregressive/DiT generation speed is well suited to WOW Voice Remaker's offline batch workflow.
@@ -167,3 +167,23 @@ the base checkpoint identity and constructs a
 [Qwen prompt item](https://github.com/QwenLM/Qwen3-TTS/blob/main/qwen_tts/inference/qwen3_tts_model.py)
 from the tensors. Regenerate version 1 prompts using the authorized reference
 WAV and transcript. The worker does not deserialize old Python object files.
+
+### Ming reference environments
+
+Use a separate worker environment for each variant and make the reviewed
+[reference implementation](https://github.com/inclusionAI/Ming-3.0-tts) importable
+there. The weight download alone does not install its Python modules.
+The [dense runtime](https://github.com/inclusionAI/Ming-3.0-tts/blob/main/ming_tts.py)
+imports `ming_tts.MingTTS`. The [Tiny runtime](https://github.com/inclusionAI/Ming-3.0-tts/blob/main/ming_tiny/api.py)
+uses `ming_tiny.MingTinyTTS`. Both reference paths use BF16. Follow the
+[0.5B requirements](https://github.com/inclusionAI/Ming-3.0-tts/blob/main/requirements.txt)
+or [Tiny requirements](https://github.com/inclusionAI/Ming-3.0-tts/blob/main/requirements-tiny.txt)
+for the corresponding runtime. The cookbook lists core dependencies only.
+
+The local adapter and the portable batch script share the same calls.
+The portable script also requires the chosen reference runtime to be available.
+The studio supplies normalized text. A transcript and reference WAV select
+speaker cloning. A reference take determines the delivery in this mode.
+Free-form delivery instructions and voice design use separate upstream tasks.
+The upstream Tiny environment and actual GPU inference still require validation
+with the studio's supported Python versions.

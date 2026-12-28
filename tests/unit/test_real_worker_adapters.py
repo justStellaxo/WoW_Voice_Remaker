@@ -774,7 +774,7 @@ class TestMing3TTSWorkerAdapter(unittest.TestCase):
                 hs = client.call("handshake", {"expected_protocol": PROTOCOL_VERSION})["result"]
                 self.assertEqual(hs["engine_id"], "ming-3.0-tts-0.5b")
                 self.assertEqual(hs["model_revision"], MING3_0_5B_CHECKPOINT)
-                self.assertEqual(hs["dtype"], "float16")
+                self.assertEqual(hs["dtype"], "bfloat16")
 
                 caps = client.call("capabilities")["result"]
                 self.assertEqual(caps["native_sample_rate_hz"], 44100)
@@ -1071,35 +1071,29 @@ class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
                 return samples_48k
 
         class _FakeMingModel:
-            @classmethod
-            def from_pretrained(cls, ckpt: str, **_kw: Any) -> _FakeMingModel:
+            sample_rate = 44100
+
+            def __init__(self, ckpt: str, *, device: str, text_normalization: bool) -> None:
                 loaded_checkpoints.append(ckpt)
-                return cls()
 
-            def to(self, _device: str) -> _FakeMingModel:
-                return self
-
-            def generate_speech(self, **_kw: Any) -> tuple[list[float], int]:
-                return (samples_44k, 44100)
-
-        class _FakeAutoProcessor:
-            @classmethod
-            def from_pretrained(cls, _ckpt: str) -> _FakeAutoProcessor:
-                return cls()
+            def synthesize(
+                self, *, task: str, text: str, instruction: str, prompt_wav_path: str | None,
+                use_spk_emb: bool, use_zero_spk_emb: bool,
+            ) -> list[float]:
+                return samples_44k
 
         fake_qwen_mod = types.ModuleType("qwen_tts")
         fake_qwen_mod.Qwen3TTSModel = _FakeQwenModel  # type: ignore[attr-defined]
         fake_vox_mod = types.ModuleType("voxcpm")
         fake_vox_mod.VoxCPM = _FakeVoxModel  # type: ignore[attr-defined]
-        fake_tf_mod = types.ModuleType("transformers")
-        fake_tf_mod.AutoModel = _FakeMingModel  # type: ignore[attr-defined]
-        fake_tf_mod.AutoProcessor = _FakeAutoProcessor  # type: ignore[attr-defined]
+        fake_ming_mod = types.ModuleType("ming_tts")
+        fake_ming_mod.MingTTS = _FakeMingModel  # type: ignore[attr-defined]
 
         with tempfile.TemporaryDirectory() as tmp, _FakeTorchContext() as fake_torch:
             root = Path(tmp)
             sys.modules["qwen_tts"] = fake_qwen_mod
             sys.modules["voxcpm"] = fake_vox_mod
-            sys.modules["transformers"] = fake_tf_mod
+            sys.modules["ming_tts"] = fake_ming_mod
             try:
                 qb = Qwen3TTSBackend()
                 q_wav = root / "q_design.wav"
@@ -1137,7 +1131,7 @@ class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
                 self.assertEqual(v_s["sample_rate_hz"], 48000)
                 vb.unload()
 
-                mb = Ming3TTSBackend(checkpoint=MING3_0_5B_CHECKPOINT, dtype="float16")
+                mb = Ming3TTSBackend(checkpoint=MING3_0_5B_CHECKPOINT, dtype="bfloat16")
                 m_out = root / "m_line.wav"
                 m_s = mb.synthesize(
                     text="[Sigh] Watch the ridge.",
@@ -1148,7 +1142,7 @@ class TestLazyProductionBackendsWithStubbedModules(unittest.TestCase):
                 self.assertEqual(m_s["sample_rate_hz"], 44100)
                 mb.unload()
             finally:
-                for mod_name in ("qwen_tts", "voxcpm", "transformers"):
+                for mod_name in ("qwen_tts", "voxcpm", "ming_tts"):
                     sys.modules.pop(mod_name, None)
 
             self.assertIn(QWEN3_VOICEDESIGN_CHECKPOINT, loaded_checkpoints)

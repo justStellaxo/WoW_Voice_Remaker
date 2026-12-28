@@ -174,3 +174,11 @@ must be re-extracted from an authorized reference. The optional
 and Safetensors 0.8, real BF16 and integer tensors, and a stand-in for the Qwen
 model. It checks a new reader, both prompt modes, file replacement, mismatched
 checkpoints and legacy rejection. No model weights were loaded.
+
+The original Ming adapter and its test double used a generic Transformers
+interface. The two official reference implementations have distinct classes,
+tasks, argument names, precision requirements and waveform return types.
+The local and portable adapters now share those interfaces. Model-free tests
+exercise both with strict stand-ins, including German reference cloning and
+two full script runs. See [the runtime requirements](MODELS.md#ming-reference-environments).
+Hardware compatibility, latency and pronunciation remain unmeasured.

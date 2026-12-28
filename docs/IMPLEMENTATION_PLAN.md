@@ -633,7 +633,7 @@ flowchart LR
 - `domain.py`: immutable `@dataclass(frozen=True, slots=True)` models (`SpeakerKey`, `UtteranceKey`, `CapabilitySet`, `ProjectConfig`, `ModelRecipe`, `DoctorReport`) and enums (`GameFlavor`, `ContentType`, `JobState`, `DynamicVarPolicy`, `ApprovalState`).
 - `config.py`: `ProjectPaths.from_root(path)` creates `data/{raw,references,cache,masters,delivery,staging,exports}` and `logs/`; `run_doctor()` inspects Python version, SQLite version, `ffmpeg`/`ffprobe` paths and encoders (`libmp3lame`, `libvorbis`, `pcm_s16le`), free disk space, optional `PySide6`/`keyring` availability, GPU probe status (gracefully reporting `"no_gpu_detected (CPU/mock mode ready)"`), and candidate WoW install paths (Linux Wine/Lutris/Steam/Battle.net defaults + Windows `C:\Program Files (x86)\World of Warcraft`).
 - `recipes/models.json`: metadata-only entries for:
-  - `ming-3.0-tts-0.5b` (`inclusionAI/Ming-3.0-tts-0.5B`, MIT, ~3.5 GB FP16, 44.1 kHz, `primary_default`)
+  - `ming-3.0-tts-0.5b` (`inclusionAI/Ming-3.0-tts-0.5B`, MIT, ~3.5 GB BF16, 44.1 kHz, `primary_default`)
   - `ming-3.0-tts-tiny` (`inclusionAI/Ming-3.0-tts-tiny`, MIT, 7.9B MoE / 1.3B active, ~18 GB BF16, 44.1 kHz, `primary_default`)
   - `voxcpm2` (`openbmb/VoxCPM2`, Apache-2.0, 2B, ~8 GB BF16, 48 kHz, `primary_default`)
   - `qwen3-tts-1.7b-base` & `qwen3-tts-1.7b-voicedesign` (`Qwen/Qwen3-TTS-12Hz-1.7B-*`, Apache-2.0, ~4.5 GB BF16, 24 kHz, `primary_default`)
@@ -1073,7 +1073,7 @@ Because 2026 TTS engines pin conflicting versions of PyTorch, CUDA wheels, `tran
 
 | Worker ID | Isolated venv directory | Upstream package / checkpoint | Target precision & VRAM on RTX 4090 |
 | --- | --- | --- | --- |
-| `ming3-tts-0.5b` / `ming3-tts-tiny` | `worker-venvs/ming3-tts/` | `inclusionAI/Ming-3.0-tts-0.5B` & `Ming-3.0-tts-tiny` | FP16 (~3.5 GB) / BF16 (~18 GB) |
+| `ming3-tts-0.5b` / `ming3-tts-tiny` | `worker-venvs/ming3-tts/` | `inclusionAI/Ming-3.0-tts-0.5B` & `Ming-3.0-tts-tiny` | BF16 (~3.5 GB) / BF16 (~18 GB) |
 | `voxcpm2` | `worker-venvs/voxcpm2/` | `openbmb/VoxCPM2` (standard or Nano-vLLM / vLLM-Omni) | BF16 (~8 GB), 48 kHz |
 | `qwen3-tts-1.7b` | `worker-venvs/qwen3-tts/` | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` + `VoiceDesign` | BF16 (~4.5 GB), reusable Base clone prompts |
 | `moss-tts-v1.5` | `worker-venvs/moss-tts/` | `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` / `8B` + `MOSS-VoiceGenerator` | BF16 (~6–18 GB), 48 kHz / 24 kHz |

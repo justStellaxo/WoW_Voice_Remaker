@@ -1,6 +1,6 @@
-"""Concrete local GPU stdio worker adapter for Ming-3.0-tts (0.5B FP16 & Tiny BF16 MoE).
+"""Concrete local GPU stdio worker adapter for Ming-3.0-tts (0.5B BF16 & Tiny BF16 MoE).
 
-Strictly Python-stdlib at import time: `torch` and `transformers` are imported lazily
+The reference implementation and its ML dependencies are loaded lazily
 inside `Ming3TTSBackend` only when invoked inside an isolated GPU worker venv.
 """
 
@@ -27,6 +27,7 @@ from wow_voice_remaker.workers.protocol import (
     E_SYNTHESIS_FAILED,
 )
 from wow_voice_remaker.workers.real_worker_templates.base_worker import BaseStdioWorker
+from wow_voice_remaker.workers.real_worker_templates.ming_runtime import MingRuntime
 
 MING3_0_5B_ENGINE_ID: str = "ming-3.0-tts-0.5b"
 MING3_TINY_ENGINE_ID: str = "ming-3.0-tts-tiny"
@@ -59,32 +60,8 @@ MING3_PARALINGUISTIC_TAGS: tuple[str, ...] = (
     "[Breath]",
 )
 
-_LOCALE_TO_ISO: dict[str, str] = {
-    "enus": "en",
-    "engb": "en",
-    "en": "en",
-    "zhcn": "zh",
-    "zhtw": "zh",
-    "zh": "zh",
-    "dede": "de",
-    "de": "de",
-    "eses": "es",
-    "esmx": "es",
-    "es": "es",
-    "frfr": "fr",
-    "fr": "fr",
-    "kokr": "ko",
-    "ko": "ko",
-    "jajp": "ja",
-    "ja": "ja",
-}
-
-
 def map_locale_to_ming_language(locale: str) -> str:
-    cleaned = locale.strip().replace("-", "").replace("_", "").lower()
-    if cleaned in _LOCALE_TO_ISO:
-        return _LOCALE_TO_ISO[cleaned]
-    return _LOCALE_TO_ISO.get(cleaned[:2], "en")
+    return MingRuntime.language(locale)
 
 
 def _is_cuda_oom(exc: BaseException) -> bool:
@@ -203,59 +180,30 @@ class Ming3TTSBackend:
         *,
         checkpoint: str = MING3_0_5B_CHECKPOINT,
         device: str = "cuda:0",
-        dtype: str = "float16",
+        dtype: str | None = None,
+        tiny: bool | None = None,
     ) -> None:
         self.checkpoint = checkpoint
         self.device = device
-        self.dtype = dtype
-        self._model: Any = None
-        self._processor: Any = None
+        self.tiny = "tiny" in checkpoint.lower() if tiny is None else tiny
+        self.dtype = dtype or "bfloat16"
+        if self.dtype.lower() not in ("bf16", "bfloat16"):
+            raise ValueError("The Ming reference runtime requires bfloat16")
+        self._model: MingRuntime | None = None
 
-    def _resolve_torch_dtype(self, torch_mod: Any) -> Any:
-        mapping = {
-            "fp16": torch_mod.float16,
-            "float16": torch_mod.float16,
-            "bf16": torch_mod.bfloat16,
-            "bfloat16": torch_mod.bfloat16,
-            "fp32": torch_mod.float32,
-            "float32": torch_mod.float32,
-        }
-        return mapping.get(self.dtype.strip().lower(), torch_mod.float16)
-
-    def _ensure_loaded(self) -> tuple[Any, Any]:
+    def _ensure_loaded(self) -> MingRuntime:
         if self._model is not None:
-            return self._model, self._processor
+            return self._model
         try:
-            import torch  # type: ignore[import-not-found]
-            from transformers import AutoModel, AutoProcessor  # type: ignore[import-not-found]
+            self._model = MingRuntime(self.checkpoint, device=self.device, tiny=self.tiny)
         except ImportError as exc:
+            module = "ming_tiny" if self.tiny else "ming_tts"
             raise WorkerError(
                 E_MODEL_LOAD,
-                f"Ming-3.0-tts backend dependencies missing ({exc}); "
-                "install torch and transformers.",
+                f"Install the Ming-3.0-tts runtime for {module} in the worker environment.",
                 retryable=False,
             ) from exc
-
-        torch_dtype = self._resolve_torch_dtype(torch)
-        self._processor = AutoProcessor.from_pretrained(self.checkpoint)
-        self._model = AutoModel.from_pretrained(
-            self.checkpoint,
-            torch_dtype=torch_dtype,
-        ).to(self.device)
-        return self._model, self._processor
-
-    def _invoke_model(self, model: Any, processor: Any, kwargs: dict[str, Any]) -> tuple[Any, int]:
-        if hasattr(model, "generate_speech") and callable(model.generate_speech):
-            out = model.generate_speech(**kwargs)
-        elif hasattr(model, "synthesize") and callable(model.synthesize):
-            out = model.synthesize(**kwargs)
-        else:
-            inputs = processor(**kwargs)
-            out = model.generate(**inputs)
-
-        if isinstance(out, tuple) and len(out) == 2:
-            return out[0], int(out[1] or MING3_SAMPLE_RATE_HZ)
-        return out, MING3_SAMPLE_RATE_HZ
+        return self._model
 
     def design_voice(
         self,
@@ -266,17 +214,10 @@ class Ming3TTSBackend:
         seed: int,
         output_wav_path: Path,
     ) -> dict[str, Any]:
-        model, processor = self._ensure_loaded()
+        map_locale_to_ming_language(locale)
+        model = self._ensure_loaded()
         _set_seed(seed)
-        wav, sr = self._invoke_model(
-            model,
-            processor,
-            {
-                "text": audition_text,
-                "language": map_locale_to_ming_language(locale),
-                "voice_description": description,
-            },
-        )
+        wav, sr = model.design(audition_text, description)
         digest, out_sr, _ch, dur_ms = write_wav_atomic(output_wav_path, wav, sr)
         return {
             "output_wav_path": str(output_wav_path),
@@ -298,24 +239,19 @@ class Ming3TTSBackend:
         reference_transcript: str | None = None,
         delivery: DeliveryPlan | None = None,
     ) -> dict[str, Any]:
-        model, processor = self._ensure_loaded()
+        map_locale_to_ming_language(locale)
+        model = self._ensure_loaded()
         _set_seed(seed)
         plan = delivery or DeliveryPlan()
-        kwargs: dict[str, Any] = {
-            "text": text,
-            "language": map_locale_to_ming_language(locale),
-            "emotion": plan.style,
-            "speed": float(plan.pace),
-            "energy": float(plan.energy),
-        }
-        if plan.instruction.strip():
-            kwargs["instruction"] = plan.instruction.strip()
-        if reference_audio_path is not None:
-            kwargs["reference_audio"] = str(reference_audio_path)
-            if reference_transcript and reference_transcript.strip():
-                kwargs["reference_text"] = reference_transcript.strip()
-
-        wav, sr = self._invoke_model(model, processor, kwargs)
+        wav, sr = model.speak(
+            text, locale,
+            reference=str(reference_audio_path) if reference_audio_path else None,
+            transcript=reference_transcript,
+            delivery=plan.to_dict(),
+        )
+        warnings = []
+        if reference_audio_path and (reference_transcript or "").strip() and plan != DeliveryPlan():
+            warnings.append("Ming reference cloning uses the reference delivery.")
         digest, out_sr, channels, dur_ms = write_wav_atomic(output_wav_path, wav, sr)
         return {
             "output_wav_path": str(output_wav_path),
@@ -324,21 +260,18 @@ class Ming3TTSBackend:
             "channels": channels,
             "duration_ms": dur_ms,
             "peak_vram_mb": _peak_torch_vram_mb(),
-            "warnings": [],
+            "warnings": warnings,
         }
 
     def unload(self) -> None:
         if self._model is not None:
             del self._model
             self._model = None
-        if self._processor is not None:
-            del self._processor
-            self._processor = None
         _best_effort_cuda_empty_cache()
 
 
 class Ming3TTSWorker(BaseStdioWorker):
-    """Stdio JSON-Lines v1.0 worker adapter for Ming-3.0-tts (0.5B FP16 / Tiny BF16 MoE)."""
+    """Stdio JSON-Lines v1.0 worker adapter for Ming-3.0-tts (0.5B BF16 / Tiny BF16 MoE)."""
 
     def __init__(
         self,
@@ -365,7 +298,7 @@ class Ming3TTSWorker(BaseStdioWorker):
         resolved_engine_id = engine_id or (
             MING3_TINY_ENGINE_ID if norm_variant == "tiny" else MING3_0_5B_ENGINE_ID
         )
-        resolved_dtype = dtype or ("bfloat16" if norm_variant == "tiny" else "float16")
+        resolved_dtype = dtype or "bfloat16"
         resolved_worker_id = worker_id or f"{resolved_engine_id}-{os.getpid()}"
 
         super().__init__(
@@ -387,6 +320,7 @@ class Ming3TTSWorker(BaseStdioWorker):
                 checkpoint=resolved_checkpoint,
                 device=device,
                 dtype=resolved_dtype,
+                tiny=norm_variant == "tiny",
             )
         )
         self._gpu_probe: GpuProbe = gpu_probe if gpu_probe is not None else NvidiaSmiGpuProbe()
@@ -605,7 +539,7 @@ class Ming3TTSWorker(BaseStdioWorker):
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ming3_tts_worker",
-        description="Stdio JSON-Lines v1.0 worker for Ming-3.0-tts (0.5B FP16 / Tiny BF16 MoE)",
+        description="Stdio JSON-Lines v1.0 worker for Ming-3.0-tts (0.5B BF16 / Tiny BF16 MoE)",
     )
     parser.add_argument("--worker-id", type=str, default=None)
     parser.add_argument("--variant", type=str, choices=["0.5b", "tiny"], default="0.5b")

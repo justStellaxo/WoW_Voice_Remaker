@@ -41,6 +41,7 @@ from wow_voice_remaker.domain import (
 from wow_voice_remaker.security.archives import extract_zip_safely
 from wow_voice_remaker.security.paths import portable_name
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
+from wow_voice_remaker.workers.real_worker_templates.ming_runtime import MingRuntime
 
 BATCH_SCHEMA_VERSION: int = 1
 DEFAULT_PROJECT_SLUG: str = "wowvoice"
@@ -721,10 +722,7 @@ def map_qwen_lang(locale: str) -> str:
     return _LOCALE_TO_QWEN.get(cleaned) or _LOCALE_TO_QWEN.get(cleaned[:2], "Auto")
 
 
-def map_iso_lang(locale: str) -> str:
-    cleaned = locale.strip().replace("-", "").replace("_", "").lower()
-    return cleaned[:2] if len(cleaned) >= 2 else "en"
-
+__MING_RUNTIME__
 
 def ensure_packages(specs: list[tuple[str, str]]) -> None:
     missing: list[str] = []
@@ -1407,24 +1405,15 @@ def main(argv: list[str] | None = None) -> int:
                 cleanup_gpu_memory()
 
         elif engine_id in ("ming-3.0-tts-0.5b", "ming-3.0-tts-tiny"):
-            ensure_packages([("torch", "torch"), ("soundfile", "soundfile"),
-                             ("transformers", "transformers")])
-            import torch  # type: ignore[import-not-found]
-            from transformers import AutoModel, AutoProcessor  # type: ignore[import-not-found]
+            # The two official reference runtimes have incompatible pinned
+            # dependencies. Use the selected pre-provisioned runtime only.
+            import torch
 
-            ckpt = (
-                "inclusionAI/Ming-3.0-tts-tiny"
-                if engine_id == "ming-3.0-tts-tiny"
-                else "inclusionAI/Ming-3.0-tts-0.5B"
-            )
             device_label = "cuda:0" if torch.cuda.is_available() else "cpu"
-            torch_dtype = torch.bfloat16 if "tiny" in ckpt else torch.float16
-            if device_label == "cpu":
-                torch_dtype = torch.float32
-            model_revision = ckpt
             heartbeat.emit(f"model_load:{engine_id}")
-            processor = AutoProcessor.from_pretrained(ckpt)
-            model = AutoModel.from_pretrained(ckpt, torch_dtype=torch_dtype).to(device_label)
+            model = MingRuntime(
+                model_revision, device=device_label, tiny=engine_id == "ming-3.0-tts-tiny"
+            )
             try:
                 _record_vram()
                 for idx, vd in enumerate(voice_designs):
@@ -1433,17 +1422,8 @@ def main(argv: list[str] | None = None) -> int:
                     vp_id = str(vd["voice_profile_id"])
                     t0 = time.monotonic()
                     set_seed(int(vd.get("seed", 0)))
-                    vd_kwargs = {
-                        "text": str(vd["audition_text"]),
-                        "language": map_iso_lang(str(vd.get("locale", "enUS"))),
-                        "voice_description": str(vd["description"]),
-                    }
-                    if hasattr(model, "generate_speech"):
-                        out = model.generate_speech(**vd_kwargs)
-                    else:
-                        inputs = processor(**vd_kwargs)
-                        out = model.generate(**inputs)
-                    wav, sr_val = out if isinstance(out, tuple) else (out, 44100)
+                    model.language(str(vd.get("locale", "enUS")))
+                    wav, sr_val = model.design(str(vd["audition_text"]), str(vd["description"]))
                     ref_wav = refs_dir / f"{vp_id}.wav"
                     dur_ms = write_wav_pcm16(ref_wav, wav, int(sr_val or 44100))
                     ref_clips[vp_id] = (ref_wav, str(vd["audition_text"]))
@@ -1474,23 +1454,12 @@ def main(argv: list[str] | None = None) -> int:
                         t0 = time.monotonic()
                         try:
                             set_seed(int(item.get("seed", 0)))
-                            kwargs: dict[str, Any] = {
-                                "text": str(item["text"]),
-                                "language": map_iso_lang(str(item.get("locale", "enUS"))),
-                                "emotion": str(delivery.get("style", "neutral")),
-                                "speed": float(delivery.get("pace", 1.0)),
-                                "energy": float(delivery.get("energy", 0.5)),
-                            }
-                            if vp_id in ref_clips:
-                                rw, rt = ref_clips[vp_id]
-                                kwargs["reference_audio"] = str(rw)
-                                kwargs["reference_text"] = rt
-                            if hasattr(model, "generate_speech"):
-                                out = model.generate_speech(**kwargs)
-                            else:
-                                inputs = processor(**kwargs)
-                                out = model.generate(**inputs)
-                            wav, sr_val = out if isinstance(out, tuple) else (out, 44100)
+                            rw, rt = ref_clips.get(vp_id, (None, None))
+                            wav, sr_val = model.speak(
+                                str(item["text"]), str(item.get("locale", "enUS")),
+                                reference=str(rw) if rw else None,
+                                transcript=rt, delivery=delivery,
+                            )
                             raw_wav = work_dir / f"raw_{job_id}.wav"
                             dur_ms = write_wav_pcm16(raw_wav, wav, int(sr_val or 44100))
                             _record_vram()
@@ -1522,7 +1491,6 @@ def main(argv: list[str] | None = None) -> int:
                             )
             finally:
                 del model
-                del processor
                 cleanup_gpu_memory()
         else:
             raise ValueError(f"Unsupported engine_id in batch runner: {engine_id!r}")
@@ -1637,6 +1605,7 @@ def build_single_file_batch_script(
 
     script_source = _BATCH_RUNNER_TEMPLATE.replace("__PAYLOAD_ZLIB_B64__", wrapped_b64)
     script_source = script_source.replace("__PCM_CONVERSION__", inspect.getsource(to_pcm16))
+    script_source = script_source.replace("__MING_RUNTIME__", inspect.getsource(MingRuntime))
     try:
         ast.parse(script_source)
     except SyntaxError as exc:  # pragma: no cover - guarded by unit tests
