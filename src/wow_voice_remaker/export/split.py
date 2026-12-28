@@ -24,6 +24,8 @@ from wow_voice_remaker.export.base import ExportAdapterSpec, ExportRecord, Valid
 from wow_voice_remaker.export.player import QUEST_EVENTS, build_player_tables
 
 MAX_MODULES = 99
+# Larger tables exceed the safety limits of the Lua parser that checks each module.
+MAX_MODULE_CLIPS = 5000
 MANIFEST_PATH = "generated/manifest.json"
 _PART_DIR = re.compile(r"(.+)_P\d{2}")
 
@@ -112,12 +114,16 @@ def plan_modules(
     max_clips: int | None = None,
     max_audio_bytes: int | None = None,
 ) -> list[list[ExportRecord]]:
-    """Fill modules in order of quest ID, then speaker, without exceeding either limit."""
+    """Fill modules in order of quest ID, then speaker, without exceeding either limit.
+
+    A module never holds more than MAX_MODULE_CLIPS, even without a limit.
+    """
     for limit in (max_clips, max_audio_bytes):
         if limit is not None and limit < 1:
             raise ValueError("A module limit must be at least 1")
-    if max_clips is None and max_audio_bytes is None:
+    if max_clips is None and max_audio_bytes is None and len(records) <= MAX_MODULE_CLIPS:
         return [list(records)]
+    max_clips = min(max_clips or MAX_MODULE_CLIPS, MAX_MODULE_CLIPS)
     # Collisions between modules would be hidden from the checks of each module.
     build_player_tables(records)
 
@@ -127,7 +133,7 @@ def plan_modules(
         atom_size = (
             sum(r.artifact_abs_path.stat().st_size for r in atom) if max_audio_bytes else 0
         )
-        if (max_clips and len(atom) > max_clips) or (
+        if len(atom) > max_clips or (
             max_audio_bytes and atom_size > max_audio_bytes
         ):
             first = atom[0]
@@ -141,7 +147,7 @@ def plan_modules(
                 "Raise the module limit.",
                 error_codes=("VAL_SIZE_LIMIT_EXCEEDED",),
             )
-        if not modules or (max_clips and clips + len(atom) > max_clips) or (
+        if not modules or clips + len(atom) > max_clips or (
             max_audio_bytes and size + atom_size > max_audio_bytes
         ):
             modules.append([])

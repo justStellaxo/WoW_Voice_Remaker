@@ -14,7 +14,11 @@ from wow_voice_remaker.export.lua_writer import (
     render_lookup_table_lua,
     render_sound_length_table_lua,
 )
-from wow_voice_remaker.export.player import build_player_tables, render_player_module
+from wow_voice_remaker.export.player import (
+    build_player_tables,
+    render_player_module,
+    select_reachable,
+)
 from wow_voice_remaker.export.voiceover_classic import _quest_fields
 
 try:
@@ -91,6 +95,51 @@ class TestVoiceOverPlayer(unittest.TestCase):
         data = build_player_tables([GOSSIP, OBJECT])
         self.assertEqual(data["GossipLookupByNPCID"][7], {"Good day, $N!": "g1"})
         self.assertEqual(data["GossipLookupByObjectName"]["Box 'A'"]["A note."], "g2")
+
+    def test_only_one_recording_per_quest_event_can_be_reached(self) -> None:
+        other = replace(COMPLETE, sound_id="q4", entity_id=9, npc_name="Second keeper")
+        kept, hidden = select_reachable([ACCEPT, COMPLETE, other])
+        self.assertEqual((kept, hidden), ([ACCEPT, COMPLETE], [other]))
+        build_player_tables(kept)
+
+    def test_gossip_the_player_cannot_tell_apart_is_left_out(self) -> None:
+        def line(key: str, text: str, **changes):
+            return replace(GOSSIP, sound_id=key, source_text=text, **changes)
+
+        for first, second, reachable in (
+            ("Stay close to me.", "Beware of the wolves.", True),
+            ("Go north now.", "now. north Go", False),
+            ("Go north.$BNow.", "Go north. Now.", False),
+            # A character reads their own name, so the shorter text is the better match.
+            ("Hello $N", "Hello", False),
+            ("Well met, $gbrother:sister;.", "Well met, brother.", False),
+        ):
+            with self.subTest(first=first, second=second):
+                kept, hidden = select_reachable([line("a", first), line("b", second)])
+                self.assertEqual([r.sound_id for r in kept], ["a", "b"] if reachable else ["a"])
+                self.assertEqual(len(hidden), 0 if reachable else 1)
+
+    def test_speakers_sharing_a_name_and_text_need_ids(self) -> None:
+        guards = [replace(GOSSIP, sound_id=f"g{i}", entity_id=i) for i in (1, 2)]
+        self.assertEqual(select_reachable(guards), (guards, []))
+        data = build_player_tables(guards)
+        self.assertEqual(data["GossipLookupByNPCID"][2], {"Good day, $N!": "g2"})
+        legacy = [replace(r, game_flavor="legacy_1_12_1") for r in guards]
+        self.assertEqual(select_reachable(legacy), (legacy[:1], legacy[1:]))
+        with self.assertRaises(ExportValidationError):
+            build_player_tables(legacy)
+
+    def test_line_breaks_separate_words_in_every_key(self) -> None:
+        text = "One$B$Btwo|nthree\nfour."
+        data = build_player_tables([
+            replace(GOSSIP, source_text=text), replace(ACCEPT, source_text=text),
+            replace(ACCEPT, quest_id=136, source_text="Other."),
+        ])
+        self.assertEqual(data["GossipLookupByNPCID"][7], {"One two three four.": "g1"})
+        self.assertIn(
+            "One two three four. One two three four.",
+            data["QuestIDLookup"]["accept"]["A message"]["Guide"],
+        )
 
     @unittest.skipUnless(LuaRuntime, "Install the dev extra for Lua 5.1 integration")
     def test_lua_registration_resolves_every_event_to_its_path_and_duration(self) -> None:

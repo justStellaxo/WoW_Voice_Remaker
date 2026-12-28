@@ -14,6 +14,7 @@ from wow_voice_remaker.export.player import (
     MODULE_FILE,
     PLAYER_METADATA,
     QUEST_EVENTS,
+    GossipMatcher,
     render_player_module,
 )
 
@@ -181,7 +182,7 @@ def validate_player_files(
                     or actor == "Item"
                     or sid not in _table(by_id.get(npc)).values()
                     or (
-                        name is not None
+                        spec.legacy_mode
                         and sid not in _table(by_name.get(name.replace('"', "'"))).values()
                     )
                 ):
@@ -197,6 +198,12 @@ def validate_player_files(
                 and (abs(duration * 1000 - info.duration_ms) > 1)
             ):
                 problem("Player duration differs from MP3", path, VAL_IMPLAUSIBLE_DURATION)
+    speakers = ["NPCID", "ObjectID"] + (["NPCName", "ObjectName"] if spec.legacy_mode else [])
+    for index in speakers:
+        for speaker, texts in _table(player.get(f"GossipLookupBy{index}")).items():
+            matcher = GossipMatcher()
+            if not all([matcher.add(str(text)) for text in _table(texts)]):
+                problem(f"The player cannot tell the gossip of {index} {speaker} apart")
     if sound_ids != set(durations) or set(probes) - paths:
         problem("Player sound IDs, measured durations and staged audio inventory disagree")
 

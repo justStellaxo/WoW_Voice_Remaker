@@ -250,8 +250,8 @@ if pyside6_available():
             )
             build_form.addRow("Completeness:", self.allow_partial_checkbox)
             self.module_clips_input = QSpinBox(self)
-            self.module_clips_input.setRange(0, 1_000_000)
-            self.module_clips_input.setSpecialValueText("One module")
+            self.module_clips_input.setRange(0, 5000)
+            self.module_clips_input.setSpecialValueText("Automatic")
             build_form.addRow("Recordings per Module:", self.module_clips_input)
             layout.addLayout(build_form)
 

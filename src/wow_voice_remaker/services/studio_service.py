@@ -82,7 +82,9 @@ from wow_voice_remaker.export import (
     package_export_zip,
     query_approved_export_records,
 )
+from wow_voice_remaker.export.bundle import write_bundle
 from wow_voice_remaker.export.manifest import approvals_still_current
+from wow_voice_remaker.export.player_probe import probe_player
 from wow_voice_remaker.export.split import (
     MANIFEST_PATH,
     load_manifest,
@@ -2155,6 +2157,32 @@ class StudioService:
                 (str(zip_path), build_id),
             )
         return zip_path
+
+    def check_export_with_player(
+        self, build_id: str, player_dir: Path | str
+    ) -> dict[str, Any]:
+        """Ask a local copy of the VoiceOver player for every line of a recorded build."""
+        build = self._require_export_build(build_id)
+        return probe_player(str(build["output_path"]), player_dir).to_dict()
+
+    def bundle_export(
+        self,
+        build_id: str,
+        player_dir: Path | str,
+        out_zip: Path | str,
+        *,
+        addons: Sequence[Path | str] = (),
+        max_package_bytes: int | None = None,
+        tools: FFmpegTools | None = None,
+    ) -> dict[str, Any]:
+        """Write the player and all modules of a recorded build into one local ZIP."""
+        build = self._require_export_build(build_id)
+        validator = StagingValidator(
+            max_package_bytes=max_package_bytes, recipe_registry=self.recipe_registry, tools=tools,
+        )
+        return write_bundle(
+            str(build["output_path"]), player_dir, out_zip, addons=addons, validator=validator,
+        )
 
     def install_export(
         self,

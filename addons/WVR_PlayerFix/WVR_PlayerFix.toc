@@ -1,0 +1,8 @@
+## Interface: 20506
+## Title: AI VoiceOver gossip fix for TBC Anniversary
+## Notes: Lets VoiceOver 1.4.5 read NPC gossip on clients without the old gossip functions.
+## Author: WOW Voice Remaker
+## Version: 1.0
+## RequiredDeps: AI_VoiceOver
+
+WVR_PlayerFix.lua

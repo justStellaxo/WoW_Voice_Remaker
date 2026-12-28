@@ -11,6 +11,9 @@ as a required dependency, enables on-demand loading and advertises data format
 [Vanilla pack](https://github.com/mrthinger/wow-voiceover/blob/5cf7627fc5ba99d7c2545cf0c9f323eaef31ef09/AI_VoiceOverData_Vanilla/AI_VoiceOverData_Vanilla.toc)
 at priority 100. Install one locale per module.
 
+[PLAYER_CONTRACT.md](PLAYER_CONTRACT.md) lists every field the player reads, the player
+each client needs, and how to check a build with a local copy of the player.
+
 The TOC loads the two generated data tables first. A fixed `Module.lua`
 then registers them and maps the player's filenames to the existing MP3
 paths and measured durations. Regenerate exports built before this loader
@@ -30,8 +33,9 @@ was added. Existing approved delivery audio can be reused.
   strings and names, which must be covered by the pack's rights review.
   Supply a speaker name for legacy clients.
 - A line without an addressable event, such as a scripted announcement,
-  counts as missing. Only explicitly partial builds may omit it. Colliding
-  event mappings fail the build to avoid silently choosing a voice.
+  counts as missing. Only explicitly partial builds may omit it. The same
+  applies to a recording that another one would hide, such as the second
+  speaker who ends a quest.
 
 ## Export inputs
 
@@ -68,7 +72,7 @@ AI_VoiceOverData_<Flavor>/
 
 ### Dividing a large pack
 
-A build is one module unless you set a limit:
+A build is one module up to 5000 recordings. Set a lower limit if you need one:
 
 ```text
 wow-voice-remaker export build --project <folder> --split-clips 5000
@@ -88,8 +92,8 @@ all modules in order of priority and name. Two rules follow from
 - A title that leads to a single quest ID ends the search, even if a later
   module has another quest of that title. Quests that share a title therefore
   stay in one module, as do all events of a quest.
-- Gossip is merged across modules. All gossip of a speaker stays together, and
-  two recordings for the same speaker name and text fail the build.
+- Gossip is merged across modules. All gossip of a speaker stays together. On
+  legacy clients, speakers of one name are the same speaker.
 
 Modules fill up in order of quest ID, followed by gossip in order of speaker.
 The same recordings and limits always give the same division. New lines can

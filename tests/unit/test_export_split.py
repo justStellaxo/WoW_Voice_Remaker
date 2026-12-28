@@ -11,6 +11,7 @@ from tests.unit.test_voiceover_player import ACCEPT, GOSSIP, PROGRESS
 from wow_voice_remaker.domain import ExportValidationError
 from wow_voice_remaker.export import list_export_adapters
 from wow_voice_remaker.export.split import (
+    MAX_MODULE_CLIPS,
     is_related_module,
     manifest_part,
     part_spec,
@@ -82,8 +83,16 @@ class ExportSplitTests(unittest.TestCase):
         clash = [
             replace(_gossip(i, 1), npc_name="Guide", source_text="Hello.") for i in (1, 2)
         ]
+        self.assertEqual(len(plan_modules(clash, max_clips=1)), 2)  # Told apart by ID.
+        clash = [replace(record, game_flavor="legacy_1_12_1") for record in clash]
         with self.assertRaises(ExportValidationError):
             plan_modules(clash, max_clips=1)
+
+    def test_a_large_pack_is_divided_without_a_limit(self) -> None:
+        records = [_quest(i, None) for i in range(1, MAX_MODULE_CLIPS + 2)]
+        for limit in (None, MAX_MODULE_CLIPS * 2):
+            sizes = [len(m) for m in plan_modules(records, max_clips=limit)]
+            self.assertEqual(sizes, [MAX_MODULE_CLIPS, 1])
 
     def test_parts_have_their_own_addon_names_and_globals(self) -> None:
         for spec in list_export_adapters():

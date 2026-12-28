@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -99,7 +100,7 @@ def package_export_zip(
 
     modules = module_dirs(staging_root)
     if modules == (staging_root,):
-        _write_zip(staging_root, out_zip)
+        write_addons_zip((staging_root,), out_zip)
         return out_zip
 
     out_dir = out_zip.with_suffix("") if out_zip.suffix.lower() == ".zip" else out_zip
@@ -114,24 +115,27 @@ def package_export_zip(
             error_codes=("VAL_BUILD_EXISTS",),
         )
     for module in modules:
-        _write_zip(module, out_dir / f"{module.name}.zip")
+        write_addons_zip((module,), out_dir / f"{module.name}.zip")
     return out_dir
 
 
-def _write_zip(module_dir: Path, out_zip: Path) -> None:
+def write_addons_zip(
+    folders: Sequence[Path], out_zip: Path, *, extra_files: Sequence[Path] = ()
+) -> None:
+    """Write addon folders, and files next to them, into one deterministic archive."""
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     tmp_zip = out_zip.parent / f".tmp-{uuid.uuid4().hex}-{out_zip.name}"
 
-    file_entries: list[tuple[str, Path]] = []
-    for path in module_dir.rglob("*"):
+    file_entries: list[tuple[str, Path]] = [(path.name, path) for path in extra_files]
+    for folder, path in ((f, path) for f in folders for path in f.rglob("*")):
         if path.is_symlink():
             raise ExportValidationError(
                 f"Refusing to package symlink inside staging tree: {path}",
                 error_codes=("VAL_PATH_ESCAPE",),
             )
         if path.is_file():
-            rel = path.relative_to(module_dir).as_posix()
-            file_entries.append((f"{module_dir.name}/{rel}", path))
+            rel = path.relative_to(folder).as_posix()
+            file_entries.append((f"{folder.name}/{rel}", path))
 
     file_entries.sort(key=lambda item: item[0])
 
@@ -307,4 +311,4 @@ def install_addon_module(
     return receipt
 
 
-__all__ = ["install_addon_module", "package_export_zip"]
+__all__ = ["install_addon_module", "package_export_zip", "write_addons_zip"]

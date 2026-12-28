@@ -33,7 +33,13 @@ from wow_voice_remaker.export.lua_writer import (
     render_sound_length_table_lua,
 )
 from wow_voice_remaker.export.manifest import build_export_manifest
-from wow_voice_remaker.export.player import MODULE_FILE, PLAYER_METADATA, render_player_module
+from wow_voice_remaker.export.player import (
+    MODULE_FILE,
+    PLAYER_METADATA,
+    PLAYER_VERSION,
+    render_player_module,
+    select_reachable,
+)
 from wow_voice_remaker.export.split import (
     MANIFEST_PATH,
     ModulePart,
@@ -141,7 +147,8 @@ def query_approved_export_records(
 ) -> tuple[list[ExportRecord], list[str], int, int]:
     """Pure-build DB query selecting ONLY approved revisions, approved voices, and approved audio.
 
-    NEVER invokes TTS or audio mastering. Returns:
+    NEVER invokes TTS or audio mastering. Recordings that the player could not tell apart
+    from an earlier one count as missing. Returns:
       `(records, missing_utterance_ids, excluded_dynamic_count, total_utterances)`.
     """
     utterances = db.fetchall(
@@ -374,7 +381,43 @@ def query_approved_export_records(
         )
 
     records.sort(key=lambda r: (r.lookup_category, r.lookup_key, r.sound_id))
+    records, hidden = select_reachable(records)
+    missing_utterance_ids.extend(record.utterance_id for record in hidden)
     return records, missing_utterance_ids, excluded_dynamic_count, len(utterances)
+
+
+def _player_limitations(
+    db: ProjectDatabase, project_id: str, records: Sequence[ExportRecord], missing: Sequence[str]
+) -> list[str]:
+    """Describe what a listener will notice about these recordings in the player."""
+    notes = []
+    progress = sum(record.content_type == ContentType.PROGRESS.value for record in records)
+    if progress:
+        notes.append(
+            f"VoiceOver {PLAYER_VERSION} does not play quest progress lines. "
+            f"This build has {progress}."
+        )
+    voiced = {r.speaker_key for r in records if r.lookup_category == "gossip"}
+    omitted = set(missing)
+    incomplete = {
+        str(row["speaker_key"])
+        for row in (
+            db.fetchall(
+                "SELECT id, speaker_key FROM effective_utterance "
+                "WHERE project_id = ? AND content_type = ?",
+                (project_id, ContentType.GOSSIP.value),
+            )
+            if omitted
+            else ()
+        )
+        if row["id"] in omitted
+    } & voiced
+    if incomplete:
+        notes.append(
+            f"{len(incomplete)} speaker(s) have recordings for only some of their gossip. The "
+            "player always picks the closest recorded text, so it can play the wrong line."
+        )
+    return notes
 
 
 def _render_modern_toc(spec: ExportAdapterSpec, locale: str) -> str:
@@ -452,7 +495,8 @@ class VoiceOverAdapterBase:
             raise ExportValidationError(
                 f"Export build {resolved_build_id!r} blocked: {len(missing_ids)} utterance(s) "
                 f"lack approved revisions, approved voices, or approved {spec.audio_format} "
-                f"delivery audio, or cannot map to a player event with {event_data} "
+                f"delivery audio, share a player event with another recording, "
+                f"or cannot map to a player event with {event_data} "
                 "(pass allow_partial=True for an explicitly partial build)",
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
@@ -463,6 +507,10 @@ class VoiceOverAdapterBase:
                 error_codes=("VAL_INCOMPLETE_BUILD",),
             )
 
+        known_limitations = [
+            *known_limitations,
+            *_player_limitations(db, project_id, records, missing_ids),
+        ]
         plan = plan_modules(
             records, max_clips=max_module_clips, max_audio_bytes=max_module_audio_bytes
         )
@@ -635,7 +683,7 @@ class ForeverVoiceOverAdapter(VoiceOverAdapterBase):
             "generated/manifest.json",
         ),
         playback_notes=(
-            "VoiceOver 1.4.5 does not load on this client without a compatibility layer. "
+            f"VoiceOver {PLAYER_VERSION} does not load on this client without changes. "
             "See docs/PLAYER_CONTRACT.md."
         ),
         legacy_mode=False,

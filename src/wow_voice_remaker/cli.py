@@ -908,6 +908,34 @@ def _cmd_export_package(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export_check_player(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        report = svc.check_export_with_player(args.build_id, args.player)
+    unplayed = ", ".join(f"{n} {event}" for event, n in report["unplayed_events"].items())
+    lines = [
+        f"VoiceOver {report['player_version']} plays {report['played']} of "
+        f"{report['checked']} line(s): {'PASSED' if report['passed'] else 'FAILED'}",
+        *([f"  Never requested by this player: {unplayed}"] if unplayed else []),
+        *(f"  {problem}" for problem in report["problems"][:20]),
+    ]
+    _emit(report, as_json=args.json, text="\n".join(lines))
+    return 0 if report["passed"] else 2
+
+
+def _cmd_export_bundle(args: argparse.Namespace) -> int:
+    with _open_studio_service(args.project) as svc:
+        result = svc.bundle_export(
+            args.build_id, args.player, args.out,
+            addons=args.addon, max_package_bytes=args.max_bytes,
+        )
+    text = (
+        f"Bundled {', '.join(result['addons'])} -> {result['zip_path']}\n"
+        f"  Bytes: {result['byte_size']} | SHA-256: {result['sha256']}"
+    )
+    _emit(result, as_json=args.json, text=text)
+    return 0
+
+
 def _cmd_export_install(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
         receipt = svc.install_export(
@@ -1476,7 +1504,7 @@ def build_parser() -> argparse.ArgumentParser:
     e_build.add_argument("--max-bytes", type=int, default=None)
     e_build.add_argument(
         "--split-clips", type=int, default=None,
-        help="Divide a larger pack into modules of at most this many recordings.",
+        help="Recordings per module, 5000 at most and by default.",
     )
     e_build.add_argument(
         "--split-audio-bytes", type=int, default=None,
@@ -1496,6 +1524,31 @@ def build_parser() -> argparse.ArgumentParser:
     e_pkg.add_argument("--out", type=Path, required=True)
     e_pkg.add_argument("--max-bytes", type=int, default=None)
     e_pkg.set_defaults(handler=_cmd_export_package)
+
+    e_chk = export_sub.add_parser(
+        "check-player", help="Ask a local copy of the VoiceOver player for every line of a build."
+    )
+    _add_project_and_json_args(e_chk)
+    e_chk.add_argument("--build-id", required=True)
+    e_chk.add_argument(
+        "--player", type=Path, required=True, help="AI_VoiceOver folder, or the AddOns folder."
+    )
+    e_chk.set_defaults(handler=_cmd_export_check_player)
+
+    e_bun = export_sub.add_parser(
+        "bundle", help="Put the player and all modules of a build into one local ZIP."
+    )
+    _add_project_and_json_args(e_bun)
+    e_bun.add_argument("--build-id", required=True)
+    e_bun.add_argument(
+        "--player", type=Path, required=True, help="AI_VoiceOver folder that you downloaded."
+    )
+    e_bun.add_argument("--out", type=Path, required=True)
+    e_bun.add_argument(
+        "--addon", type=Path, action="append", default=[], help="Further addon folder to include."
+    )
+    e_bun.add_argument("--max-bytes", type=int, default=None, help="Size limit of each module.")
+    e_bun.set_defaults(handler=_cmd_export_bundle)
 
     e_inst = export_sub.add_parser(
         "install", help="Backup-safe atomic installation into Interface/AddOns."
