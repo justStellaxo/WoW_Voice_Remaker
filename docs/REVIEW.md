@@ -785,3 +785,9 @@ partial file. Bundled speech workers hold read access until shutdown. Tests
 with invented files cover a bad digest on file two, cancellation between
 files, a failed receipt write, a successful replacement and overlapping
 readers and writers. The checks include an active recognition subprocess.
+
+An upstream switch from a single checkpoint to a new weight layout left the
+old weights and index in place. The update now retires obsolete runtime files
+only when their paths, sizes and hashes match the previous receipt for that
+model and revision. Locally edited and unrelated files stay in place. A
+failed publication restores the previous layout.

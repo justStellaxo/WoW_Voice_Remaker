@@ -204,6 +204,40 @@ class TestModelFiles(unittest.TestCase):
         self.assertEqual((folder / "model.safetensors").read_bytes(), self.payload)
         self.assertTrue(is_recipe_installed(self.recipe, self.models))
 
+    def test_refresh_retires_only_unmodified_files_from_previous_receipt(self) -> None:
+        self.tree.extend([
+            {**self.entry, "path": "model.safetensors.index.json"},
+            {**self.entry, "path": "generation_config.json"},
+            {**self.entry, "path": "README.md"},
+        ])
+        folder = self._provision().target_dir
+        old = folder / "model.safetensors"
+        index = folder / "model.safetensors.index.json"
+        note = folder / "README.md"
+        note.write_text("custom notes", "utf-8")
+        edited = folder / "generation_config.json"
+        edited.write_bytes(b"x" * len(self.payload))
+        local = folder / "my-settings.json"
+        local.write_text("{}", "utf-8")
+        self.tree = [{**self.entry, "path": "weights/model.bin"}]
+        with (
+            patch("wow_voice_remaker.cookbook.downloader._atomic_write_json",
+                  side_effect=OSError("test receipt failure")),
+            self.assertRaisesRegex(OSError, "test receipt failure"),
+        ):
+            self._provision()
+        self.assertEqual(old.read_bytes(), self.payload)
+        self.assertEqual(index.read_bytes(), self.payload)
+        self.assertFalse((folder / "weights/model.bin").exists())
+        self._provision()
+        self.assertFalse(old.exists())
+        self.assertFalse(index.exists())
+        self.assertEqual((folder / "weights/model.bin").read_bytes(), self.payload)
+        self.assertEqual(note.read_text("utf-8"), "custom notes")
+        self.assertEqual(edited.read_bytes(), b"x" * len(self.payload))
+        self.assertEqual(local.read_text("utf-8"), "{}")
+        self.assertTrue(is_recipe_installed(self.recipe, self.models))
+
     def test_wrong_size_without_remote_digest_keeps_previous_model(self) -> None:
         result = self._provision()
         original = self.payload

@@ -48,6 +48,7 @@ from wow_voice_remaker.domain import (
     SecurityError,
     sha256_bytes,
     sha256_file,
+    strict_json_object,
     utc_now_iso,
 )
 from wow_voice_remaker.recipes.registry import RecipeRegistry
@@ -230,6 +231,55 @@ def _atomic_write_json(target: Path, payload: Mapping[str, Any]) -> Path:
     return target
 
 
+def _superseded_runtime_files(
+    folder: Path,
+    records: Sequence[ProvisionedFileRecord],
+    receipt: Mapping[str, Any],
+) -> list[Path]:
+    """Identify unchanged, previously provisioned runtime inputs no longer supplied."""
+    manifest = model_file_path(folder, RECEIPT_NAME)
+    if not manifest.is_file():
+        return []
+    try:
+        previous = strict_json_object(manifest.read_text("utf-8"))
+    except (ValueError, RecursionError):
+        return []
+    identity = ("schema_version", "status", "recipe_id", "model_identifier", "revision")
+    if (
+        any(previous.get(key) != receipt[key] for key in identity)
+        or not isinstance(previous.get("files"), list)
+    ):
+        return []
+    current = {record.path.casefold(): record.path for record in records}
+    retired: set[Path] = set()
+    for item in previous["files"]:
+        if (
+            not isinstance(item, dict) or not isinstance(item.get("path"), str)
+            or type(item.get("size")) is not int
+        ):
+            continue
+        name = item["path"]
+        if (
+            name.casefold() == RECEIPT_NAME.casefold()
+            or not _is_allowed_model_file(name, allow_python_code=True)
+            or Path(name).suffix.lower() in {"", ".md", ".txt", ".wav", ".flac"}
+        ):
+            continue
+        replacement = current.get(name.casefold())
+        if name == replacement:
+            continue
+        candidate = model_file_path(folder, name)
+        if not candidate.is_file() or candidate.stat().st_size != item.get("size"):
+            continue
+        if replacement is not None:
+            new_path = model_file_path(folder, replacement)
+            if new_path.exists() and new_path.samefile(candidate):
+                continue
+        if sha256_file(candidate) == item.get("sha256"):
+            retired.add(candidate)
+    return sorted(retired)
+
+
 def _publish_download(
     folder: Path,
     staging: Path,
@@ -241,6 +291,10 @@ def _publish_download(
     installed: list[tuple[Path, Path | None]] = []
     preserve = False
     try:
+        for obsolete in _superseded_runtime_files(folder, records, receipt):
+            backup = backups / str(len(installed))
+            os.replace(obsolete, backup)
+            installed.append((obsolete, backup))
         for record in records:
             if record.skipped:
                 continue
