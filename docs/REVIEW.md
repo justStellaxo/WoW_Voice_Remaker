@@ -69,3 +69,16 @@ and limits bulk approval to current draft deliveries. Rechecking replaces
 automated results and preserves reviewer notes and manual overrides.
 Failed rechecks and rejections withdraw approval from the linked jobs.
 The GUI regression verifies a rejected clip needs an explicit new decision.
+
+## Project lifecycle
+
+The original studio and CLI could replace the project ID on repeated creation.
+Opening an unrelated folder created an empty database. A rename via `init-db`
+reset the voice provider, text policy and mastering settings.
+
+Eight lifecycle tests cover creation, recovery, invalid files, database failures,
+flavor-specific defaults and the CLI. Creation refuses to replace a project.
+Open or `init-db` recovers missing JSON from a single database record and
+stops for an ambiguous or conflicting ID. Failed opens close SQLite handles.
+Runtime project settings, cookbook state, logs and desktop dependencies are
+excluded from version control.

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import inspect
 import json
+import sqlite3
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from wow_voice_remaker.config import (
     build_project_config,
     find_repo_root,
     load_project_config,
+    parse_project_config,
     run_doctor,
     save_project_config,
 )
@@ -163,7 +165,7 @@ def _cmd_list_models(args: argparse.Namespace) -> int:
 
 def _cmd_init_project(args: argparse.Namespace) -> int:
     paths = ProjectPaths.from_root(args.dir)
-    paths.ensure_directories()
+    paths.require_new_workspace()
 
     project_name = args.name or paths.root.name or "wow-voice-project"
     config = build_project_config(
@@ -172,7 +174,7 @@ def _cmd_init_project(args: argparse.Namespace) -> int:
         locale=args.locale,
         dynamic_var_policy=args.dynamic_var_policy,
     )
-    config_path = save_project_config(paths, config)
+    config_path = save_project_config(paths, config, create_only=True)
 
     payload = {
         "project": config.to_dict(),
@@ -192,64 +194,28 @@ def _cmd_init_project(args: argparse.Namespace) -> int:
     return 0
 
 
-def _invoke_db_project_registration(
-    db: Any,
-    config: ProjectConfig,
-    paths: ProjectPaths,
-) -> None:
-    """Register project metadata on ProjectDatabase across compatible WP-1 method signatures."""
-    for method_name in ("ensure_project", "upsert_project", "create_project", "save_project"):
-        method = getattr(db, method_name, None)
-        if not callable(method):
-            continue
-        sig = inspect.signature(method)
-        params = list(sig.parameters.values())
-        if len(params) == 1:
-            method(config)
-            return
-        kwargs: dict[str, Any] = {}
-        param_names = {p.name for p in params}
-        if "config" in param_names:
-            kwargs["config"] = config
-        if "project" in param_names:
-            kwargs["project"] = config
-        if "root_path" in param_names:
-            kwargs["root_path"] = str(paths.root)
-        if "paths" in param_names:
-            kwargs["paths"] = paths
-        if "project_id" in param_names:
-            kwargs["project_id"] = config.project_id
-        if "name" in param_names:
-            kwargs["name"] = config.name
-        if "game_flavor" in param_names:
-            kwargs["game_flavor"] = config.game_flavor
-        if "locale" in param_names:
-            kwargs["locale"] = config.locale
-        if kwargs:
-            method(**kwargs)
-            return
-        method(config)
-        return
+def _db_project_config(
+    args: argparse.Namespace, paths: ProjectPaths, existing: ProjectConfig | None
+) -> ProjectConfig:
+    name = args.name or (existing.name if existing else paths.root.name or "wow-voice-project")
+    flavor = GameFlavor(
+        args.flavor or (existing.game_flavor if existing else GameFlavor.CLASSIC_ERA)
+    )
+    locale = args.locale or (existing.locale if existing else "enUS")
+    if existing is None:
+        return build_project_config(name=name, game_flavor=flavor, locale=locale)
+    if flavor == existing.game_flavor:
+        return parse_project_config(replace(existing, name=name, locale=locale).to_dict())
+    return build_project_config(
+        project_id=existing.project_id, name=name, game_flavor=flavor, locale=locale,
+        dynamic_var_policy=existing.dynamic_var_policy,
+        default_tts_provider=existing.default_tts_provider,
+    )
 
 
 def _cmd_init_db(args: argparse.Namespace) -> int:
     paths = ProjectPaths.from_root(args.project)
-    paths.ensure_directories()
-
-    if paths.config_path.is_file() and not any((args.name, args.flavor, args.locale)):
-        config = load_project_config(paths)
-    else:
-        existing = load_project_config(paths) if paths.config_path.is_file() else None
-        name = args.name or (existing.name if existing else paths.root.name or "wow-voice-project")
-        flavor = args.flavor or (existing.game_flavor if existing else GameFlavor.CLASSIC_ERA)
-        locale = args.locale or (existing.locale if existing else "enUS")
-        config = build_project_config(
-            name=name,
-            game_flavor=flavor,
-            locale=locale,
-            project_id=existing.project_id if existing else None,
-        )
-        save_project_config(paths, config)
+    supplied = load_project_config(paths) if paths.config_path.exists() else None
 
     try:
         db_module = importlib.import_module("wow_voice_remaker.database")
@@ -262,17 +228,25 @@ def _cmd_init_db(args: argparse.Namespace) -> int:
         )
         return 2
 
+    paths.ensure_directories()
     db = project_db_cls(paths.db_path)
     try:
-        if callable(getattr(db, "initialize", None)):
-            db.initialize()
-        elif callable(getattr(db, "migrate", None)):
+        if callable(getattr(db, "migrate", None)):
             db.migrate()
-        _invoke_db_project_registration(db, config, paths)
+            with db.transaction():
+                existing = db.resolve_workspace_config(supplied)
+                config = _db_project_config(args, paths, existing)
+                db.ensure_project(config, paths.root)
+                if supplied != config:
+                    save_project_config(paths, config, create_only=supplied is None)
+        else:
+            # Early database integrations expose the one-argument registration API.
+            db.initialize()
+            config = _db_project_config(args, paths, supplied)
+            db.ensure_project(config)
+            save_project_config(paths, config, create_only=supplied is None)
     finally:
-        close_fn = getattr(db, "close", None)
-        if callable(close_fn):
-            close_fn()
+        db.close()
 
     payload = {
         "project": config.to_dict(),
@@ -1133,7 +1107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         return int(handler(args))
-    except (RemakerError, ValueError) as exc:
+    except (RemakerError, ValueError, OSError, KeyError, sqlite3.Error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

@@ -20,6 +20,7 @@ from wow_voice_remaker.config import (
     cpu_worker_count,
     find_repo_root,
     load_project_config,
+    parse_project_config,
     run_doctor,
     save_project_config,
 )
@@ -148,9 +149,8 @@ class StudioService:
     ) -> StudioService:
         """Create workspace directories, write `project.json`, migrate SQLite, and open service."""
         paths = ProjectPaths.from_root(project_root)
-        paths.ensure_directories()
-
-        resolved_config = config
+        paths.require_new_workspace()
+        resolved_config = parse_project_config(config.to_dict()) if config is not None else None
         if resolved_config is None:
             resolved_config = build_project_config(
                 name=name or paths.root.name or "wow-voice-project",
@@ -161,12 +161,18 @@ class StudioService:
                 default_mastering_preset=default_mastering_preset,
             )
 
-        save_project_config(paths, resolved_config)
+        paths.ensure_directories()
         service = cls(paths.root, config=resolved_config, recipes_dir=recipes_dir)
-        service._db.connect()
-        service._db.migrate()
-        service._db.ensure_project(resolved_config, paths.root)
-        return service
+        try:
+            service._db.migrate()
+            with service._db.transaction():
+                service._db.resolve_workspace_config(resolved_config)
+                service._db.ensure_project(resolved_config, paths.root)
+                save_project_config(paths, resolved_config, create_only=True)
+            return service
+        except BaseException:
+            service.close()
+            raise
 
     @classmethod
     def open(
@@ -179,44 +185,31 @@ class StudioService:
         paths = ProjectPaths.from_root(project_root)
         if not paths.root.is_dir():
             raise ConfigError(f"Project workspace directory not found: {paths.root}")
-        paths.ensure_directories()
-
         service = cls(paths.root, recipes_dir=recipes_dir)
-        service._db.connect()
-        service._db.migrate()
+        try:
+            service._load_workspace()
+            return service
+        except BaseException:
+            service.close()
+            raise
 
-        if paths.config_path.is_file():
-            cfg = load_project_config(paths)
-            service._db.ensure_project(cfg, paths.root)
-            service._config = cfg
-        else:
-            row = service._db.get_project()
-            if row is None:
-                raise ConfigError(
-                    f"Workspace at {paths.root} has neither project.json nor a project DB record"
-                )
-            settings = json.loads(str(row["settings_json"])) if row["settings_json"] else {}
-            cfg = ProjectConfig(
-                project_id=str(row["id"]),
-                name=str(row["name"]),
-                game_flavor=GameFlavor(str(row["game_flavor"])),
-                build_family=str(row["build_family"]),
-                expansion=str(row["expansion"]),
-                locale=str(row["locale"]),
-                dynamic_var_policy=DynamicVarPolicy(
-                    settings.get("dynamic_var_policy", DynamicVarPolicy.STRICT_NEUTRAL.value)
-                ),
-                default_tts_provider=str(
-                    settings.get("default_tts_provider", "synthetic-tts-local")
-                ),
-                default_mastering_preset=str(
-                    settings.get("default_mastering_preset", "classic_voiceover_mp3_64k")
-                ),
-            )
-            save_project_config(paths, cfg)
-            service._config = cfg
-
-        return service
+    def _load_workspace(self) -> None:
+        paths = self._paths
+        supplied = load_project_config(paths) if paths.config_path.exists() else None
+        if supplied is None and not paths.db_path.is_file():
+            raise ConfigError(f"No project.json or project database at {paths.root}")
+        if supplied is None and "project" not in self._db.list_tables():
+            raise ConfigError("Database has no project record to recover")
+        self._db.migrate()
+        with self._db.transaction():
+            cfg = self._db.resolve_workspace_config(supplied)
+            if cfg is None:
+                raise ConfigError("Project configuration and database record are missing")
+            paths.ensure_directories()
+            self._db.ensure_project(cfg, paths.root)
+            if supplied is None:
+                save_project_config(paths, cfg, create_only=True)
+        self._config = cfg
 
     def close(self) -> None:
         """Close the underlying SQLite database connection."""
@@ -234,20 +227,11 @@ class StudioService:
         if self._closed:
             raise RemakerError("StudioService has been closed")
         if self._config is None:
-            if self._paths.config_path.is_file():
-                self._config = load_project_config(self._paths)
-            else:
-                row = self._db.get_project()
-                if row is None:
-                    raise ConfigError(
-                        f"Project at {self._paths.root} is not initialized; call init_project()"
-                    )
-                self._config = build_project_config(
-                    name=str(row["name"]),
-                    game_flavor=str(row["game_flavor"]),
-                    locale=str(row["locale"]),
-                    project_id=str(row["id"]),
-                )
+            try:
+                self._load_workspace()
+            except BaseException:
+                self._db.close()
+                raise
 
     @property
     def paths(self) -> ProjectPaths:

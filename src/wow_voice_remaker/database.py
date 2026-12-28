@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from wow_voice_remaker.config import parse_project_config
 from wow_voice_remaker.domain import (
+    ConfigError,
     IncompatibleSchemaError,
     ProjectConfig,
     SchemaError,
@@ -51,10 +54,14 @@ class ProjectDatabase:
             target = ":memory:"
 
         conn = sqlite3.connect(target, timeout=5.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 5000;")
+        except BaseException:
+            conn.close()
+            raise
         self._conn = conn
         self._tx_depth = 0
         self._savepoint_seq = 0
@@ -200,6 +207,31 @@ class ProjectDatabase:
             current_version = migration.version
 
         return applied_now
+
+    def resolve_workspace_config(self, config: ProjectConfig | None) -> ProjectConfig | None:
+        """Match a workspace identity or recover one unambiguous project from SQLite."""
+        if config is not None:
+            if self.get_project(config.project_id) is None and self.get_project() is not None:
+                raise ConfigError("project.json does not match the project database")
+            return config
+
+        rows = self.fetchall("SELECT * FROM project LIMIT 2")
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise ConfigError("Multiple projects found. Restore project.json to select one.")
+        row = rows[0]
+        try:
+            settings = json.loads(row["settings_json"] or "{}")
+        except (ValueError, TypeError) as exc:
+            raise ConfigError("Invalid project settings in SQLite") from exc
+        if not isinstance(settings, dict):
+            raise ConfigError("Project settings in SQLite must be an object")
+        return parse_project_config({
+            **settings, "project_id": row["id"], "name": row["name"],
+            "game_flavor": row["game_flavor"], "build_family": row["build_family"],
+            "expansion": row["expansion"], "locale": row["locale"],
+        })
 
     def ensure_project(self, config: ProjectConfig, root_path: Path) -> str:
         """Insert or update the project metadata record and return its project ID."""

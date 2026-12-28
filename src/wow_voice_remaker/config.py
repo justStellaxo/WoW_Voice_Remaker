@@ -13,7 +13,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from wow_voice_remaker.domain import (
@@ -95,6 +95,11 @@ class ProjectPaths:
     def config_path(self) -> Path:
         return self.root / "project.json"
 
+    def require_new_workspace(self) -> None:
+        """Creating a project must never hide an existing identity or its database."""
+        if any(p.exists() or p.is_symlink() for p in (self.config_path, self.db_path)):
+            raise ConfigError(f"Project already exists at {self.root}. Open it or use init-db.")
+
     def ensure_directories(self) -> None:
         """Create all workspace directories idempotently."""
         for directory in (
@@ -160,12 +165,14 @@ def build_project_config(
     default_mastering_preset: str | None = None,
 ) -> ProjectConfig:
     """Create a validated ProjectConfig with flavor-appropriate defaults."""
-    clean_name = name.strip()
-    if not clean_name:
-        raise ConfigError("Project name must be non-empty")
-    clean_locale = locale.strip()
-    if not clean_locale:
-        raise ConfigError("Project locale must be non-empty")
+    for field, value in (
+        ("name", name), ("locale", locale), ("default_tts_provider", default_tts_provider),
+        ("project_id", project_id), ("default_mastering_preset", default_mastering_preset),
+    ):
+        if value is None and field in ("project_id", "default_mastering_preset"):
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"Project {field} must be a non-empty string")
 
     try:
         flavor = game_flavor if isinstance(game_flavor, GameFlavor) else GameFlavor(game_flavor)
@@ -194,62 +201,76 @@ def build_project_config(
     pid = project_id.strip() if project_id else f"proj-{uuid.uuid4().hex[:12]}"
     return ProjectConfig(
         project_id=pid,
-        name=clean_name,
+        name=name.strip(),
         game_flavor=flavor,
         build_family=build_family,
         expansion=expansion,
-        locale=clean_locale,
+        locale=locale.strip(),
         dynamic_var_policy=policy,
-        default_tts_provider=default_tts_provider,
-        default_mastering_preset=preset,
+        default_tts_provider=default_tts_provider.strip(),
+        default_mastering_preset=preset.strip(),
     )
 
 
-def save_project_config(paths: ProjectPaths, config: ProjectConfig) -> Path:
-    """Atomically write `project.json` inside the project root."""
+def parse_project_config(raw: object) -> ProjectConfig:
+    """Load project settings with the same per-client defaults as new projects."""
+    if not isinstance(raw, dict):
+        raise ConfigError("Project configuration must be a JSON object")
+    if not isinstance(raw.get("project_id"), str):
+        raise ConfigError("A project_id is required to open an existing workspace")
+    config = build_project_config(
+        project_id=raw["project_id"],
+        name=raw.get("name", ""),
+        game_flavor=raw.get("game_flavor", GameFlavor.CLASSIC_ERA.value),
+        locale=raw.get("locale", "enUS"),
+        dynamic_var_policy=raw.get("dynamic_var_policy", DynamicVarPolicy.STRICT_NEUTRAL.value),
+        default_tts_provider=raw.get("default_tts_provider", "synthetic-tts-local"),
+        default_mastering_preset=raw.get("default_mastering_preset"),
+    )
+    family = raw.get("build_family", config.build_family)
+    expansion = raw.get("expansion", config.expansion)
+    if not all(isinstance(s, str) and s.strip() for s in (family, expansion)):
+        raise ConfigError("Project build_family and expansion must be non-empty strings")
+    return replace(config, build_family=family.strip(), expansion=expansion.strip())
+
+
+def save_project_config(
+    paths: ProjectPaths, config: ProjectConfig, *, create_only: bool = False
+) -> Path:
+    """Atomically write project.json, optionally refusing concurrent replacement."""
     paths.ensure_directories()
     target = paths.config_path
     tmp_path = target.with_name(f".project.{uuid.uuid4().hex}.tmp")
     content = json.dumps(config.to_dict(), indent=2, ensure_ascii=False) + "\n"
     try:
         tmp_path.write_text(content, encoding="utf-8")
-        os.replace(tmp_path, target)
+        if create_only:
+            # Linking publishes the complete file exclusively. Some removable
+            # volumes only support exclusive file creation.
+            try:
+                os.link(tmp_path, target)
+            except FileExistsError:
+                raise
+            except OSError:
+                with target.open("x", encoding="utf-8") as file:
+                    file.write(content)
+        else:
+            os.replace(tmp_path, target)
     except OSError as exc:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
         raise ConfigError(f"Failed to write project config at {target}: {exc}") from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
     return target
 
 
 def load_project_config(paths: ProjectPaths) -> ProjectConfig:
-    """Load and validate `project.json` from a project workspace."""
+    """Load and validate project.json from an existing workspace."""
     target = paths.config_path
     if not target.is_file():
         raise ConfigError(f"Project configuration file not found: {target}")
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ConfigError(f"Failed to read project config at {target}: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise ConfigError(f"Project config at {target} must be a JSON object")
-
-    try:
-        return ProjectConfig(
-            project_id=str(raw["project_id"]).strip(),
-            name=str(raw["name"]).strip(),
-            game_flavor=GameFlavor(raw.get("game_flavor", GameFlavor.CLASSIC_ERA.value)),
-            build_family=str(raw.get("build_family", "classic")).strip(),
-            expansion=str(raw.get("expansion", "vanilla")).strip(),
-            locale=str(raw.get("locale", "enUS")).strip(),
-            dynamic_var_policy=DynamicVarPolicy(
-                raw.get("dynamic_var_policy", DynamicVarPolicy.STRICT_NEUTRAL.value)
-            ),
-            default_tts_provider=str(raw.get("default_tts_provider", "synthetic-tts-local")),
-            default_mastering_preset=str(
-                raw.get("default_mastering_preset", "classic_voiceover_mp3_64k")
-            ),
-        )
-    except (KeyError, ValueError, TypeError) as exc:
+        return parse_project_config(json.loads(target.read_text(encoding="utf-8")))
+    except (OSError, ValueError, ConfigError) as exc:
         raise ConfigError(f"Invalid project config at {target}: {exc}") from exc
 
 
