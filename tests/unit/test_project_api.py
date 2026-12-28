@@ -158,6 +158,7 @@ class TestProjectAPI(unittest.TestCase):
             ("audio/master", {"job_ids": None, "force_remaster": True}),
             ("qc/run", {"artifact_ids": None}),
             ("qc/run", {"watchlist": "bridge"}),
+            ("qc/run", {"use_local_asr": "false"}),
             ("queue/build", {"max_attempts": True}),
             ("queue/build", {"generation_params": []}),
             ("queue/run", {"batch_size": 1.5}),

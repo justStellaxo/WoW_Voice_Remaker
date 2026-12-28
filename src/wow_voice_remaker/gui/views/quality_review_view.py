@@ -95,6 +95,7 @@ class QualityReviewPresenter:
         self,
         *,
         asr_provider: ASRProvider | None = None,
+        use_local_asr: bool = False,
         watchlist: Sequence[str] = (),
         artifact_ids: Sequence[str] | None = None,
         include_already_checked: bool = False,
@@ -105,6 +106,7 @@ class QualityReviewPresenter:
         self.last_error = None
         report = svc.run_qc(
             asr_provider=asr_provider,
+            use_local_asr=use_local_asr,
             watchlist=watchlist,
             artifact_ids=artifact_ids,
             include_already_checked=include_already_checked,
@@ -235,6 +237,13 @@ if pyside6_available():
             top_row.addWidget(self.filter_combo)
             layout.addLayout(top_row)
 
+            checks_row = QHBoxLayout()
+            self.use_local_asr = QCheckBox("Transcribe with local Faster-Whisper (GPU)", self)
+            self.recheck = QCheckBox("Recheck existing results", self)
+            checks_row.addWidget(self.use_local_asr)
+            checks_row.addWidget(self.recheck)
+            layout.addLayout(checks_row)
+
             self.status_label = QLabel("Ready.", self)
             layout.addWidget(self.status_label)
 
@@ -287,8 +296,12 @@ if pyside6_available():
             selected_row = -1
             for idx, art in enumerate(self.presenter.artifacts):
                 aid = str(art.get("id"))
+                summary = art.get("qc_summary") or {}
+                mode = summary.get(
+                    "asr_mode", "legacy" if summary.get("wer") is not None else "none"
+                )
                 self.artifacts_list.addItem(
-                    f"{aid} | qc={art.get('qc_status')} | "
+                    f"{aid} | qc={art.get('qc_status')} | ASR={mode} | "
                     f"approval={art.get('approval_status')} | {art.get('duration_ms')} ms"
                 )
                 if aid == self.presenter.selected_artifact_id:
@@ -304,6 +317,16 @@ if pyside6_available():
                 f"passed={bool(chk.get('passed'))} measured={chk.get('measured_value')}"
                 for chk in self.presenter.selected_checks
             ]
+            for art in self.presenter.artifacts:
+                if art.get("id") != self.presenter.selected_artifact_id:
+                    continue
+                summary = art.get("qc_summary") or {}
+                if summary.get("wer") is not None:
+                    lines[:0] = [
+                        f"WER {summary['wer']:.1%} | {summary.get('asr_model_id') or 'Unknown'}",
+                        summary.get("transcript") or "Empty transcript",
+                    ]
+                break
             self.checks_view.setPlainText("\n".join(lines) if lines else "No QC checks recorded.")
 
         def _on_filter_changed(self, _text: str) -> None:
@@ -336,7 +359,12 @@ if pyside6_available():
 
         def _on_run_qc_clicked(self, _checked: bool = False) -> None:
             try:
-                res = self.presenter.run_qc()
+                use_asr, recheck = self.use_local_asr.isChecked(), self.recheck.isChecked()
+                self.use_local_asr.setChecked(False)
+                self.recheck.setChecked(False)
+                res = self.presenter.run_qc(
+                    use_local_asr=use_asr, include_already_checked=recheck
+                )
             except Exception as exc:
                 self.presenter.last_error = str(exc)
                 self.status_label.setText(f"QC failed: {exc}")

@@ -179,6 +179,8 @@ test("a workspace switch clears the old selection, consents and late responses",
   get("open-project-root").value = "first";
   await click("btn-open-project");
   get("use-local-glimmer").checked = true;
+  get("use-local-asr").checked = true;
+  get("recheck-qc").checked = true;
   get("allow-partial-export").checked = true;
   get("corpus-source-path").value = "first.csv";
   get("export-addons-dir").value = "game-one";
@@ -192,6 +194,8 @@ test("a workspace switch clears the old selection, consents and late responses",
   resume({ exports: [{ id: "late" }] });
   await idle();
   assert.equal(get("use-local-glimmer").checked, false);
+  assert.equal(get("use-local-asr").checked, false);
+  assert.equal(get("recheck-qc").checked, false);
   assert.equal(get("allow-partial-export").checked, false);
   assert.equal(get("corpus-source-path").value, "");
   assert.equal(get("export-addons-dir").value, "");
@@ -264,4 +268,29 @@ test("Approve Passing requires an explicit choice to include warnings", async (t
   await click("btn-approve-qc");
   assert.equal(approvals()[1].body.allow_warning, true);
   assert.equal(get("allow-warning-qc").checked, false);
+});
+
+test("local recognition is opt-in and transcript text cannot create markup", async (t) => {
+  const { get, click, calls } = await render(t, fakeApi((req) => {
+    if (req.endpoint === "/api/qc/run") return { result: { evaluated: 1, passed: 1 } };
+    if (req.endpoint === "/api/qc/results") return { results: [{
+      id: "fixture", format: "mp3", qc_status: "passed", approval_status: "draft",
+      qc_summary: {
+        asr_mode: "transcription", asr_model_id: "fixture", wer: 0.02,
+        transcript: "Meet <img src='fixture'> later",
+      },
+    }] };
+  }));
+  await click("btn-run-qc");
+  get("use-local-asr").checked = true;
+  get("recheck-qc").checked = true;
+  await click("btn-run-qc");
+  assert.equal(get("use-local-asr").checked, false);
+  assert.equal(get("recheck-qc").checked, false);
+  const qc = calls.filter((c) => c.endpoint === "/api/qc/run");
+  assert.deepEqual(qc.map((c) => c.body.use_local_asr), [false, true]);
+  assert.deepEqual(qc.map((c) => c.body.include_already_checked), [false, true]);
+  assert.match(get("qc-tbody").textContent, /Transcribed · 2.0% WER/);
+  assert.match(get("qc-tbody").textContent, /Meet <img/);
+  assert.equal(get("qc-tbody").querySelector("img"), null);
 });

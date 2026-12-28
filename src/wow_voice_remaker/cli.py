@@ -535,6 +535,7 @@ def _cmd_qc_run(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
         result = svc.run_qc(
             asr_provider=asr_provider,
+            use_local_asr=args.asr_provider == "faster-whisper",
             include_already_checked=args.recheck,
             max_workers=args.workers,
         )
@@ -1019,7 +1020,10 @@ def build_parser() -> argparse.ArgumentParser:
     qc_run = qc_sub.add_parser("run", help="Run Signal + optional ASR QC on delivery artifacts.")
     _add_project_and_json_args(qc_run)
     _add_workers_arg(qc_run)
-    qc_run.add_argument("--asr-provider", choices=("mock", "none"), default="none")
+    qc_run.add_argument(
+        "--asr-provider", choices=("none", "mock", "faster-whisper"), default="none",
+        help="Signal only (default), simulate recognition, or use installed local Faster-Whisper.",
+    )
     qc_run.add_argument("--recheck", action="store_true")
     qc_run.set_defaults(handler=_cmd_qc_run)
 

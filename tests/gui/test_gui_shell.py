@@ -1058,6 +1058,15 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
             window = MainWindow(service=svc)
             try:
                 view = window.quality_review_view
+                with patch.object(svc, "run_qc", return_value={}) as run:
+                    for enabled in (False, True):
+                        view.use_local_asr.setChecked(enabled)
+                        view.recheck.setChecked(enabled)
+                        view.run_qc_button.click()
+                        self.assertEqual(run.call_args.kwargs["use_local_asr"], enabled)
+                        self.assertEqual(run.call_args.kwargs["include_already_checked"], enabled)
+                        self.assertFalse(view.use_local_asr.isChecked())
+                        self.assertFalse(view.recheck.isChecked())
                 with patch.object(svc, "approve_passing_artifacts", return_value={}) as approve:
                     for allow in (False, True):
                         view.allow_warnings.setChecked(allow)

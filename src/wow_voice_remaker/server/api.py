@@ -826,6 +826,8 @@ class StudioAPIServer:
         if method == "POST" and path == "/api/qc/run":
             result = self._with_service(
                 lambda svc: svc.run_qc(
+                    use_local_asr=_boolean(body, "use_local_asr"),
+                    models_root=self._models_root,
                     watchlist=_strings(body, "watchlist") or (),
                     artifact_ids=_strings(body, "artifact_ids"),
                     include_already_checked=_boolean(body, "include_already_checked"),

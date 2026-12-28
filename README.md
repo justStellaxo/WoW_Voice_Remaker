@@ -245,6 +245,25 @@ Projects with old real-model jobs labeled `synthetic-v1` need a queue rebuild.
 Explicit `--provider synthetic-worker` and `--provider synthetic-inproc` runs
 only process matching synthetic jobs.
 
+### Local transcription
+
+The default quality check runs FFmpeg on the CPU. To add independent ASR on
+a CUDA workstation, install the studio wheel and `faster-whisper` in the
+`asr-whisper` worker environment. Install the
+[complete checkpoint](docs/MODELS.md#offline-transcription-files) in the model
+catalog after reviewing its license. Select **Local Faster-Whisper** for one
+quality review or run
+
+```bash
+wow-voice-remaker qc run --project ./projects/demo --asr-provider faster-whisper --workers 8
+```
+
+The CPU workers check audio in parallel. One local recognizer processes valid
+recordings in order. This includes clips previously checked only for signal
+quality or with `--asr-provider mock`. Add `--recheck` to replace previous
+transcripts. A signal-only run preserves prior pronunciation and transcription
+failures. Simulated transcripts are labeled in the review screen.
+
 ## Repository map
 
 ```text

@@ -143,7 +143,9 @@
       state.scriptRows.clear();
       closeScriptEditor();
       state.draftIds = [];
-      for (const id of ["use-local-glimmer", "allow-partial-export", "allow-warning-qc"]) {
+      for (const id of [
+        "use-local-glimmer", "allow-partial-export", "allow-warning-qc", "use-local-asr", "recheck-qc"
+      ]) {
         $(id).checked = false;
       }
       for (const id of ["export-build-id", "export-addons-dir", "corpus-source-path"]) {
@@ -808,7 +810,7 @@
       const tbody = $("qc-tbody");
       const rows = res.results || [];
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="muted">No delivery artifacts mastered yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">No delivery artifacts mastered yet.</td></tr>';
         return;
       }
       tbody.innerHTML = rows
@@ -819,6 +821,7 @@
             <td>${escapeHtml(a.format)}</td>
             <td>${escapeHtml(a.duration_ms ?? "—")}</td>
             <td><span class="pill ${a.qc_status === "passed" ? "pill-green" : a.qc_status === "failed" ? "pill-red" : "pill-amber"}">${escapeHtml(a.qc_status)}</span></td>
+            <td>${a.qc_status === "pending" ? "Pending" : renderTranscript(a.qc_summary)}</td>
             <td><span class="pill pill-blue">${escapeHtml(a.approval_status)}</span></td>
           </tr>
         `
@@ -827,6 +830,15 @@
     } catch (err) {
       showToast(`Load QC failed: ${err.message}`, "error");
     }
+  }
+
+  function renderTranscript(summary) {
+    if (summary?.wer == null) return "Signal only";
+    const mode = summary.asr_mode === "transcription" ? "Transcribed"
+      : summary.asr_mode === "simulated" ? "Simulated" : "Unverified";
+    return `<details><summary>${mode} · ${(summary.wer * 100).toFixed(1)}% WER</summary>
+      <p>${escapeHtml(summary.transcript || "Empty transcript")}</p>
+      <small>${escapeHtml(summary.asr_model_id || "")}</small></details>`;
   }
 
   async function refreshExports() {
@@ -1056,12 +1068,22 @@
       }
     });
     $("btn-run-qc").addEventListener("click", async () => {
+      const options = {
+        ...cpuWorkerOptions(),
+        use_local_asr: $("use-local-asr").checked,
+        include_already_checked: $("recheck-qc").checked,
+      };
+      $("use-local-asr").checked = false;
+      $("recheck-qc").checked = false;
+      $("btn-run-qc").disabled = true;
       try {
-        const res = await apiPost("/api/qc/run", cpuWorkerOptions());
+        const res = await apiPost("/api/qc/run", options);
         showToast(`QC evaluated ${res.result.evaluated} artifacts (${res.result.passed} passed).`, "success");
         refreshQcResults();
       } catch (err) {
         showToast(`QC failed: ${err.message}`, "error");
+      } finally {
+        $("btn-run-qc").disabled = false;
       }
     });
     $("btn-approve-qc").addEventListener("click", async () => {

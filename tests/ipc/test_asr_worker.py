@@ -8,10 +8,13 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from tests.helpers import temp_dir
+from tests.helpers import run_cli_capture, temp_dir
 from wow_voice_remaker.cookbook.model_files import RECEIPT_NAME, WHISPER_FILES
 from wow_voice_remaker.domain import ConfigError, InsufficientVramError, WorkerError, sha256_file
 from wow_voice_remaker.recipes.registry import RecipeRegistry
+from wow_voice_remaker.security.secrets import MemorySecretStore
+from wow_voice_remaker.server.api import StudioAPIServer
+from wow_voice_remaker.services import StudioService
 from wow_voice_remaker.workers import MockGpuProbe
 from wow_voice_remaker.workers.local_models import ASR_WORKER, LocalWorkerSpec, local_asr_session
 
@@ -141,3 +144,52 @@ class TestASRWorker(unittest.TestCase):
                     self.assertRaisesRegex(WorkerError, "E_MALFORMED_FRAME"),
                 ):
                     provider.transcribe(self.audio, "enUS")
+
+    def test_opt_in_via_cli_and_api_uses_actual_delivery_files(self) -> None:
+        project = self.tmp / "project"
+        svc = self.enterContext(StudioService.init_project(project))
+        csv = self.tmp / "input.csv"
+        csv.write_text(
+            "source,quest,text,id,name\naccept,1,Hello.,2,Guard\n"
+            "complete,1,Safe travels.,2,Guard\n", encoding="utf-8"
+        )
+        svc.apply_corpus("voiceover_csv", csv)
+        svc.prepare_text(auto_approve_deterministic=True, reviewed_by="tester")
+        svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+        svc.assign_voices()
+        svc.build_render_queue()
+        self.assertEqual(svc.run_render_queue().succeeded, 2)
+        self.assertEqual(svc.master_succeeded_jobs(max_workers=2)["mastered_count"], 2)
+        self.assertEqual(svc.run_qc(max_workers=2)["evaluated"], 2)
+        self.assertEqual(svc.run_qc(use_local_asr=True, artifact_ids=[])["evaluated"], 0)
+        self.probe.assert_not_called()
+        args = ["qc", "run", "--project", str(project), "--workers", "2",
+                "--asr-provider", "faster-whisper", "--json"]
+        code, output, error = run_cli_capture(args)
+        self.assertEqual(code, 0, error)
+        result = json.loads(output)
+        self.assertEqual((result["evaluated"], result["failed"]), (2, 1))
+        self.assertEqual(self.events.read_text("utf-8").splitlines(),
+                         ["load", "transcribe en", "transcribe en"])
+        self.assertTrue(all(
+            row["qc_summary"]["asr_model_id"] == self.recipe.model_identifier
+            for row in svc.list_qc_results()
+        ))
+
+        server = StudioAPIServer(models_root=self.tmp / "models", secret_store=MemorySecretStore())
+        self.addCleanup(server.shutdown)
+        server._dispatch("POST", "/api/project/open", {"project_root": str(project)})
+        with patch.dict(os.environ, {"WOW_VR_MODELS_DIR": str(self.tmp / "unused")}):
+            _, result = server._dispatch("POST", "/api/qc/run", {"use_local_asr": True})
+            self.assertEqual(result["result"]["evaluated"], 0)
+            opts = {"use_local_asr": True, "include_already_checked": True, "max_workers": 2}
+            _, result = server._dispatch("POST", "/api/qc/run", opts)
+            self.assertEqual(result["result"]["failed"], 1)
+        self.assertEqual(self.probe.call_count, 2)
+        row = svc.list_qc_results()[0]
+        svc.artifact_store.resolve_path(row["rel_path"]).write_bytes(b"changed")
+        checked = svc.run_qc(
+            use_local_asr=True, include_already_checked=True, artifact_ids=[row["id"]]
+        )
+        self.assertIn("QC_HASH_MISMATCH", checked["reports"][0]["failed_codes"])
+        self.assertEqual(self.probe.call_count, 2)

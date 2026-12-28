@@ -11,7 +11,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
-from threading import Lock
 from typing import Any
 
 from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools, MasteringResult
@@ -93,8 +92,9 @@ from wow_voice_remaker.qc.signal_qc import (
     QC_DECODE_FAILED,
     QC_HASH_MISMATCH,
     SignalQCAnalyzer,
+    SignalQCReport,
 )
-from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, recognition_mode
+from wow_voice_remaker.qc.text_qc import TextQCAnalyzer, TextQCReport, recognition_mode
 from wow_voice_remaker.queue.cache_key import revision_cache_key
 from wow_voice_remaker.queue.manager import (
     QueueBuildReport,
@@ -112,7 +112,7 @@ from wow_voice_remaker.voices.assignment import AssignmentResolution, Assignment
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
-from wow_voice_remaker.workers.local_models import local_tts_session, worker_spec
+from wow_voice_remaker.workers.local_models import local_asr_session, local_tts_session, worker_spec
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
 
 
@@ -1571,6 +1571,8 @@ class StudioService:
         self,
         *,
         asr_provider: ASRProvider | None = None,
+        use_local_asr: bool = False,
+        models_root: Path | None = None,
         watchlist: Sequence[str] = (),
         artifact_ids: Sequence[str] | None = None,
         include_already_checked: bool = False,
@@ -1578,10 +1580,15 @@ class StudioService:
         tools: FFmpegTools | None = None,
     ) -> dict[str, Any]:
         """Run automated Signal QC (and optional ASR/Text QC) on delivery artifacts."""
+        if type(use_local_asr) is not bool:
+            raise ValueError("use_local_asr must be a boolean")
+        if use_local_asr and asr_provider is not None:
+            raise ValueError("Select exactly one ASR provider")
+        want_asr = use_local_asr or asr_provider is not None
         workers = cpu_worker_count(max_workers)
         resolved_tools = tools or FFmpegTools.resolve()
         status_filter = "" if include_already_checked else "AND a.qc_status = 'pending'"
-        if not include_already_checked and asr_provider is not None:
+        if not include_already_checked and want_asr:
             summary = "(CASE WHEN json_valid(a.qc_summary_json) THEN a.qc_summary_json END)"
             if recognition_mode(asr_provider) == "simulated":
                 # Legacy records already have a WER even though they lack a mode.
@@ -1634,48 +1641,45 @@ class StudioService:
             }
 
         signal_analyzer = SignalQCAnalyzer(tools=resolved_tools)
-        text_analyzer = (
-            TextQCAnalyzer(asr_provider=asr_provider, watchlist=watchlist)
-            if asr_provider is not None
-            else None
-        )
-
-        # Snapshot one pronunciation table per locale on the SQLite thread.
-        pipeline = QCPipeline(self.db, signal_analyzer, text_analyzer)
+        pipeline = QCPipeline(self.db, signal_analyzer)
         locale_watchlists = {
             loc: pipeline.project_watchlist(self.project_id, loc)
             for loc in {item[3] for item in targets}
-            if text_analyzer is not None
+            if want_asr
         }
 
-        asr_lock = Lock()
-
-        def _analyze_one(item: tuple[str, Path, str, str, str]) -> tuple[str, Any, Any]:
-            aid, audio_path, spoken_text, loc, digest = item
-            sig_rep = signal_analyzer.analyze(
+        def analyze_signal(item: tuple[str, Path, str, str, str]) -> SignalQCReport:
+            _, audio_path, spoken_text, _, digest = item
+            return signal_analyzer.analyze(
                 audio_path, spoken_text=spoken_text, is_mastered=True, expected_sha256=digest
             )
-            txt_rep = None
-            if text_analyzer is not None and not (
-                {QC_DECODE_FAILED, QC_HASH_MISMATCH} & set(sig_rep.failed_codes)
-            ):
-                # A single shared ASR model can load lazily and is not necessarily reentrant.
-                with asr_lock:
-                    txt_rep = text_analyzer.analyze(
-                        audio_path,
-                        spoken_text,
-                        locale=loc,
-                        pronunciations=locale_watchlists[loc],
-                    )
-            return aid, sig_rep, txt_rep
 
-        analyzed: list[tuple[str, Any, Any]] = []
-        if workers == 1 or len(targets) == 1:
-            for item in targets:
-                analyzed.append(_analyze_one(item))
-        else:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                analyzed = list(pool.map(_analyze_one, targets))
+        # Feed one recognizer from the parallel FFmpeg jobs. A failed
+        # transcription aborts the batch before another model load or any DB writes.
+        analyzed: list[tuple[str, SignalQCReport, TextQCReport | None]] = []
+        text_analyzer = None
+        with ExitStack() as stack:
+            if workers > 1 and len(targets) > 1:
+                pool = stack.enter_context(ThreadPoolExecutor(max_workers=workers))
+                signals = pool.map(analyze_signal, targets)
+            else:
+                signals = map(analyze_signal, targets)
+            for item, sig_rep in zip(targets, signals, strict=True):
+                aid, audio_path, spoken_text, loc, _ = item
+                txt_rep = None
+                if want_asr and not (
+                    {QC_DECODE_FAILED, QC_HASH_MISMATCH} & set(sig_rep.failed_codes)
+                ):
+                    if text_analyzer is None:
+                        if use_local_asr:
+                            asr_provider = stack.enter_context(
+                                local_asr_session(self.recipe_registry, models_root=models_root)
+                            )
+                        text_analyzer = TextQCAnalyzer(asr_provider, watchlist=watchlist)
+                    txt_rep = text_analyzer.analyze(
+                        audio_path, spoken_text, locale=loc, pronunciations=locale_watchlists[loc]
+                    )
+                analyzed.append((aid, sig_rep, txt_rep))
 
         # Persist QC results atomically on the main SQLite thread
         reports_out: list[dict[str, Any]] = []

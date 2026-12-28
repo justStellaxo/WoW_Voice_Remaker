@@ -661,3 +661,10 @@ They check one lazy load for two languages, unprompted recognition, failure
 before loading an incomplete installation, VRAM preflight, mismatched
 handshake, malformed output, CUDA OOM handling and release of the process.
 These checks do not measure real speech quality.
+
+The CLI, Electron and Qt now expose explicit local recognition. The default
+stays signal-only. An integration test sends two actual mastered clips through
+the CLI and project API with the substitute recognizer. It returns one match
+and one mismatch. Empty selections, unchanged transcribed clips and a
+damaged file do not start a worker. Desktop tests check the single-use
+selection, workspace switch and literal display of recognized text.

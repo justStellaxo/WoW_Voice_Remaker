@@ -402,6 +402,8 @@
           </div>
           <div class="header-actions">
             <button class="btn btn-secondary" id="btn-master-audio">Master Audio (FFmpeg)</button>
+            <label><input id="use-local-asr" type="checkbox"> Local Faster-Whisper (GPU)</label>
+            <label><input id="recheck-qc" type="checkbox"> Recheck existing results</label>
             <button class="btn btn-secondary" id="btn-run-qc">Run Automated QC</button>
             <label><input id="allow-warning-qc" type="checkbox"> Include warnings</label>
             <button class="btn btn-primary" id="btn-approve-qc">Approve Passing</button>
@@ -416,11 +418,12 @@
                 <th>Format</th>
                 <th>Duration (ms)</th>
                 <th>QC Status</th>
+                <th>Transcription</th>
                 <th>Approval</th>
               </tr>
             </thead>
             <tbody id="qc-tbody">
-              <tr><td colspan="5" class="muted">No mastered delivery artifacts yet.</td></tr>
+              <tr><td colspan="6" class="muted">No mastered delivery artifacts yet.</td></tr>
             </tbody>
           </table>
         </div>

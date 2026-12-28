@@ -929,7 +929,7 @@ PYTHONPATH=src python3 -m unittest tests/unit/test_render_queue.py -v
 - `text_qc.py`: pure-Python Levenshtein WER & CER calculation, punctuation-normalized entity watch-list substring/token checker, and n-gram repetition/hallucination detector.
 - CLI additions:
   - `wow-voice-remaker audio master --preset <id>`
-  - `wow-voice-remaker qc run [--asr-provider mock|none]`
+  - `wow-voice-remaker qc run [--asr-provider faster-whisper|mock|none] [--recheck]`
   - `wow-voice-remaker qc approve-passing --reviewer <name>`
 
 **Verification commands & tests**
