@@ -150,6 +150,17 @@ class ProvisionResult:
     dry_run: bool = False
     external_runtime_note: str | None = None
 
+    def receipt_summary(self) -> dict[str, Any]:
+        """Retain the model revision and receipt location across activation."""
+        return {
+            "model_identifier": self.model_identifier,
+            "revision": self.revision,
+            "target_dir": str(self.target_dir),
+            "receipt_path": str(self.receipt_path) if self.receipt_path else None,
+            "status": self.status,
+            "total_bytes": self.total_bytes,
+        }
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "recipe_id": self.recipe_id,
@@ -225,7 +236,7 @@ def load_cookbook_state(project_root: Path | str | None) -> dict[str, Any] | Non
         return None
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -350,12 +361,12 @@ class HuggingFaceProvisioner:
         remote_code_acknowledged: bool = False,
     ) -> None:
         """Enforce mandatory upstream license & remote-code confirmation before download."""
-        if not license_accepted:
+        if license_accepted is not True:
             raise ProvenanceError(
                 f"Download blocked for {recipe.id!r}: upstream license ({recipe.license_id}) "
                 "must be explicitly reviewed and accepted before downloading weights."
             )
-        if recipe.requires_remote_code and not remote_code_acknowledged:
+        if recipe.requires_remote_code and remote_code_acknowledged is not True:
             raise ProvenanceError(
                 f"Download blocked for {recipe.id!r}: recipe requires executing remote "
                 "upstream code and must be explicitly acknowledged."
@@ -449,7 +460,7 @@ class HuggingFaceProvisioner:
             return {}
         try:
             data = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return {}
         if not isinstance(data, Mapping) or data.get("status") != "verified":
             return {}
@@ -924,17 +935,7 @@ class HuggingFaceProvisioner:
                 "mastering_preset_id": preset.mastering_preset_id,
                 "worker_packages": list(preset.worker_packages),
                 "models_root": str(self.models_root),
-                "provisioned_recipes": {
-                    res.recipe_id: {
-                        "model_identifier": res.model_identifier,
-                        "revision": res.revision,
-                        "target_dir": str(res.target_dir),
-                        "receipt_path": str(res.receipt_path) if res.receipt_path else None,
-                        "status": res.status,
-                        "total_bytes": res.total_bytes,
-                    }
-                    for res in results
-                },
+                "provisioned_recipes": {res.recipe_id: res.receipt_summary() for res in results},
                 "updated_at": utc_now_iso(),
             }
             state_path = save_cookbook_state(project_root, state_payload)

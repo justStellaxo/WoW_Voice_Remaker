@@ -363,6 +363,7 @@
     state.jobPollTimer = setInterval(async () => {
       try {
         const res = await apiGet(`/api/cookbook/jobs/${encodeURIComponent(jobId)}`);
+        if (state.activeJobId !== jobId) return;
         const job = res.job || {};
         const prog = job.progress || {};
         const pct = Number(prog.percent || 0);
@@ -376,8 +377,18 @@
           state.jobPollTimer = null;
           state.activeJobId = null;
           if (job.status === "completed") {
-            showToast(`Provisioned ${title} successfully!`, "success");
-            setTimeout(() => panel.classList.add("hidden"), 2500);
+            const result = job.result || {};
+            if (result.project && result.project.project_id === state.activeProject?.project_id) {
+              updateWorkspaceBanner(result.project, null);
+            }
+            if (result.activation_skipped) {
+              showToast(`Installed ${title}. ${result.activation_skipped}.`, "info");
+            } else {
+              showToast(`Provisioned ${title} successfully!`, "success");
+            }
+            setTimeout(() => {
+              if (!state.activeJobId) panel.classList.add("hidden");
+            }, 2500);
           } else if (job.status === "cancelled") {
             showToast(`Provisioning cancelled for ${title}.`, "info");
             panel.classList.add("hidden");
@@ -387,6 +398,7 @@
           refreshCookbook();
         }
       } catch (err) {
+        if (state.activeJobId !== jobId) return;
         clearInterval(state.jobPollTimer);
         state.jobPollTimer = null;
         showToast(`Lost progress stream: ${err.message}`, "error");
@@ -409,7 +421,7 @@
   async function activatePreset(presetId) {
     try {
       const res = await apiPost("/api/cookbook/activate", { preset_id: presetId });
-      if (res.project) {
+      if (res.project && res.project.project_id === state.activeProject?.project_id) {
         updateWorkspaceBanner(res.project, null);
       }
       showToast(`Activated cookbook stack: ${presetId}`, "success");

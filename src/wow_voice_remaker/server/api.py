@@ -19,13 +19,12 @@ import threading
 import urllib.parse
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from wow_voice_remaker.audio.presets import get_preset
 from wow_voice_remaker.config import (
-    ProjectPaths,
     default_recipes_dir,
     run_doctor,
     save_project_config,
@@ -36,6 +35,7 @@ from wow_voice_remaker.cookbook.downloader import (
     DownloadCancelledError,
     DownloadProgress,
     HuggingFaceProvisioner,
+    ProvisionResult,
     default_models_root,
     load_cookbook_state,
     save_cookbook_state,
@@ -50,7 +50,7 @@ from wow_voice_remaker.domain import (
     ConfigError,
     DoctorReport,
     ExportValidationError,
-    ProjectConfig,
+    ModelTask,
     ProvenanceError,
     RecipeValidationError,
     RemakerError,
@@ -67,6 +67,13 @@ from wow_voice_remaker.services.studio_service import StudioService
 
 _ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 _MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB
+
+
+def _boolean(body: Mapping[str, Any], key: str, default: bool = False) -> bool:
+    value = body.get(key, default)
+    if type(value) is not bool:
+        raise ConfigError(f"Field {key!r} must be a JSON boolean")
+    return value
 
 
 def _is_allowed_origin(origin: str | None) -> bool:
@@ -156,6 +163,7 @@ class StudioAPIServer:
         self._jobs_lock = threading.Lock()
         self._jobs: dict[str, _ProvisionJobRecord] = {}
         self._active_cookbook_state: dict[str, Any] | None = None
+        self._activation_epoch = 0
         self._project_root: Path | None = None
 
         self._redactor = LogRedactor(secrets=(self._token,))
@@ -172,6 +180,7 @@ class StudioAPIServer:
 
         self._httpd: http.server.ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._serving_foreground = False
 
     @property
     def host(self) -> str:
@@ -223,10 +232,9 @@ class StudioAPIServer:
             with StudioService.open(project_root, recipes_dir=self._recipes_dir) as svc:
                 cfg = svc.config
                 paths = svc.paths
+                self._active_cookbook_state = load_cookbook_state(paths.root)
                 self._project_root = paths.root
-                loaded_state = load_cookbook_state(paths.root)
-                if loaded_state is not None:
-                    self._active_cookbook_state = loaded_state
+                self._activation_epoch += 1
                 return {
                     "ok": True,
                     "project": cfg.to_dict(),
@@ -254,6 +262,8 @@ class StudioAPIServer:
                 cfg = svc.config
                 paths = svc.paths
                 self._project_root = paths.root
+                self._activation_epoch += 1
+                self._active_cookbook_state = None
                 return {
                     "ok": True,
                     "project": cfg.to_dict(),
@@ -287,6 +297,7 @@ class StudioAPIServer:
         preset_id: str | None = None,
         provider_id: str | None = None,
         mastering_preset_id: str | None = None,
+        provisioned: Sequence[ProvisionResult] = (),
     ) -> dict[str, Any]:
         registry = self._load_registry()
         presets = self._load_presets(registry)
@@ -305,6 +316,10 @@ class StudioAPIServer:
             raise ConfigError("Either 'preset_id' or 'provider_id' must be provided")
         if resolved_provider not in registry:
             raise KeyError(f"Unknown model recipe id: {resolved_provider!r}")
+        if registry.get(resolved_provider).task != ModelTask.TTS:
+            raise ConfigError("The voice provider must be a TTS recipe")
+        if chosen_preset is not None and resolved_provider != chosen_preset.tts_recipe_id:
+            raise ConfigError("Provider conflicts with the selected preset")
 
         resolved_mastering = mastering_preset_id or (
             chosen_preset.mastering_preset_id if chosen_preset is not None else None
@@ -334,31 +349,42 @@ class StudioAPIServer:
             "updated_at": utc_now_iso(),
         }
 
+        if provisioned:
+            state["provisioned_recipes"] = {
+                result.recipe_id: result.receipt_summary() for result in provisioned
+            }
+
         updated_project: dict[str, Any] | None = None
         with self._project_lock:
-            self._active_cookbook_state = state
             if self._project_root is not None:
-                save_cookbook_state(self._project_root, state)
                 with StudioService.open(
                     self._project_root, recipes_dir=self._recipes_dir
                 ) as svc:
                     old = svc.config
-                    new_cfg = ProjectConfig(
-                        project_id=old.project_id,
-                        name=old.name,
-                        game_flavor=old.game_flavor,
-                        build_family=old.build_family,
-                        expansion=old.expansion,
-                        locale=old.locale,
-                        dynamic_var_policy=old.dynamic_var_policy,
-                        default_tts_provider=resolved_provider,
-                        default_mastering_preset=(
-                            resolved_mastering or old.default_mastering_preset
-                        ),
+                    # A general-purpose cookbook stack should retain the project's
+                    # delivery format if its default targets another WoW client.
+                    if (
+                        resolved_mastering is None
+                        or (mastering_preset_id is None and
+                            get_preset(resolved_mastering).target_flavor != old.game_flavor.value)
+                    ):
+                        resolved_mastering = old.default_mastering_preset
+                    state["mastering_preset_id"] = resolved_mastering
+                    new_cfg = replace(
+                        old, default_tts_provider=resolved_provider,
+                        default_mastering_preset=resolved_mastering,
                     )
-                    save_project_config(ProjectPaths.from_root(self._project_root), new_cfg)
-                    svc.db.ensure_project(new_cfg, self._project_root)
+                    with svc.db.transaction():
+                        svc.db.ensure_project(new_cfg, self._project_root)
+                        save_project_config(svc.paths, new_cfg)
+                        try:
+                            save_cookbook_state(self._project_root, state)
+                        except BaseException:
+                            save_project_config(svc.paths, old)
+                            raise
                     updated_project = new_cfg.to_dict()
+            self._active_cookbook_state = state
+            self._activation_epoch += 1
 
         return {
             "ok": True,
@@ -471,7 +497,7 @@ class StudioAPIServer:
             }
 
         if method == "POST" and path == "/api/cookbook/hf-token":
-            clear = bool(body.get("clear", False))
+            clear = _boolean(body, "clear")
             raw_token = body.get("token")
             if clear or raw_token == "":
                 self._secret_store.delete_secret(HF_TOKEN_SECRET_KEY)
@@ -590,7 +616,7 @@ class StudioAPIServer:
                     source_url=body.get("source_url"),
                     copyright_notes=body.get("copyright_notes"),
                     user_notes=body.get("user_notes"),
-                    copy_raw_snapshot=bool(body.get("copy_raw_snapshot", True)),
+                    copy_raw_snapshot=_boolean(body, "copy_raw_snapshot", True),
                     source_id=body.get("source_id"),
                 ).to_dict()
             )
@@ -603,9 +629,7 @@ class StudioAPIServer:
                     policy=body.get("policy"),
                     locale=body.get("locale"),
                     utterance_ids=body.get("utterance_ids"),
-                    auto_approve_deterministic=bool(
-                        body.get("auto_approve_deterministic", False)
-                    ),
+                    auto_approve_deterministic=_boolean(body, "auto_approve_deterministic"),
                     reviewed_by=str(body.get("reviewed_by", "studio-user")),
                     max_chunk_chars=int(body.get("max_chunk_chars", 280)),
                 )
@@ -631,7 +655,7 @@ class StudioAPIServer:
             approved = self._with_service(
                 lambda svc: svc.approve_revisions(
                     str(body.get("reviewed_by", "studio-user")),
-                    include_needs_review=bool(body.get("include_needs_review", False)),
+                    include_needs_review=_boolean(body, "include_needs_review"),
                     utterance_ids=body.get("utterance_ids"),
                 )
             )
@@ -643,7 +667,7 @@ class StudioAPIServer:
                 lambda svc: svc.seed_archetypes(
                     provider_id=body.get("provider_id"),
                     model_revision=str(body.get("model_revision", "synthetic-v1")),
-                    auto_approve=bool(body.get("auto_approve", True)),
+                    auto_approve=_boolean(body, "auto_approve", True),
                     reviewed_by=str(body.get("reviewed_by", "studio-user")),
                 )
             )
@@ -693,14 +717,14 @@ class StudioAPIServer:
                     mastering_preset_id=body.get("mastering_preset_id"),
                     generation_params=body.get("generation_params"),
                     max_attempts=int(body.get("max_attempts", 3)),
-                    only_approved_revisions=bool(body.get("only_approved_revisions", False)),
+                    only_approved_revisions=_boolean(body, "only_approved_revisions"),
                 ).to_dict()
             )
             return 200, {"ok": True, "report": report}
 
         if method == "POST" and path == "/api/queue/run":
             max_workers = body.get("max_workers")
-            use_subprocess = bool(body.get("use_subprocess", max_workers is not None))
+            use_subprocess = _boolean(body, "use_subprocess", max_workers is not None)
             if not use_subprocess and max_workers is not None and (
                 type(max_workers) is not int or max_workers != 1
             ):
@@ -730,7 +754,7 @@ class StudioAPIServer:
                 lambda svc: svc.master_succeeded_jobs(
                     preset_id=body.get("preset_id"),
                     job_ids=body.get("job_ids"),
-                    force_remaster=bool(body.get("force_remaster", False)),
+                    force_remaster=_boolean(body, "force_remaster"),
                     max_workers=body.get("max_workers"),
                 )
             )
@@ -741,7 +765,7 @@ class StudioAPIServer:
                 lambda svc: svc.run_qc(
                     watchlist=tuple(body.get("watchlist", ())),
                     artifact_ids=body.get("artifact_ids"),
-                    include_already_checked=bool(body.get("include_already_checked", False)),
+                    include_already_checked=_boolean(body, "include_already_checked"),
                     max_workers=body.get("max_workers"),
                 )
             )
@@ -760,7 +784,7 @@ class StudioAPIServer:
             result = self._with_service(
                 lambda svc: svc.approve_passing_artifacts(
                     str(body.get("reviewed_by", "studio-user")),
-                    allow_warning=bool(body.get("allow_warning", True)),
+                    allow_warning=_boolean(body, "allow_warning", True),
                 )
             )
             return 200, {"ok": True, "result": result}
@@ -775,7 +799,7 @@ class StudioAPIServer:
                 lambda svc: svc.build_export(
                     adapter_id=body.get("adapter_id"),
                     locale=body.get("locale"),
-                    allow_partial=bool(body.get("allow_partial", False)),
+                    allow_partial=_boolean(body, "allow_partial"),
                     max_package_bytes=body.get("max_package_bytes"),
                     known_limitations=tuple(body.get("known_limitations", ())),
                 )
@@ -814,7 +838,7 @@ class StudioAPIServer:
                 lambda svc: svc.install_export(
                     build_id,
                     addons_dir,
-                    use_symlink=bool(body.get("use_symlink", False)),
+                    use_symlink=_boolean(body, "use_symlink"),
                 ).to_dict()
             )
             return 200, {"ok": True, "receipt": receipt}
@@ -825,30 +849,42 @@ class StudioAPIServer:
         preset_id = body.get("preset_id")
         recipe_id = body.get("recipe_id")
         recipe_ids_raw = body.get("recipe_ids")
-        license_accepted = bool(body.get("license_accepted", False))
-        remote_code_acknowledged = bool(body.get("remote_code_acknowledged", False))
-        activate = bool(body.get("activate", True))
-        dry_run = bool(body.get("dry_run", False))
+        license_accepted = _boolean(body, "license_accepted")
+        remote_code_acknowledged = _boolean(body, "remote_code_acknowledged")
+        activate = _boolean(body, "activate", True)
+        dry_run = _boolean(body, "dry_run")
+        with self._project_lock:
+            activation_epoch = self._activation_epoch
 
         registry = self._load_registry()
         presets = self._load_presets(registry)
         by_preset = {p.id: p for p in presets}
         provisioner = self._build_provisioner(registry)
 
+        if recipe_ids_raw is not None:
+            if not isinstance(recipe_ids_raw, list) or not recipe_ids_raw or not all(
+                isinstance(r, str) and r.strip() for r in recipe_ids_raw
+            ):
+                raise ConfigError("recipe_ids must be a non-empty list of recipe IDs")
+            recipe_ids_raw = list(dict.fromkeys(r.strip() for r in recipe_ids_raw))
+        if recipe_id is not None and (preset_id is not None or recipe_ids_raw is not None):
+            raise ConfigError("Choose one recipe or a preset or list of recipes")
         target_preset = None
         if isinstance(preset_id, str) and preset_id.strip():
             pid = preset_id.strip()
             if pid not in by_preset:
                 raise KeyError(f"Unknown cookbook preset id: {pid!r}")
             target_preset = by_preset[pid]
-            if isinstance(recipe_ids_raw, list) and recipe_ids_raw:
-                target_ids = tuple(str(r).strip() for r in recipe_ids_raw if str(r).strip())
-            else:
-                target_ids = target_preset.recipe_ids()
+            target_ids = tuple(recipe_ids_raw or target_preset.recipe_ids())
+            required = set(target_preset.recipe_ids())
+            if not set(target_ids) <= required:
+                raise ConfigError("The selection includes recipes outside the preset")
+            if activate and not dry_run and set(target_ids) != required:
+                raise ConfigError("Install the complete preset to activate it")
         elif isinstance(recipe_id, str) and recipe_id.strip():
             target_ids = (recipe_id.strip(),)
-        elif isinstance(recipe_ids_raw, list) and recipe_ids_raw:
-            target_ids = tuple(str(r).strip() for r in recipe_ids_raw if str(r).strip())
+        elif recipe_ids_raw:
+            target_ids = tuple(recipe_ids_raw)
         else:
             raise ConfigError("Provide 'preset_id', 'recipe_id', or 'recipe_ids'")
 
@@ -889,11 +925,14 @@ class StudioAPIServer:
                 job.status = "running"
                 job.updated_at = utc_now_iso()
             try:
+                if job.cancel_event.is_set():
+                    raise DownloadCancelledError("Provisioning cancelled")
                 if target_preset is not None:
                     preset_res = provisioner.provision_cookbook_preset(
                         target_preset,
                         presets=presets,
-                        project_root=self.project_root,
+                        # Only the activation step may change project files.
+                        project_root=None,
                         selected_recipe_ids=target_ids,
                         license_accepted=license_accepted,
                         remote_code_acknowledged=remote_code_acknowledged,
@@ -903,8 +942,23 @@ class StudioAPIServer:
                     )
                     result_payload = preset_res.to_dict()
                     if activate and not dry_run:
-                        act = self._activate_preset_or_provider(preset_id=target_preset.id)
-                        result_payload["activated"] = act.get("active_state")
+                        with self._project_lock:
+                            if job.cancel_event.is_set():
+                                raise DownloadCancelledError("Provisioning cancelled")
+                            if activation_epoch == self._activation_epoch:
+                                act = self._activate_preset_or_provider(
+                                    preset_id=target_preset.id, provisioned=preset_res.results
+                                )
+                                result_payload["activated"] = act["active_state"]
+                                result_payload["project"] = act["project"]
+                                if self._project_root is not None:
+                                    result_payload["cookbook_state_path"] = str(
+                                        self._project_root / "cookbook_state.json"
+                                    )
+                            else:
+                                result_payload["activation_skipped"] = (
+                                    "Workspace or preset selection changed during installation"
+                                )
                 else:
                     results = [
                         provisioner.provision_recipe(
@@ -928,7 +982,7 @@ class StudioAPIServer:
             except DownloadCancelledError as exc:
                 with self._jobs_lock:
                     job.status = "cancelled"
-                    job.error = str(exc)
+                    job.error = self._redactor.redact_text(str(exc))
                     job.progress["status"] = "cancelled"
                     job.updated_at = utc_now_iso()
             except Exception as exc:
@@ -945,9 +999,25 @@ class StudioAPIServer:
             name=f"cookbook-job-{job_id}",
         )
         job.thread = worker
-        with self._jobs_lock:
+        with self._project_lock, self._jobs_lock:
+            if any(
+                other.status in ("queued", "running")
+                and not set(target_ids).isdisjoint(other.recipe_ids)
+                for other in self._jobs.values()
+            ):
+                raise ConfigError("A download for a selected model is already running")
+            if (
+                activate and not dry_run and target_preset is not None
+                and self._activation_epoch == activation_epoch
+            ):
+                self._activation_epoch += 1
+                activation_epoch = self._activation_epoch
             self._jobs[job_id] = job
-        worker.start()
+            try:
+                worker.start()
+            except BaseException:
+                self._jobs.pop(job_id)
+                raise
 
         return 202, {
             "ok": True,
@@ -999,7 +1069,7 @@ class StudioAPIServer:
                 if not header.startswith("Bearer "):
                     return False
                 supplied = header[len("Bearer ") :].strip()
-                return hmac.compare_digest(supplied, api.token)
+                return hmac.compare_digest(supplied.encode("utf-8"), api.token.encode("utf-8"))
 
             def _read_json_body(self) -> dict[str, Any]:
                 length_raw = self.headers.get("Content-Length", "0").strip()
@@ -1152,7 +1222,11 @@ class StudioAPIServer:
         """Serve HTTP requests on the calling thread until `shutdown()` is invoked."""
         self.bind()
         assert self._httpd is not None
-        self._httpd.serve_forever(poll_interval=0.1)
+        self._serving_foreground = True
+        try:
+            self._httpd.serve_forever(poll_interval=0.1)
+        finally:
+            self._serving_foreground = False
 
     def shutdown(self) -> None:
         """Stop HTTP server, cancel any in-flight provisioning jobs, and close sockets."""
@@ -1165,7 +1239,9 @@ class StudioAPIServer:
                 job.thread.join(timeout=2.0)
 
         if self._httpd is not None:
-            self._httpd.shutdown()
+            # BaseServer.shutdown waits for serve_forever, which bind alone never runs.
+            if self._serving_foreground or (self._thread and self._thread.is_alive()):
+                self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
         if self._thread is not None:

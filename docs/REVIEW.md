@@ -82,3 +82,18 @@ Open or `init-db` recovers missing JSON from a single database record and
 stops for an ambiguous or conflicting ID. Failed opens close SQLite handles.
 Runtime project settings, cookbook state, logs and desktop dependencies are
 excluded from version control.
+
+## Desktop project switching
+
+The original API leaked the previous preset across workspaces. A background
+installation could overwrite the selection in another project, and the text
+`"false"` was sufficient to turn on a boolean consent flag. The API now
+requires JSON booleans. A preset can only activate for its current selection,
+after all required recipes are requested. Changing the workspace or selecting
+a different preset skips the old job's activation. The desktop reports this
+outcome. Concurrent installs cannot write to the same recipe directory.
+
+The eight project API tests use the built-in synthetic recipe and temporary
+folders. They cover switching mid-install, installation without activation,
+receipt retention, failed saves, incompatible provider types, and preserving
+the client's mastering preset. The HTTP tests run against local fixtures.
