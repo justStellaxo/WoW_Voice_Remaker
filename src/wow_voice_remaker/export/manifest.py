@@ -47,6 +47,14 @@ DISCLOSURE_TEXTS: dict[str, str] = {
         "Source code is Apache-2.0; confirm upstream model weight and dataset license terms "
         "before public redistribution."
     ),
+    "non_commercial_weights": (
+        "The model weights are licensed under CC-BY-NC, although the source code is Apache-2.0. "
+        "Do not use this audio commercially."
+    ),
+    "higgs_audio_tokenizer_terms": (
+        "The bundled audio tokenizer is under the Boson Higgs Audio 2 Community License, which "
+        "adds attribution and usage limits."
+    ),
 }
 
 

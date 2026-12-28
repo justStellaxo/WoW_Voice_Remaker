@@ -9,6 +9,7 @@ from typing import Any
 
 from tests.helpers import temp_dir
 from wow_voice_remaker.domain import ModelTask, ModelTier, RecipeValidationError
+from wow_voice_remaker.export.manifest import DISCLOSURE_TEXTS
 from wow_voice_remaker.recipes.registry import (
     RecipeRegistry,
     load_archetypes,
@@ -154,6 +155,12 @@ class TestDefaultModelCatalog(unittest.TestCase):
         synth = self.registry.get("synthetic-tts-local")
         self.assertEqual(synth.default_tier, ModelTier.TESTING_MOCK)
         self.assertEqual(synth.vram_estimate_gb, 0.0)
+
+    def test_exports_spell_out_every_model_disclosure(self) -> None:
+        # Text and recognition models never appear in an audio export.
+        for recipe in (r for r in self.registry if r.task == ModelTask.TTS):
+            for code in {*recipe.disclosure_requirements, *recipe.capabilities.disclosures}:
+                self.assertIn(code, DISCLOSURE_TEXTS, recipe.id)
 
     def test_filtering_and_lookup(self) -> None:
         self.assertEqual(len(self.registry.list_recipes(task="text")), 2)
