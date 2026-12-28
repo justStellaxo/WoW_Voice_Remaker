@@ -90,8 +90,44 @@ all six files. The only word discrepancy was “12” for “twelve” in both
 versions of the same line. English QC now compares standalone integers
 from 0 to 99 with their spoken forms while retaining the original transcript.
 All six scored zero normalized word errors on recheck. This small sample
-does not establish speaker consistency or naturalness. Corrected GPU
-transcription still requires a separate hardware check.
+does not establish speaker consistency or naturalness. The next section
+covers the corrected transcription on a GPU.
+
+## Three voices and memory release on Tesla T4
+
+A second Colab run on 2026-12-28 rendered 12 original English lines with three
+invented voices: an older gruff man, a young woman and an elderly woman. Each
+voice has one passage of about 20 seconds and one line with numbers. Setup,
+VoiceDesign, Base and transcription ran in separate processes on PyTorch
+2.14.1 with CUDA 13.0. All 12 clips were rendered, imported and mastered, and
+passed the signal checks. The runner took 491 seconds.
+
+| Stage | Time | Peak | In use after cleanup | After process exit |
+| --- | ---: | ---: | ---: | ---: |
+| VoiceDesign | 103 s | 8,773 MiB | 7,447 MiB | 0 MiB |
+| Base, 12 lines | 304 s | 9,769 MiB | 7,493 MiB | 0 MiB |
+| Transcription, small.en | 48 s | 599 MiB | 109 MiB | 0 MiB |
+
+After cleanup PyTorch had 8 MiB in live tensors and still reserved about
+7,300 MiB. The memory seen in the first run was therefore held by the
+allocator, not by a referenced model. Ending the process returned all of it.
+Rendering took 2.2 to 2.5 times the audio duration.
+
+GPU transcription worked for all 12 clips. Nine matched the script once
+numbers were spelled out. The other three:
+
+- **“Thank you so much!” was missing** from one transcript although it is in the
+  recording. The speech detector in Faster-Whisper had removed it. Without
+  that filter, small.en on the CPU returned the full line and did no worse on
+  the other 14 real clips. The worker and the runner no longer use the filter.
+  Whisper can then guess a word in a silent file, which QC reports as a mismatch.
+- **“ferry” was heard as “fairy”** with and without the filter. A person needs to
+  listen to decide whether the pronunciation is wrong.
+- **“thyme” was written as “time”**, which sounds the same.
+
+The change to the filter was checked on the CPU, not in another GPU run. Nobody
+has rated the voices by ear yet. Four clips per voice are also too few for the
+[consistency check](AUDIO_REVIEW.md#voice-consistency).
 
 ## Installation and release builds
 

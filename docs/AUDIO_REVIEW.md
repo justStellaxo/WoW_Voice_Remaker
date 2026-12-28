@@ -70,6 +70,12 @@ tone colour look consistent, and an expressive performance can look like an
 outlier. `SpeakerEmbedder` in `qc/consistency.py` is an optional interface for
 a local speaker model. Studio does not include or download one.
 
+We also mixed clips of three real voices with a lowered clip minimum. Every
+half-and-half mix raised `ACOUSTIC_PROFILE_SPREAD`. A single foreign clip was
+flagged in five of six combinations. The miss was an elderly woman at 188 Hz among
+clips of a man whose own median ranged from 92 to 126 Hz. That man's four clips
+raised the spread hint on their own, so the hint does not prove a mixed voice.
+
 In a bake-off, every item has its own voice. Only the takes of one item are
 compared, so the usual three seeds return `not_enough_data` with the pitch
 range between takes.

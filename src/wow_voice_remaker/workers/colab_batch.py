@@ -1325,7 +1325,8 @@ def transcribe_clips(
             record(job_id, {"error": "E_ASR_FAILED", "stage": "audio_decode"})
             continue
         try:
-            segments = list(model.transcribe(audio, vad_filter=True)[0])
+            # The speech detector dropped a clearly spoken sentence in the T4 test.
+            segments = list(model.transcribe(audio, vad_filter=False)[0])
         except Exception as exc:
             if asr_error_stage(exc) != "asr_runtime":
                 raise

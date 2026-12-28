@@ -28,7 +28,7 @@ Target: 200 English Vanilla lines covering at least 20 NPCs and eight voice arch
 - [x] Implement isolated local workers for Ming-3.0-tts, VoxCPM2 and Qwen3-TTS and test the subprocess protocol with substitutes.
 - [ ] Verify local inference with real weights and authorized test material on the target RTX 4090.
 - [ ] Import or create authorized voice references.
-- [x] Generate WAV masters and MP3 delivery assets. The [T4 speech test](REVIEW.md#qwen-speech-on-tesla-t4) verified three original lines through packaging, import, mastering and CPU transcription.
+- [x] Generate WAV masters and MP3 delivery assets. The [T4 speech test](REVIEW.md#qwen-speech-on-tesla-t4) verified three original lines through packaging, import, mastering and CPU transcription. A [second run](REVIEW.md#three-voices-and-memory-release-on-tesla-t4) added three voices and GPU transcription.
 - [x] Verify registration and quest and gossip lookups with the VoiceOver v1 player code and synthetic audio in Lua 5.1.
 - [ ] Confirm playback, timing and addon load order in live Classic and legacy clients.
 - [ ] Test the result in the current Classic player.
@@ -53,18 +53,18 @@ Exit condition: a documented, reproducible decision based on human preference, i
 
 - Validate the VoiceOver CSV and CMaNGOS extract adapters on approved snapshots.
 - Review Questie reconciliation decisions against the selected corpus.
-- Build coverage and conflict dashboards.
+- Use the conflict and coverage-gap lists on an approved snapshot. They exist in the CLI, API and both apps.
 - Review pronunciations and optional local Glimmer drafts on representative lines.
 - Measure resumable bulk generation, local ASR and signal checks at corpus scale.
-- Split exports into practical modules where necessary.
+- Choose module limits for a full pack and test several modules in a live client. `export build --split-clips` divides a pack.
 
 Exit condition: complete reviewed enUS quest accept/progress/completion and supported gossip coverage for the selected Vanilla snapshot.
 
 ## Phase 4: TBC
 
-- Add CMaNGOS TBC and community TBC VoiceOver import adapters.
-- Reconcile reused Vanilla IDs and changed records.
-- Add TBC races, factions, zones, archetypes, and pronunciations.
+- Validate the TBC importers on approved snapshots. An original synthetic fixture with reused Vanilla IDs, Blood Elf and Draenei speakers passes from import to both exports.
+- Decide whether factions and zones should influence voice assignment. They are imported but not used for it.
+- Add baseline voices for further TBC races. They use the narrator until then.
 - Verify the TBC Anniversary and legacy 2.4.3 exports in both live clients.
 - Publish coverage and known-gap reports.
 
@@ -87,7 +87,7 @@ preserves the source, possessives and first-person “I”. The two reference du
 come from the synthetic worker and FFmpeg. Pronunciation by neural models still
 needs listening and ASR checks.
 
-- **Status** The model-free pipeline runs on CPU. Testing neural inference, staging weights and measuring GPU usage remain open.
+- **Status:** The model-free pipeline runs on CPU. Qwen3-TTS and Faster-Whisper small.en have run on a Tesla T4 in a remote batch, including memory release between models. The installed local workers, the other engines and the target RTX 4090 remain untested with real weights.
 - **Ownership:** The project team (and delegated implementation/verification subagents) owns local AI inference end-to-end through a usable final voice pack — not just API/IPC wiring. This covers local TTS inference, pronunciation, speaker/voice consistency, text fidelity, audio quality, and crash-safe resume. Rights/consent approvals, final human listening selections, and any explicit external time-boxed batch GPU runs remain explicit user decisions.
 - **Strict execution boundary:** Pure local GPU inference on target hardware and optional explicit time-boxed external batch GPU jobs are strictly separated. There is never an automatic cloud fallback, and every workflow step (deterministic normalization, voice assignment, mastering, signal QC, export) must remain usable without any external AI service.
 

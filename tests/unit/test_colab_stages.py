@@ -290,6 +290,7 @@ class TestPortableTranscription(BatchFixture):
             return path.name
 
         def transcribe(audio: str, **kwargs: Any) -> Any:
+            self.assertIs(kwargs["vad_filter"], False)
             if audio == "failed":
                 raise RuntimeError("private inference detail")
             return [SimpleNamespace(text="Hello", avg_logprob=-0.2)], None

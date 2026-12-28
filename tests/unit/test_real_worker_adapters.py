@@ -961,6 +961,7 @@ class TestFasterWhisperASRProvider(unittest.TestCase):
             _write_test_wav(wav, 16000, 0.3)
             report = TextQCAnalyzer(asr).analyze(wav, "Totally different words.")
             self.assertIsNone(model.calls[0]["initial_prompt"])
+            self.assertIs(model.calls[0]["vad_filter"], False)
             self.assertGreater(report.wer, 0)
 
     def test_lazy_load_transcribe_segments_confidence_and_unload(self) -> None:

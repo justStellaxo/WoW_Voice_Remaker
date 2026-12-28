@@ -139,7 +139,7 @@ class FasterWhisperBackendProtocol(Protocol):
         language: str | None = None,
         initial_prompt: str | None = None,
         beam_size: int = 5,
-        vad_filter: bool = True,
+        vad_filter: bool = False,
     ) -> tuple[Iterable[Any], Any]: ...
 
     def unload(self) -> None: ...
@@ -226,7 +226,7 @@ class FasterWhisperBackend:
         language: str | None = None,
         initial_prompt: str | None = None,
         beam_size: int = 5,
-        vad_filter: bool = True,
+        vad_filter: bool = False,
     ) -> tuple[Iterable[Any], Any]:
         model = self._ensure_loaded()
         return model.transcribe(
@@ -255,7 +255,8 @@ class FasterWhisperASRProvider:
         device: str = "cuda",
         compute_type: str = "float16",
         beam_size: int = 5,
-        vad_filter: bool = True,
+        # The speech detector can drop clear sentences. QC must see all of the audio.
+        vad_filter: bool = False,
         backend: FasterWhisperBackendProtocol | None = None,
         model_factory: Callable[..., Any] | None = None,
     ) -> None:
