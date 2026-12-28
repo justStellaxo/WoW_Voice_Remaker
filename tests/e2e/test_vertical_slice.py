@@ -209,7 +209,7 @@ class TestVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(qbuild.cache_hits, 0)
 
                 # Real spawned SyntheticTTSWorker subprocess
-                qrun = svc.run_render_queue_subprocess(batch_size=16)
+                qrun = svc.run_render_queue_subprocess(batch_size=16, max_workers=4)
                 self.assertEqual(qrun.succeeded, 50)
                 self.assertEqual(qrun.failed, 0)
 
@@ -479,16 +479,18 @@ class TestVerticalSliceE2E(unittest.TestCase):
             qb = _run_json(["queue", "build", "--project", str(proj)])
             self.assertEqual(qb["created"], 3)
             qr = _run_json(
-                ["queue", "run", "--project", str(proj), "--provider", "synthetic-inproc"]
+                ["queue", "run", "--project", str(proj), "--workers", "2"]
             )
             self.assertEqual(qr["succeeded"], 3)
             qs = _run_json(["queue", "status", "--project", str(proj)])
             self.assertEqual(qs["counts_by_state"]["succeeded"], 3)
 
-            mr = _run_json(["audio", "master", "--project", str(proj)])
+            mr = _run_json(["audio", "master", "--project", str(proj), "--workers", "2"])
             self.assertEqual(mr["mastered_count"], 3)
 
-            qcr = _run_json(["qc", "run", "--project", str(proj), "--asr-provider", "mock"])
+            qcr = _run_json(
+                ["qc", "run", "--project", str(proj), "--asr-provider", "mock", "--workers", "2"]
+            )
             self.assertEqual(qcr["evaluated"], 3)
             self.assertEqual(qcr["failed"], 0)
 

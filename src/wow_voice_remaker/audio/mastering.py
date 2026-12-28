@@ -51,6 +51,10 @@ class FFmpegTools:
         object.__setattr__(self, "ffmpeg_path", _resolve_binary("ffmpeg", self.ffmpeg_path))
         object.__setattr__(self, "ffprobe_path", _resolve_binary("ffprobe", self.ffprobe_path))
 
+    def audio_command(self) -> list[str]:
+        """Keep FFmpeg from starting a full CPU filter pool for every concurrent clip."""
+        return [str(self.ffmpeg_path), "-nostdin", "-filter_threads", "1", "-threads", "1"]
+
     @classmethod
     def resolve(
         cls,
@@ -332,7 +336,7 @@ def verify_decode_back(
 
     resolved = tools or FFmpegTools.resolve()
     cmd = [
-        str(resolved.ffmpeg_path),
+        *resolved.audio_command(),
         "-v",
         "error",
         "-i",
@@ -364,7 +368,7 @@ def measure_loudness(
         f"LRA={loudness_range_lra:.2f}:print_format=json"
     )
     cmd = [
-        str(resolved.ffmpeg_path),
+        *resolved.audio_command(),
         "-hide_banner",
         "-nostats",
         "-i",
@@ -419,7 +423,7 @@ def decode_to_wav(
     resolved = tools or FFmpegTools.resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
-        str(resolved.ffmpeg_path),
+        *resolved.audio_command(),
         "-y",
         "-v",
         "error",
@@ -454,7 +458,7 @@ class AudioMasteringPipeline:
         self.tools = tools or FFmpegTools.resolve()
 
     def _run_ffmpeg_checked(self, args: list[str], *, context: str) -> None:
-        cmd = [str(self.tools.ffmpeg_path), "-y", "-v", "error", *args]
+        cmd = [*self.tools.audio_command(), "-y", "-v", "error", *args]
         proc = _run_subprocess(cmd)
         if proc.returncode != 0:
             detail = proc.stderr.strip() or f"exit code {proc.returncode}"

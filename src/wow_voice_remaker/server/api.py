@@ -699,12 +699,18 @@ class StudioAPIServer:
             return 200, {"ok": True, "report": report}
 
         if method == "POST" and path == "/api/queue/run":
-            use_subprocess = bool(body.get("use_subprocess", False))
+            max_workers = body.get("max_workers")
+            use_subprocess = bool(body.get("use_subprocess", max_workers is not None))
+            if not use_subprocess and max_workers is not None and (
+                type(max_workers) is not int or max_workers != 1
+            ):
+                raise ValueError("In-process synthesis requires max_workers=1")
             batch_size = int(body.get("batch_size", 16))
             max_jobs = body.get("max_jobs")
             if use_subprocess:
                 report = self._with_service(
                     lambda svc: svc.run_render_queue_subprocess(
+                        max_workers=max_workers,
                         batch_size=batch_size,
                         max_jobs=int(max_jobs) if max_jobs is not None else None,
                     ).to_dict()

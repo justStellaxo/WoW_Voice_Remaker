@@ -673,6 +673,10 @@ select {
   font-size: 13px;
 }
 
+#cpu-workers {
+  width: auto;
+}
+
 input:focus,
 select:focus {
   outline: none;

@@ -361,6 +361,26 @@
         <div class="kpi-grid" id="queue-kpi-grid"></div>
 
         <div class="card mt-lg">
+          <div class="button-row">
+            <label for="cpu-workers">Parallel CPU jobs</label>
+            <select id="cpu-workers" aria-describedby="cpu-workers-hint">
+              <option value="">Automatic (up to 8)</option>
+              <option>1</option>
+              <option>2</option>
+              <option>4</option>
+              <option>6</option>
+              <option>8</option>
+              <option>12</option>
+              <option>16</option>
+            </select>
+          </div>
+          <p class="subtitle" id="cpu-workers-hint">
+            Applies to synthetic rendering, audio mastering and signal checks.
+            The studio limits jobs to the CPUs available to this process.
+          </p>
+        </div>
+
+        <div class="card mt-lg">
           <h3>Queue Activity</h3>
           <pre class="code-box" id="queue-log-box">Open a workspace and click Build Queue.</pre>
         </div>

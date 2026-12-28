@@ -598,6 +598,11 @@
     }
   }
 
+  function cpuWorkerOptions() {
+    const value = $("cpu-workers").value;
+    return value ? { max_workers: Number(value) } : {};
+  }
+
   async function refreshQueue() {
     try {
       const res = await apiGet("/api/queue/status");
@@ -821,19 +826,32 @@
       }
     });
     $("btn-run-queue").addEventListener("click", async () => {
+      const button = $("btn-run-queue");
+      button.disabled = true;
+      button.textContent = "Rendering…";
       try {
-        const res = await apiPost("/api/queue/run", { batch_size: 16 });
-        showToast(`Rendered ${res.report.succeeded} jobs.`, "success");
-        refreshQueue();
+        const { report } = await apiPost("/api/queue/run", {
+          use_subprocess: true,
+          batch_size: 16,
+          ...cpuWorkerOptions(),
+        });
+        showToast(
+          `Rendered ${report.succeeded} jobs. ${report.failed} failed.`,
+          report.failed ? "error" : "success"
+        );
       } catch (err) {
         showToast(`Run queue failed: ${err.message}`, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Run Batch";
+        refreshQueue();
       }
     });
 
     // Quality Review
     $("btn-master-audio").addEventListener("click", async () => {
       try {
-        const res = await apiPost("/api/audio/master", {});
+        const res = await apiPost("/api/audio/master", cpuWorkerOptions());
         showToast(`Mastered ${res.result.mastered_count} audio files.`, "success");
         refreshQcResults();
       } catch (err) {
@@ -842,7 +860,7 @@
     });
     $("btn-run-qc").addEventListener("click", async () => {
       try {
-        const res = await apiPost("/api/qc/run", {});
+        const res = await apiPost("/api/qc/run", cpuWorkerOptions());
         showToast(`QC evaluated ${res.result.evaluated} artifacts (${res.result.passed} passed).`, "success");
         refreshQcResults();
       } catch (err) {

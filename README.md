@@ -174,6 +174,25 @@ Run the dependency-free test suite (zero AI models, zero PyTorch, zero GPU requi
 PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+### Parallel CPU jobs
+
+After preparing a workspace and building its synthetic render queue, run each step with
+your preferred CPU limit. The **Generation Queue** view in the Electron app has the
+same setting for all three steps.
+
+```bash
+wow-voice-remaker queue run --project ./projects/demo --workers 8
+wow-voice-remaker audio master --project ./projects/demo --workers 8
+wow-voice-remaker qc run --project ./projects/demo --workers 8
+```
+
+Omit `--workers` for automatic sizing (up to eight jobs, leaving one CPU free when
+possible). An explicit limit is capped at the process's available CPU count. Use
+`--workers 1` for serial operation. `--batch-size` limits the jobs fetched together
+and `--max-jobs` limits the entire queue run. Each synthetic subprocess has one
+active job. Custom model workers, in-process synthesis and shared ASR calls stay
+serial. Pausing drains running jobs and leaves unstarted jobs pending.
+
 ## Repository map
 
 ```text

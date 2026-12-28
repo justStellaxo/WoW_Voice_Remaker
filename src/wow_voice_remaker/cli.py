@@ -469,10 +469,13 @@ def _cmd_queue_run(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
         if args.provider == "synthetic-worker":
             report = svc.run_render_queue_subprocess(
+                max_workers=args.workers,
                 batch_size=args.batch_size,
                 max_jobs=args.max_jobs,
             )
         else:
+            if args.workers not in (None, 1):
+                raise ValueError("In-process synthesis requires --workers 1")
             report = svc.run_render_queue(
                 batch_size=args.batch_size,
                 max_jobs=args.max_jobs,
@@ -528,6 +531,7 @@ def _cmd_audio_master(args: argparse.Namespace) -> int:
         result = svc.master_succeeded_jobs(
             preset_id=args.preset,
             force_remaster=args.force,
+            max_workers=args.workers,
         )
     text = (
         f"Mastered {result['mastered_count']} job(s) "
@@ -547,6 +551,7 @@ def _cmd_qc_run(args: argparse.Namespace) -> int:
         result = svc.run_qc(
             asr_provider=asr_provider,
             include_already_checked=args.recheck,
+            max_workers=args.workers,
         )
     text = (
         f"QC evaluated {result['evaluated']} delivery artifact(s): "
@@ -767,6 +772,15 @@ def _add_project_and_json_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_workers_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--workers",
+        "--max-workers",
+        type=int,
+        help="Parallel CPU jobs (default: automatic, up to 8). Use 1 for serial execution.",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI parser with all studio workflow subcommands."""
     parser = argparse.ArgumentParser(
@@ -966,6 +980,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     q_run = queue_sub.add_parser("run", help="Run pending render queue jobs.")
     _add_project_and_json_args(q_run)
+    _add_workers_arg(q_run)
     q_run.add_argument(
         "--provider",
         choices=("synthetic-worker", "synthetic-inproc"),
@@ -994,6 +1009,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     a_master = audio_sub.add_parser("master", help="Master succeeded renders via FFmpeg.")
     _add_project_and_json_args(a_master)
+    _add_workers_arg(a_master)
     a_master.add_argument("--preset", default=None)
     a_master.add_argument("--force", action="store_true")
     a_master.set_defaults(handler=_cmd_audio_master)
@@ -1004,6 +1020,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     qc_run = qc_sub.add_parser("run", help="Run Signal + optional ASR QC on delivery artifacts.")
     _add_project_and_json_args(qc_run)
+    _add_workers_arg(qc_run)
     qc_run.add_argument("--asr-provider", choices=("mock", "none"), default="none")
     qc_run.add_argument("--recheck", action="store_true")
     qc_run.set_defaults(handler=_cmd_qc_run)
@@ -1116,7 +1133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         return int(handler(args))
-    except RemakerError as exc:
+    except (RemakerError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

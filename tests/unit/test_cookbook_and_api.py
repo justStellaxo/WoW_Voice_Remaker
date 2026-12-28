@@ -756,7 +756,7 @@ class TestStudioAPIServer(unittest.TestCase):
                     f"{base}/api/queue/run",
                     method="POST",
                     token=tok,
-                    body={"batch_size": 8, "max_jobs": 2},
+                    body={"batch_size": 8, "max_jobs": 2, "max_workers": 2},
                 )
                 self.assertEqual(code, 200)
                 self.assertEqual(qr_res["report"]["succeeded"], 2)

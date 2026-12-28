@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from tests.helpers import temp_workspace
 from wow_voice_remaker.config import ProjectPaths
@@ -31,6 +33,7 @@ from wow_voice_remaker.queue import (
     QueueStatusSummary,
     RenderQueueManager,
 )
+from wow_voice_remaker.services.studio_service import StudioService, cpu_worker_count
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import AssignmentResolver
 from wow_voice_remaker.voices.registry import VoiceRegistry
@@ -650,6 +653,111 @@ class TestRenderQueue(unittest.TestCase):
         self.assertEqual(rep_final.processed, 3)
         self.assertEqual(rep_final.succeeded, 3)
         self.assertEqual(self.queue.status(self.project_id).counts_by_state["succeeded"], 4)
+
+    def test_parallel_synthesis_drains_on_pause_and_honors_job_limit(self) -> None:
+        for index in range(7):
+            self._add_utterance(f"u{index}", f"Report number {index}.")
+        self._build_default()
+        gate = threading.Barrier(3, timeout=10)
+        threads: set[int] = set()
+
+        def meet(_: SynthesisRequest, call: int) -> None:
+            threads.add(threading.get_ident())
+            if call == 1:
+                gate.wait()
+
+        providers = [_ScriptedTTSProvider(meet) for _ in range(3)]
+        checks = iter([False, False, False, True])
+        report = self.queue.run_batch(
+            self.project_id,
+            providers[0],
+            additional_providers=providers[1:],
+            should_pause=lambda: next(checks),
+        )
+        self.assertTrue(report.paused)
+        self.assertEqual(len(threads), 3)
+        self.assertEqual(report.processed, report.succeeded)
+        self.assertEqual(report.succeeded, 3)
+        self.assertEqual(self.queue.status(self.project_id).counts_by_state["running"], 0)
+        self.assertEqual([len(p.calls) for p in providers], [1, 1, 1])
+
+        resumed = self.queue.run_batch(
+            self.project_id, providers[0], additional_providers=providers[1:], max_jobs=2
+        )
+        self.assertEqual(resumed.processed, 2)
+        self.assertEqual(resumed.succeeded, 2)
+        requests = [r for p in providers for r in p.calls]
+        self.assertEqual(len({r.job_id for r in requests}), 5)
+        self.assertEqual(self.queue.status(self.project_id).counts_by_state["pending"], 2)
+        self.assertFalse(list(self.paths.cache_dir.glob(".synth-*")))
+
+    def test_parallel_failures_are_isolated_and_retried_only_on_resume(self) -> None:
+        for index in range(4):
+            self._add_utterance(f"u{index}", f"Line {index}.")
+        self._build_default()
+
+        def inject(request: SynthesisRequest, _: int) -> None:
+            if request.text == "Line 0.":
+                raise WorkerError("E_TIMEOUT", "Busy", retryable=True)
+            if request.text == "Line 1.":
+                raise WorkerError("E_CANCELLED", "Stopped")
+
+        providers = [_ScriptedTTSProvider(inject) for _ in range(2)]
+        report = self.queue.run_batch(
+            self.project_id, providers[0], additional_providers=providers[1:], batch_size=2
+        )
+        self.assertEqual(report, QueueRunReport(4, 2, 0, 1, 1, False, 0))
+        self.assertEqual(sum(len(p.calls) for p in providers), 4)
+        self.assertEqual(self.queue.status(self.project_id).counts_by_state["pending"], 1)
+        self.assertEqual(self.queue.run_batch(self.project_id, SyntheticTTSProvider()).succeeded, 1)
+
+    def test_expired_attempt_cannot_finish_or_fail_a_new_lease(self) -> None:
+        for index in range(2):
+            self._add_utterance(f"u{index}", f"Late {index}.")
+        self._build_default()
+        gate = threading.Barrier(2, timeout=10)
+
+        def replace_lease(request: SynthesisRequest, _: int) -> None:
+            gate.wait()
+            # Simulate another process reclaiming the job before the old worker responds.
+            with ProjectDatabase(self.paths.db_path) as db:
+                db.execute(
+                    "UPDATE render_job SET lease_owner = ?, attempt_count = 2 WHERE id = ?",
+                    ("new-worker", request.job_id),
+                )
+            if request.text == "Late 1.":
+                raise WorkerError("E_TIMEOUT", "Late error", retryable=True)
+
+        report = self.queue.run_batch(
+            self.project_id,
+            _ScriptedTTSProvider(replace_lease),
+            additional_providers=[_ScriptedTTSProvider(replace_lease)],
+        )
+        self.assertEqual(report, QueueRunReport(2, 0, 0, 0, 2, False, 0))
+        for job in self.queue.list_jobs(self.project_id):
+            self.assertEqual(job["lease_owner"], "new-worker")
+            self.assertEqual(job["state"], "running")
+            self.assertIsNone(job["master_artifact_id"])
+            self.assertIsNone(job["error_code"])
+        self.assertFalse(list(self.paths.cache_dir.glob(".synth-*")))
+
+    def test_worker_budget_and_exclusive_custom_command(self) -> None:
+        with patch("os.process_cpu_count", return_value=12, create=True):
+            self.assertEqual(cpu_worker_count(), 8)
+            self.assertEqual(cpu_worker_count(11), 11)
+            self.assertEqual(cpu_worker_count(99), 12)
+        with patch("os.process_cpu_count", return_value=1, create=True):
+            self.assertEqual(cpu_worker_count(), 1)
+        for invalid in [True, 0, -1, 2.5, "2"]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                cpu_worker_count(invalid)
+        provider = _ScriptedTTSProvider()
+        with self.assertRaisesRegex(ValueError, "separate provider"):
+            self.queue.run_batch(self.project_id, provider, additional_providers=[provider])
+        with self.assertRaisesRegex(ValueError, "custom worker"):
+            StudioService(self.paths.root).run_render_queue_subprocess(
+                worker_command=["never-executed"], max_workers=2
+            )
 
     def test_cooperative_pause_resume_and_max_jobs(self) -> None:
         for i in range(1, 7):

@@ -1117,6 +1117,12 @@ Confirm all assertions pass:
 
 ### 5.6 Open local AI handoff checklist, ownership, quality gates, and required evidence
 
+The WoW Voice team added bounded CPU rendering on `master` on 2026-12-28.
+`tests/unit/test_render_queue.py` exercises simultaneous workers, pause, retries,
+cancellation and late completions after reassignment. The 50-line export test checks
+the parallel output against the same reference files. Real model workers still need
+the separate hardware checks below.
+
 This handoff section tracks the exact open work for the next session on GPU hardware so development can continue seamlessly without re-discovering architectural rules.
 
 #### Status and responsibilities

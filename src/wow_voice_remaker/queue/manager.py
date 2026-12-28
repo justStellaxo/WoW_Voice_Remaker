@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,7 +23,7 @@ from wow_voice_remaker.domain import (
     canonical_json,
     utc_now_iso,
 )
-from wow_voice_remaker.providers.contracts import SynthesisRequest, TTSProvider
+from wow_voice_remaker.providers.contracts import SynthesisRequest, SynthesisResult, TTSProvider
 from wow_voice_remaker.queue.cache_key import (
     RenderCacheKeyInput,
     compute_render_cache_key,
@@ -701,6 +703,7 @@ class RenderQueueManager:
         self,
         job_id: str,
         cached_master_artifact_id: str,
+        lease_owner: str,
     ) -> str:
         """Transition a running job to `succeeded` using a verified cached master artifact.
 
@@ -719,7 +722,7 @@ class RenderQueueManager:
                     error_message = NULL,
                     master_artifact_id = ?,
                     updated_at = ?
-                WHERE id = ? AND state = ?
+                WHERE id = ? AND state = ? AND lease_owner = ?
                 """,
                 (
                     JobState.SUCCEEDED.value,
@@ -727,6 +730,7 @@ class RenderQueueManager:
                     now,
                     job_id,
                     JobState.RUNNING.value,
+                    lease_owner,
                 ),
             )
             if cur.rowcount == 1:
@@ -738,6 +742,7 @@ class RenderQueueManager:
         *,
         project_id: str,
         job_id: str,
+        lease_owner: str,
         wav_path: Path,
         sample_rate_hz: int,
         channels: int,
@@ -745,8 +750,8 @@ class RenderQueueManager:
     ) -> str:
         """Store master WAV, insert `artifact` row, and mark job `succeeded` (never `approved`)."""
         pre_state = self.db.fetchone(
-            "SELECT state FROM render_job WHERE id = ?",
-            (job_id,),
+            "SELECT state FROM render_job WHERE id = ? AND lease_owner = ?",
+            (job_id, lease_owner),
         )
         if pre_state is None or str(pre_state["state"]) != JobState.RUNNING.value:
             return "cancelled"
@@ -757,8 +762,8 @@ class RenderQueueManager:
 
         with self.db.transaction():
             state_row = self.db.fetchone(
-                "SELECT state FROM render_job WHERE id = ?",
-                (job_id,),
+                "SELECT state FROM render_job WHERE id = ? AND lease_owner = ?",
+                (job_id, lease_owner),
             )
             if state_row is None or str(state_row["state"]) != JobState.RUNNING.value:
                 return "cancelled"
@@ -797,7 +802,7 @@ class RenderQueueManager:
                     error_message = NULL,
                     master_artifact_id = ?,
                     updated_at = ?
-                WHERE id = ? AND state = ?
+                WHERE id = ? AND state = ? AND lease_owner = ?
                 """,
                 (
                     JobState.SUCCEEDED.value,
@@ -805,6 +810,7 @@ class RenderQueueManager:
                     now,
                     job_id,
                     JobState.RUNNING.value,
+                    lease_owner,
                 ),
             )
         return "succeeded"
@@ -812,78 +818,49 @@ class RenderQueueManager:
     def _record_job_error(
         self,
         *,
-        job_id: str,
-        attempt_count: int,
-        max_attempts: int,
+        leased: Mapping[str, Any],
+        lease_owner: str,
         exc: Exception,
     ) -> str:
-        """Persist failure state (or retry back to `pending`), returning outcome category."""
-        now = utc_now_iso()
+        """A cancelled or re-leased job can no longer be changed by this attempt."""
+        next_state = JobState.FAILED
         if isinstance(exc, WorkerError):
             error_code = exc.code
             error_message = exc.message
             if exc.code == "E_CANCELLED":
-                with self.db.transaction():
-                    self.db.execute(
-                        """
-                        UPDATE render_job
-                        SET state = ?,
-                            lease_owner = NULL,
-                            lease_expires_at = NULL,
-                            error_code = ?,
-                            error_message = ?,
-                            updated_at = ?
-                        WHERE id = ? AND state = ?
-                        """,
-                        (
-                            JobState.CANCELLED.value,
-                            error_code,
-                            error_message,
-                            now,
-                            job_id,
-                            JobState.RUNNING.value,
-                        ),
-                    )
-                return "cancelled"
-            retryable = bool(exc.retryable)
+                next_state = JobState.CANCELLED
+            elif exc.retryable and leased["attempt_count"] < leased["max_attempts"]:
+                next_state = JobState.PENDING
         else:
             error_code = "E_SYNTHESIS_FAILED"
             error_message = f"{type(exc).__name__}: {exc}"
-            retryable = False
 
-        next_state = (
-            JobState.PENDING.value
-            if (retryable and attempt_count < max_attempts)
-            else JobState.FAILED.value
-        )
         with self.db.transaction():
-            self.db.execute(
+            cur = self.db.execute(
                 """
                 UPDATE render_job
-                SET state = ?,
-                    lease_owner = NULL,
-                    lease_expires_at = NULL,
-                    error_code = ?,
-                    error_message = ?,
-                    updated_at = ?
-                WHERE id = ? AND state = ?
+                SET state = ?, lease_owner = NULL, lease_expires_at = NULL,
+                    error_code = ?, error_message = ?, updated_at = ?
+                WHERE id = ? AND state = ? AND lease_owner = ?
                 """,
                 (
-                    next_state,
+                    next_state.value,
                     error_code,
                     error_message,
-                    now,
-                    job_id,
+                    utc_now_iso(),
+                    leased["job_id"],
                     JobState.RUNNING.value,
+                    lease_owner,
                 ),
             )
-        return "failed"
+        return "cancelled" if not cur.rowcount or next_state == JobState.CANCELLED else "failed"
 
     def run_batch(
         self,
         project_id: str,
         tts_provider: TTSProvider,
         *,
+        additional_providers: Sequence[TTSProvider] = (),
         batch_size: int = 16,
         max_jobs: int | None = None,
         lease_owner: str = "worker-1",
@@ -891,7 +868,11 @@ class RenderQueueManager:
         should_pause: Callable[[], bool] | None = None,
         reclaim_stale: bool = True,
     ) -> QueueRunReport:
-        """Lease and execute pending render jobs in bounded batches with crash & pause support."""
+        """Run at most one synthesis at a time per independent provider.
+
+        The caller owns provider lifetimes. Only synthesis leaves the database thread.
+        Pausing stops new leases and lets jobs already in flight finish.
+        """
         if batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {batch_size}")
         if max_jobs is not None and max_jobs < 0:
@@ -902,120 +883,105 @@ class RenderQueueManager:
         if not clean_owner:
             raise ValueError("lease_owner must be non-empty")
 
-        reclaimed_stale = (
-            len(self.reclaim_stale_jobs(project_id)) if reclaim_stale else 0
-        )
-
-        if max_jobs == 0:
-            return QueueRunReport(
-                processed=0,
-                succeeded=0,
-                cache_hits=0,
-                failed=0,
-                cancelled=0,
-                paused=False,
-                reclaimed_stale=reclaimed_stale,
-            )
-
-        processed = 0
-        succeeded = 0
-        cache_hits = 0
-        failed = 0
-        cancelled = 0
+        providers = (tts_provider, *additional_providers)
+        if len({id(p) for p in providers}) != len(providers):
+            raise ValueError("Parallel synthesis requires separate provider instances")
+        # A restarted process may reuse the same label while an expired attempt is finishing.
+        owner = f"{clean_owner}:{uuid.uuid4().hex}"
+        reclaimed_stale = len(self.reclaim_stale_jobs(project_id)) if reclaim_stale else 0
+        available = list(providers[:batch_size])
+        counts: Counter[str] = Counter()
+        attempted: set[str] = set()
         paused = False
-        attempted_job_ids: set[str] = set()
-
         staging_dir = self.artifact_store.data_dir / "cache"
         staging_dir.mkdir(parents=True, exist_ok=True)
+        pending: dict[Future[SynthesisResult], tuple[TTSProvider, dict[str, Any], Path]] = {}
 
-        while True:
-            if max_jobs is not None and processed >= max_jobs:
-                break
-
-            remaining = (max_jobs - processed) if max_jobs is not None else batch_size
-            fetch_limit = min(batch_size, remaining)
-            batch_ids = self._select_pending_batch(
-                project_id,
-                limit=fetch_limit,
-                exclude_job_ids=attempted_job_ids,
-            )
-            if not batch_ids:
-                break
-
-            for job_id in batch_ids:
-                if max_jobs is not None and processed >= max_jobs:
-                    break
-
-                if should_pause is not None and should_pause():
-                    paused = True
-                    break
-
-                leased = self._lease_job(
-                    job_id,
-                    lease_owner=clean_owner,
-                    lease_ttl_seconds=lease_ttl_seconds,
+        def finish(
+            job: dict[str, Any], path: Path, get_result: Callable[[], SynthesisResult]
+        ) -> None:
+            try:
+                result = get_result()
+                if Path(result.output_wav_path).resolve() != path.resolve() or path.is_symlink():
+                    raise SecurityError("Worker returned an unexpected WAV path")
+                outcome = self._complete_with_synthesized_master(
+                    project_id=project_id,
+                    job_id=job["job_id"],
+                    lease_owner=owner,
+                    wav_path=path,
+                    sample_rate_hz=result.sample_rate_hz,
+                    channels=result.channels,
+                    duration_ms=result.duration_ms,
                 )
-                if leased is None:
-                    continue
+            except Exception as exc:
+                outcome = self._record_job_error(leased=job, lease_owner=owner, exc=exc)
+            finally:
+                path.unlink(missing_ok=True)
+            counts[outcome] += 1
 
-                attempted_job_ids.add(job_id)
+        def collect_ready() -> None:
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                provider, job, path = pending.pop(future)
+                available.append(provider)
+                finish(job, path, future.result)
 
-                # Pre-synthesis cache re-check against verified intact master artifact
-                cached_master_id = self._find_intact_cached_master_artifact(
-                    project_id,
-                    str(leased["cache_key"]),
-                    exclude_job_id=job_id,
-                )
-                if cached_master_id is not None:
-                    outcome = self._complete_with_cached_master(job_id, cached_master_id)
-                    if outcome == "cache_hit":
-                        cache_hits += 1
-                    else:
-                        cancelled += 1
-                    processed += 1
-                    continue
-
-                tmp_wav_path = staging_dir / f".synth-{job_id}-{uuid.uuid4().hex[:8]}.wav"
-                try:
-                    request = self._build_synthesis_request(leased, tmp_wav_path)
-                    result = tts_provider.synthesize(request)
-                    outcome = self._complete_with_synthesized_master(
-                        project_id=project_id,
-                        job_id=job_id,
-                        wav_path=Path(result.output_wav_path),
-                        sample_rate_hz=result.sample_rate_hz,
-                        channels=result.channels,
-                        duration_ms=result.duration_ms,
+        parallel = len(available) > 1
+        with ThreadPoolExecutor(max_workers=len(available)) as pool:
+            try:
+                while not paused and (max_jobs is None or len(attempted) < max_jobs):
+                    limit = batch_size
+                    if max_jobs is not None:
+                        limit = min(limit, max_jobs - len(attempted))
+                    batch_ids = self._select_pending_batch(
+                        project_id, limit=limit, exclude_job_ids=attempted
                     )
-                    if outcome == "succeeded":
-                        succeeded += 1
-                    else:
-                        cancelled += 1
-                    processed += 1
-                except Exception as exc:
-                    outcome = self._record_job_error(
-                        job_id=job_id,
-                        attempt_count=int(leased["attempt_count"]),
-                        max_attempts=int(leased["max_attempts"]),
-                        exc=exc,
-                    )
-                    if outcome == "cancelled":
-                        cancelled += 1
-                    else:
-                        failed += 1
-                    processed += 1
-                finally:
-                    tmp_wav_path.unlink(missing_ok=True)
+                    if not batch_ids:
+                        break
+                    for job_id in batch_ids:
+                        if not available:
+                            collect_ready()
+                        if should_pause is not None and should_pause():
+                            paused = True
+                            break
+                        leased = self._lease_job(
+                            job_id, lease_owner=owner, lease_ttl_seconds=lease_ttl_seconds
+                        )
+                        if leased is None:
+                            continue
+                        attempted.add(job_id)
+                        cached = self._find_intact_cached_master_artifact(
+                            project_id, leased["cache_key"], exclude_job_id=job_id
+                        )
+                        if cached is not None:
+                            counts[self._complete_with_cached_master(job_id, cached, owner)] += 1
+                            continue
 
-            if paused:
-                break
+                        tmp = staging_dir / f".synth-{uuid.uuid4().hex}.wav"
+                        try:
+                            request = self._build_synthesis_request(leased, tmp)
+                        except Exception as exc:
+                            counts[self._record_job_error(
+                                leased=leased, lease_owner=owner, exc=exc
+                            )] += 1
+                            continue
+                        if parallel:
+                            worker = available.pop()
+                            future = pool.submit(worker.synthesize, request)
+                            pending[future] = (worker, leased, tmp)
+                        else:
+                            # Keep injected providers on the caller thread in serial mode.
+                            finish(leased, tmp, lambda req=request: tts_provider.synthesize(req))
+            finally:
+                while pending:
+                    collect_ready()
 
         return QueueRunReport(
-            processed=processed,
-            succeeded=succeeded,
-            cache_hits=cache_hits,
-            failed=failed,
-            cancelled=cancelled,
+            processed=sum(counts.values()),
+            succeeded=counts["succeeded"],
+            cache_hits=counts["cache_hit"],
+            failed=counts["failed"],
+            cancelled=counts["cancelled"],
             paused=paused,
             reclaimed_stale=reclaimed_stale,
         )

@@ -8,7 +8,9 @@ import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from wow_voice_remaker.audio.mastering import AudioMasteringPipeline, FFmpegTools, MasteringResult
@@ -97,6 +99,21 @@ from wow_voice_remaker.voices.assignment import AssignmentResolution, Assignment
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
+
+
+def cpu_worker_count(max_workers: int | None = None) -> int:
+    """Budget CPU workers within process affinity and leave headroom in automatic mode."""
+    if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
+        raise ValueError("max_workers must be a positive integer")
+    if hasattr(os, "process_cpu_count"):
+        available = os.process_cpu_count() or 1
+    elif hasattr(os, "sched_getaffinity"):
+        available = len(os.sched_getaffinity(0)) or 1
+    else:
+        available = os.cpu_count() or 1
+    if max_workers is None:
+        return min(8, max(1, available - 1))
+    return min(max_workers, available)
 
 
 class StudioService:
@@ -1125,6 +1142,7 @@ class StudioService:
         engine_id: str | None = None,
         model_revision: str = "synthetic-v1",
         batch_size: int = 16,
+        max_workers: int | None = None,
         max_jobs: int | None = None,
         lease_owner: str = "subprocess-worker",
         lease_ttl_seconds: int = 300,
@@ -1133,26 +1151,38 @@ class StudioService:
         worker_command: Sequence[str] | None = None,
         default_timeout_s: float = 30.0,
     ) -> QueueRunReport:
-        """Spawn a supervised `SyntheticTTSWorker` (or custom worker) subprocess and run queue."""
+        """Run independent CPU workers or one exclusive, user-supplied model worker."""
         if worker_command is not None:
-            supervisor = WorkerSupervisor(
-                worker_command,
-                default_timeout_s=default_timeout_s,
-            )
-            provider = SubprocessTTSProvider(supervisor, auto_start=True)
+            if max_workers is not None and (type(max_workers) is not int or max_workers != 1):
+                raise ValueError("A custom worker command requires max_workers=1")
+            providers = [
+                SubprocessTTSProvider(
+                    WorkerSupervisor(worker_command, default_timeout_s=default_timeout_s)
+                )
+            ]
         else:
-            provider = SubprocessTTSProvider.for_synthetic_worker(
-                sample_rate_hz=sample_rate_hz,
-                engine_id=engine_id or self.config.default_tts_provider,
-                model_revision=model_revision,
-                default_timeout_s=default_timeout_s,
-            )
+            workers = min(cpu_worker_count(max_workers), max(1, batch_size))
+            if max_jobs is not None:
+                workers = min(workers, max(1, max_jobs))
+            providers = [
+                SubprocessTTSProvider.for_synthetic_worker(
+                    sample_rate_hz=sample_rate_hz,
+                    engine_id=engine_id or self.config.default_tts_provider,
+                    model_revision=model_revision,
+                    default_timeout_s=default_timeout_s,
+                )
+                for _ in range(workers)
+            ]
 
-        with provider:
+        with ExitStack() as stack:
+            # Providers start on first synthesis. Empty, paused and cached jobs cost no process.
+            for provider in providers:
+                stack.callback(provider.close)
             mgr = RenderQueueManager(self.db, self._artifact_store)
             return mgr.run_batch(
                 self.project_id,
-                provider,
+                providers[0],
+                additional_providers=providers[1:],
                 batch_size=batch_size,
                 max_jobs=max_jobs,
                 lease_owner=lease_owner,
@@ -1206,6 +1236,7 @@ class StudioService:
         tools: FFmpegTools | None = None,
     ) -> dict[str, Any]:
         """Master succeeded render jobs via real FFmpeg and persist delivery artifacts."""
+        workers = cpu_worker_count(max_workers)
         resolved_tools = tools or FFmpegTools.resolve()
         override_preset: MasteringPreset | None = (
             get_preset(preset_id) if preset_id is not None else None
@@ -1257,12 +1288,6 @@ class StudioService:
                 "delivery_artifact_ids": [],
                 "errors": [],
             }
-
-        workers = (
-            max(1, int(max_workers))
-            if max_workers is not None
-            else min(6, max(1, os.cpu_count() or 1))
-        )
 
         mastered_results: list[tuple[str, MasteringResult, Path]] = []
         errors: list[dict[str, str]] = []
@@ -1354,6 +1379,7 @@ class StudioService:
         tools: FFmpegTools | None = None,
     ) -> dict[str, Any]:
         """Run automated Signal QC (and optional ASR/Text QC) on delivery artifacts."""
+        workers = cpu_worker_count(max_workers)
         resolved_tools = tools or FFmpegTools.resolve()
         status_filter = "" if include_already_checked else "AND a.qc_status = 'pending'"
 
@@ -1419,23 +1445,21 @@ class StudioService:
                 )
                 locale_watchlists[loc] = tuple(str(r["term"]) for r in wrows) + tuple(watchlist)
 
-        workers = (
-            max(1, int(max_workers))
-            if max_workers is not None
-            else min(6, max(1, os.cpu_count() or 1))
-        )
+        asr_lock = Lock()
 
         def _analyze_one(item: tuple[str, Path, str, str]) -> tuple[str, Any, Any]:
             aid, audio_path, spoken_text, loc = item
             sig_rep = signal_analyzer.analyze(audio_path, spoken_text=spoken_text, is_mastered=True)
             txt_rep = None
             if text_analyzer is not None and "QC_DECODE_FAILED" not in sig_rep.failed_codes:
-                txt_rep = text_analyzer.analyze(
-                    audio_path,
-                    spoken_text,
-                    locale=loc,
-                    watchlist=locale_watchlists.get(loc, ()),
-                )
+                # A single shared ASR model can load lazily and is not necessarily reentrant.
+                with asr_lock:
+                    txt_rep = text_analyzer.analyze(
+                        audio_path,
+                        spoken_text,
+                        locale=loc,
+                        watchlist=locale_watchlists.get(loc, ()),
+                    )
             return aid, sig_rep, txt_rep
 
         analyzed: list[tuple[str, Any, Any]] = []
