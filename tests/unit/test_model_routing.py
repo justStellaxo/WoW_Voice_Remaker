@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from tests.helpers import fixture_path, run_cli_capture, temp_dir
-from wow_voice_remaker.domain import ConfigError, SecurityError
+from wow_voice_remaker.domain import ConfigError, InsufficientVramError, SecurityError, sha256_file
 from wow_voice_remaker.queue import RenderQueueManager
 from wow_voice_remaker.security.secrets import MemorySecretStore
 from wow_voice_remaker.server.api import StudioAPIServer
 from wow_voice_remaker.services import StudioService
+from wow_voice_remaker.workers.gpu_probe import MockGpuProbe
+from wow_voice_remaker.workers.local_models import LocalWorkerSpec, worker_spec
 
 
 class TestModelRouting(unittest.TestCase):
@@ -79,3 +86,111 @@ class TestModelRouting(unittest.TestCase):
         for key in ("reference_audio_sha256", "reusable_prompt_sha256"):
             with self.subTest(key=key), self.assertRaises(SecurityError):
                 queue._build_synthesis_request({**leased, key: "0" * 64}, target)
+
+    def _install_fixture(self) -> Path:
+        # The receipt covers invented bytes. Only the substitute Ming module
+        # below knows how to interpret them.
+        folder = self.tmp / "models" / self.engine / "main"
+        folder.mkdir(parents=True)
+        weights = folder / "test.safetensors"
+        weights.write_bytes(b"fixture")
+        (folder / "provision_receipt.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "status": "verified",
+                    "recipe_id": self.engine,
+                    "model_identifier": self.revision,
+                    "revision": "main",
+                    "license": {"license_id": "MIT", "license_accepted": True},
+                    "total_bytes": 7,
+                    "files": [{"path": weights.name, "size": 7, "sha256": sha256_file(weights)}],
+                }
+            ),
+            "utf-8",
+        )
+        return weights
+
+    def test_empty_and_zero_job_runs_do_not_start_a_worker(self) -> None:
+        with patch("wow_voice_remaker.services.studio_service.local_tts_session") as start:
+            self.assertEqual(self.svc.run_render_queue().processed, 0)
+            self._build()
+            self.assertEqual(self.svc.run_render_queue(max_jobs=0).processed, 0)
+            start.assert_not_called()
+
+    def test_unavailable_models_or_devices_leave_attempts_untouched(self) -> None:
+        self._build()
+        env = {
+            "WOW_VR_MODELS_DIR": str(self.tmp / "models"),
+            "WOW_VR_WORKER_VENVS_DIR": str(self.tmp / "venvs"),
+        }
+        with patch.dict(os.environ, env):
+            with self.assertRaisesRegex(ConfigError, "Install and verify"):
+                self.svc.run_render_queue()
+            weights = self._install_fixture()
+            with self.assertRaisesRegex(ConfigError, "worker environment"):
+                self.svc.run_render_queue_subprocess()
+            with self.assertRaisesRegex(ValueError, "one worker"):
+                self.svc.run_render_queue_subprocess(max_workers=2)
+            with (
+                patch.object(LocalWorkerSpec, "command", return_value=["unused"]),
+                patch(
+                    "wow_voice_remaker.workers.local_models.NvidiaSmiGpuProbe",
+                    return_value=MockGpuProbe(available=False),
+                ),
+                self.assertRaises(InsufficientVramError),
+            ):
+                self.svc.run_render_queue()
+            weights.write_bytes(b"changed")
+            with self.assertRaisesRegex(ConfigError, "Install and verify"):
+                self.svc.run_render_queue()
+        (job,) = self.svc.list_render_jobs()
+        self.assertEqual((job["state"], job["attempt_count"]), ("pending", 0))
+        self.assertFalse(self.svc.db.fetchall("SELECT * FROM artifact"))
+
+    def test_project_dispatches_to_selected_worker_and_stores_its_wav(self) -> None:
+        self._build()
+        self._install_fixture()
+        (self.tmp / "ming_tts.py").write_text(
+            """from pathlib import Path
+import os
+
+class MingTTS:
+    sample_rate = 44100
+    def __init__(self, path, *, device, text_normalization):
+        assert (Path(path) / "test.safetensors").read_bytes() == b"fixture"
+        assert os.environ["HF_HUB_OFFLINE"] == "1"
+    def synthesize(self, *, task, text, instruction, **kwargs):
+        assert text.strip() and instruction.strip()
+        assert task == "FREEFORM"
+        return [[0.125, -0.125] * 22050]
+""",
+            encoding="utf-8",
+        )
+        server = StudioAPIServer(models_root=self.tmp / "models", secret_store=MemorySecretStore())
+        self.addCleanup(server.shutdown)
+        server._dispatch("POST", "/api/project/open", {"project_root": str(self.project)})
+        python_path = os.pathsep.join([str(self.tmp), os.environ.get("PYTHONPATH", "")])
+        spec = worker_spec(self.engine)
+        assert spec
+        with (
+            patch.dict(os.environ, {"PYTHONPATH": python_path}),
+            patch(
+                "wow_voice_remaker.workers.local_models.NvidiaSmiGpuProbe",
+                return_value=MockGpuProbe(),
+            ),
+            patch.object(
+                LocalWorkerSpec,
+                "command",
+                return_value=[sys.executable, "-m", spec.default_module, *spec.args],
+            ),
+        ):
+            _, response = server._dispatch("POST", "/api/queue/run", {})
+        self.assertEqual(response["report"]["succeeded"], 1, self.svc.list_render_jobs())
+        (job,) = self.svc.list_render_jobs()
+        art = self.svc.db.fetchone(
+            "SELECT * FROM artifact WHERE id=?", (job["master_artifact_id"],)
+        )
+        self.assertEqual((art["sample_rate_hz"], art["duration_ms"]), (44100, 1000))
+        self.assertEqual(art["approval_status"], "draft")
+        self.assertTrue(self.svc.artifact_store.verify(art["rel_path"], art["sha256"]))

@@ -441,8 +441,10 @@ def _cmd_queue_build(args: argparse.Namespace) -> int:
 
 def _cmd_queue_run(args: argparse.Namespace) -> int:
     with _open_studio_service(args.project) as svc:
-        if args.provider == "synthetic-worker":
+        if args.provider != "synthetic-inproc":
+            engine = None if args.provider == "project" else "synthetic-tts-local"
             report = svc.run_render_queue_subprocess(
+                engine_id=engine,
                 max_workers=args.workers,
                 batch_size=args.batch_size,
                 max_jobs=args.max_jobs,
@@ -450,7 +452,10 @@ def _cmd_queue_run(args: argparse.Namespace) -> int:
         else:
             if args.workers not in (None, 1):
                 raise ValueError("In-process synthesis requires --workers 1")
+            from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
+
             report = svc.run_render_queue(
+                tts_provider=SyntheticTTSProvider(),
                 batch_size=args.batch_size,
                 max_jobs=args.max_jobs,
             )
@@ -957,8 +962,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_workers_arg(q_run)
     q_run.add_argument(
         "--provider",
-        choices=("synthetic-worker", "synthetic-inproc"),
-        default="synthetic-worker",
+        choices=("project", "synthetic-worker", "synthetic-inproc"),
+        default="project",
+        help="Use the project provider by default, or select a synthetic test worker.",
     )
     q_run.add_argument("--batch-size", type=int, default=16)
     q_run.add_argument("--max-jobs", type=int, default=None)

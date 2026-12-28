@@ -144,7 +144,7 @@ class QueuePresenter:
         *,
         sample_rate_hz: int = 44100,
         engine_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         batch_size: int = 16,
         max_workers: int | None = None,
         max_jobs: int | None = None,
@@ -152,7 +152,7 @@ class QueuePresenter:
         lease_ttl_seconds: int = 300,
         reclaim_stale: bool = True,
         worker_command: Sequence[str] | None = None,
-        default_timeout_s: float = 30.0,
+        default_timeout_s: float | None = None,
     ) -> Any:
         """Run queued jobs through a supervised worker subprocess via StudioService."""
         svc = self._require_service()

@@ -104,7 +104,7 @@ from wow_voice_remaker.text.pronunciation import PronunciationDictionary, Pronun
 from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.registry import VoiceRegistry
-from wow_voice_remaker.workers.local_models import worker_spec
+from wow_voice_remaker.workers.local_models import local_tts_session, worker_spec
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
 
 
@@ -1069,7 +1069,6 @@ class StudioService:
         archetype_hints: dict[str, str] | None = None,
     ) -> DesignVoiceResult:
         """Audition an original voice description via a TTSProvider and store WAV in references."""
-        provider = tts_provider or SyntheticTTSProvider()
         req_id = f"aud-{uuid.uuid4().hex[:12]}"
         out_path = self._paths.references_dir / f"{req_id}.wav"
         req = DesignVoiceRequest(
@@ -1081,7 +1080,13 @@ class StudioService:
             seed=seed,
             archetype_hints=dict(archetype_hints or {}),
         )
-        return provider.design_voice(req)
+        if tts_provider is not None:
+            return tts_provider.design_voice(req)
+        engine = self.config.default_tts_provider
+        if engine == "synthetic-tts-local":
+            return SyntheticTTSProvider().design_voice(req)
+        with local_tts_session(self.recipe_registry, engine, needs_voice_design=True) as provider:
+            return provider.design_voice(req)
 
     # ------------------------------------------------------------------
     # Render queue & synthesis
@@ -1123,7 +1128,13 @@ class StudioService:
         should_pause: Callable[[], bool] | None = None,
         reclaim_stale: bool = True,
     ) -> QueueRunReport:
-        """Run queued render jobs using an in-process or supplied `TTSProvider`."""
+        """Use the selected project worker unless a provider is supplied explicitly."""
+        if tts_provider is None and self.config.default_tts_provider != "synthetic-tts-local":
+            return self.run_render_queue_subprocess(
+                batch_size=batch_size, max_jobs=max_jobs, lease_owner=lease_owner,
+                lease_ttl_seconds=lease_ttl_seconds, should_pause=should_pause,
+                reclaim_stale=reclaim_stale,
+            )
         provider = tts_provider or SyntheticTTSProvider()
         mgr = RenderQueueManager(self.db, self._artifact_store)
         return mgr.run_batch(
@@ -1142,7 +1153,7 @@ class StudioService:
         *,
         sample_rate_hz: int = 44100,
         engine_id: str | None = None,
-        model_revision: str = "synthetic-v1",
+        model_revision: str | None = None,
         batch_size: int = 16,
         max_workers: int | None = None,
         max_jobs: int | None = None,
@@ -1151,9 +1162,45 @@ class StudioService:
         should_pause: Callable[[], bool] | None = None,
         reclaim_stale: bool = True,
         worker_command: Sequence[str] | None = None,
-        default_timeout_s: float = 30.0,
+        default_timeout_s: float | None = None,
+        models_root: Path | None = None,
     ) -> QueueRunReport:
-        """Run independent CPU workers or one exclusive, user-supplied model worker."""
+        """Run the selected local model, a supplied worker, or parallel synthetic workers."""
+        if worker_command is None and engine_id is None:
+            engine_id = self.config.default_tts_provider
+        if worker_command is None and engine_id != "synthetic-tts-local":
+            engine, revision = self._tts_identity(engine_id, model_revision)
+            if worker_spec(engine) and revision != self.get_recipe(engine).model_identifier:
+                raise ConfigError("The installed model does not match the requested revision")
+            if max_workers is not None and (type(max_workers) is not int or max_workers != 1):
+                raise ValueError("A local model runs in one worker. Use max_workers=1.")
+            if batch_size < 1 or (max_jobs is not None and max_jobs < 0):
+                raise ValueError("Invalid batch size or job limit")
+            if max_jobs == 0 or not self.db.fetchone(
+                "SELECT 1 FROM render_job WHERE project_id=? AND state IN ('pending','running')",
+                (self.project_id,),
+            ):
+                return QueueRunReport(0, 0, 0, 0, 0, False, 0)
+            needs_design = engine == "qwen3-tts-1.7b-base" and bool(self.db.fetchone(
+                """SELECT 1 FROM render_job j JOIN voice_profile p ON p.id=j.voice_profile_id
+                    WHERE j.project_id=? AND j.provider_id=? AND j.model_revision=?
+                      AND j.state IN ('pending','running') AND p.reference_audio_sha256 IS NULL
+                      AND p.reusable_prompt_sha256 IS NULL LIMIT 1""",
+                (self.project_id, engine, revision),
+            ))
+            with local_tts_session(
+                self.recipe_registry, engine, models_root=models_root,
+                timeout_s=default_timeout_s if default_timeout_s is not None else 180.0,
+                needs_voice_design=needs_design,
+            ) as provider:
+                return self.run_render_queue(
+                    tts_provider=provider, batch_size=batch_size, max_jobs=max_jobs,
+                    lease_owner=lease_owner, lease_ttl_seconds=lease_ttl_seconds,
+                    should_pause=should_pause, reclaim_stale=reclaim_stale,
+                )
+
+        if default_timeout_s is None:
+            default_timeout_s = 30.0
         if worker_command is not None:
             if max_workers is not None and (type(max_workers) is not int or max_workers != 1):
                 raise ValueError("A custom worker command requires max_workers=1")
@@ -1163,6 +1210,8 @@ class StudioService:
                 )
             ]
         else:
+            if model_revision is None:
+                model_revision = "synthetic-v1"
             if engine_id not in (None, "synthetic-tts-local") or model_revision != "synthetic-v1":
                 raise ValueError("The built-in subprocess can only run the synthetic provider")
             workers = min(cpu_worker_count(max_workers), max(1, batch_size))

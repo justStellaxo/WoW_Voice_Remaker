@@ -57,6 +57,7 @@ from wow_voice_remaker.domain import (
     SecurityError,
     utc_now_iso,
 )
+from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.security.secrets import (
     KeyringSecretStore,
@@ -729,7 +730,7 @@ class StudioAPIServer:
 
         if method == "POST" and path == "/api/queue/run":
             max_workers = body.get("max_workers")
-            use_subprocess = _boolean(body, "use_subprocess", max_workers is not None)
+            use_subprocess = _boolean(body, "use_subprocess", True)
             if not use_subprocess and max_workers is not None and (
                 type(max_workers) is not int or max_workers != 1
             ):
@@ -739,6 +740,7 @@ class StudioAPIServer:
             if use_subprocess:
                 report = self._with_service(
                     lambda svc: svc.run_render_queue_subprocess(
+                        models_root=self._models_root,
                         max_workers=max_workers,
                         batch_size=batch_size,
                         max_jobs=int(max_jobs) if max_jobs is not None else None,
@@ -747,6 +749,7 @@ class StudioAPIServer:
             else:
                 report = self._with_service(
                     lambda svc: svc.run_render_queue(
+                        tts_provider=SyntheticTTSProvider(),
                         batch_size=batch_size,
                         max_jobs=int(max_jobs) if max_jobs is not None else None,
                     ).to_dict()

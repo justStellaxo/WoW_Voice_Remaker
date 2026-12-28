@@ -851,7 +851,8 @@
         const { report } = await apiPost("/api/queue/run", {
           use_subprocess: true,
           batch_size: 16,
-          ...cpuWorkerOptions(),
+          ...(state.activeProject?.default_tts_provider === "synthetic-tts-local"
+            ? cpuWorkerOptions() : { max_workers: 1 }),
         });
         showToast(
           `Rendered ${report.succeeded} jobs. ${report.failed} failed.`,

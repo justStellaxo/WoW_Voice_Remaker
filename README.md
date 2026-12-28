@@ -193,6 +193,24 @@ and `--max-jobs` limits the entire queue run. Each synthetic subprocess has one
 active job. Custom model workers, in-process synthesis and shared ASR calls stay
 serial. Pausing drains running jobs and leaves unstarted jobs pending.
 
+### Installed local speech engines
+
+`queue run` uses the project's selected provider. For the built-in synthetic
+provider it runs parallel CPU workers. For Ming, VoxCPM2 and Qwen3 it checks
+the installed files, starts one isolated local worker and checks the GPU memory
+budget. The desktop uses its CPU job selector for synthetic speech, mastering
+and signal checks. Model inference stays serial.
+
+Install the studio package and the corresponding [runtime](docs/MODELS.md)
+in the worker's [isolated environment](docs/IMPLEMENTATION_PLAN.md#52-isolated-per-engine-worker-environments).
+Use `WOW_VR_WORKER_VENVS_DIR` to change the parent of the worker environments
+and `WOW_VR_MODELS_DIR` to change the local model directory. Download the
+selected weights after license review. Qwen voice design also needs the
+VoiceDesign companion. A missing installation leaves jobs pending.
+Projects with old real-model jobs labeled `synthetic-v1` need a queue rebuild.
+Explicit `--provider synthetic-worker` and `--provider synthetic-inproc` runs
+only process matching synthetic jobs.
+
 ## Repository map
 
 ```text

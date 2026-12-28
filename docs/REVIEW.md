@@ -212,3 +212,12 @@ models. The service, CLI, Qt and desktop API now resolve the recipe's model ID
 unless an explicit revision is supplied. Voice design instructions reach
 the model worker. If a referenced WAV or reusable prompt has disappeared,
 the queue refuses to substitute a newly designed voice.
+
+The desktop and CLI previously only launched the synthetic provider after
+activating a real model. The studio now resolves the selected worker, checks
+installation receipts and the GPU budget, verifies the handshake and limits
+local model execution to a single worker. Missing model files, a missing
+worker environment and an unavailable GPU leave the attempt counter unchanged.
+An API-to-WAV test runs the packaged worker in a subprocess with an invented
+Ming module and a simulated GPU probe. It stores a verified 44.1 kHz draft
+master. This tests the integration path without loading any neural model.
