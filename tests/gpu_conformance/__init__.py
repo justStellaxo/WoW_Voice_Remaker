@@ -28,15 +28,7 @@ RTX_4090_TOTAL_VRAM_MB = 24_576
 DEFAULT_VRAM_CLEANUP_TOLERANCE_MB = 500
 
 
-GPU_WORKER_SPECS: dict[str, GpuWorkerSpec] = {
-    **{spec.worker_id: spec for spec in BUNDLED_WORKERS},
-    "fish-drama-3": GpuWorkerSpec(
-        worker_id="fish-drama-3",
-        recipe_id="fish-audio-drama-3",
-        venv_dir_name="fish-drama3",
-        default_module="wow_voice_remaker_worker_fish",
-    ),
-}
+GPU_WORKER_SPECS: dict[str, GpuWorkerSpec] = {spec.worker_id: spec for spec in BUNDLED_WORKERS}
 
 SUPPORTED_GPU_WORKERS: tuple[str, ...] = tuple(GPU_WORKER_SPECS.keys())
 DEFAULT_GPU_WORKERS: tuple[str, ...] = (

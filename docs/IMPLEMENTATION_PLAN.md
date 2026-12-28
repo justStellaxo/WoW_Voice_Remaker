@@ -640,7 +640,7 @@ flowchart LR
   - `qwen3-tts-1.7b-base` & `qwen3-tts-1.7b-voicedesign` (`Qwen/Qwen3-TTS-12Hz-1.7B-*`, Apache-2.0, ~4.5 GB BF16, 24 kHz, `primary_default`)
   - `moss-tts-local-v1.5` (`OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5`, Apache-2.0, 48 kHz stereo, `alternative`), `moss-tts-8b-v1.5` (`OpenMOSS-Team/MOSS-TTS-v1.5`, Apache-2.0, 24 kHz, `alternative`), `moss-voice-generator` (`alternative`)
   - `omnivoice` (`k2-fsa/OmniVoice`, Apache-2.0 code / CC-BY-NC weights, 0.6B, 600+ langs, `alternative`)
-  - `fish-audio-drama-3` (`fishaudio/drama-3`, Fish Audio Community License, 35.9B MoE INT4 ~20–21 GB, `optional_heavy`, `disclosure_requirements: ["fish_community_attribution", "revenue_cap_notice"]`)
+  - `fish-audio-drama-3` (`fishaudio/drama-3`, Fish Audio Community License, 35.9B MoE FP8, at least 48 GB of VRAM, `optional_heavy`, `disclosure_requirements: ["fish_community_attribution", "revenue_cap_notice"]`)
   - `qwen3.8-27b-q4` (text analysis model, Ollama Q4 ~18 GB, `text_analysis`, sequential GPU policy)
   - `synthetic-tts-local` (`internal/synthetic`, `testing_mock`, 0 GB VRAM, CPU-only)
 - CLI commands in WP-0:
@@ -1079,7 +1079,7 @@ Because 2026 TTS engines pin conflicting versions of PyTorch, CUDA wheels, `tran
 | `qwen3-tts-1.7b` | `worker-venvs/qwen3-tts/` | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` + `VoiceDesign` | BF16 (~4.5 GB), reusable Base clone prompts |
 | `moss-tts-v1.5` | `worker-venvs/moss-tts/` | `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` / `8B` + `MOSS-VoiceGenerator`, each with its codec | BF16 (~12–18 GB, calculated), 48 kHz / 24 kHz |
 | `omnivoice` | `worker-venvs/omnivoice/` | `k2-fsa/OmniVoice` | FP16/BF16 (~2–3 GB) |
-| `fish-drama-3` *(optional heavy)* | `worker-venvs/fish-drama3/` | `fishaudio/drama-3` (`fish-speech`) | INT4 (~20–21 GB) or MoE CPU expert offload |
+| `fish-drama-3` *(optional heavy)* | `worker-venvs/fish-drama3/` | `fishaudio/drama-3` (`fish-speech`) | FP8, at least 48 GB of VRAM. Does not fit an RTX 4090 |
 | `faster-whisper-asr` | `worker-venvs/asr-whisper/` | `faster-whisper` (`large-v3-turbo` / `distil-large-v3`) | FP16 (~3–4 GB), run after TTS unload |
 | `qwen3.8-27b` *(optional text)* | External Ollama / `llama-server` | `Qwen3.8-27B` Q4 (~18 GB, 8K–16K ctx) | Managed sequentially via `VramScheduler` |
 
