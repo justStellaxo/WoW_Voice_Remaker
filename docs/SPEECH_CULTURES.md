@@ -74,6 +74,20 @@ there, not that it is the right one. Listen before you confirm it. Speech recogn
 every word right in 39 clips and missed one word in each of the other five. ZONOS3-Mini has no control for Caribbean, New York or West African accents, so
 trolls and goblins still need another way.
 
+VoxCPM2 kept these accents when it cloned nine of our voices on a rented T4 card. The 20 new
+lines ranged from one sentence to a paragraph of 20 seconds:
+
+| Cloned voice | New lines not rated as North American |
+| --- | --- |
+| Dwarf man, elf, Gilnean, undead man, night elf | 10 of 10 by both |
+| Miner | 2 of 3 by both, 3 of 3 by at least one |
+| Dwarf woman | 0 of 3 by both, 3 of 3 by at least one |
+| Draenei | 0 of 2 by both |
+
+The remaining two lines belong to a troll woman without an added accent. Speech recognition
+understood all 17 lines in plain spelling without an error. It misheard some dialect words, for
+example "Och" as "Box".
+
 A clip of a real person needs `--consent` instead of `--generated-with`. Such a clip never
 leaves your computer in a GPU batch.
 
