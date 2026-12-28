@@ -252,3 +252,14 @@ now includes a digest of approved text, voice, delivery and file identities.
 The studio compares the staged records to current approvals at packaging and
 installation. Older manifests are checked using their paths, file digests
 and voice provenance. Existing project audio remains available for review.
+
+## Project isolation and reassignment
+
+In a shared test database the second project could approve another project's
+text or voice, version its voice, resolve a conflict and cancel a render job.
+Those mutations now check the selected project inside the transaction. An
+assignment and cancellation of jobs it displaces commit or roll back together.
+Creating an alternate voice version while keeping the previous version active
+preserves the current assignment and jobs. Both text paths validate a whole
+selection before preparing a line or contacting a text provider. All nine
+project scope cases exercise a database with two project identities.

@@ -774,6 +774,7 @@ def resolve_conflict(
     resolved_by: str,
     *,
     resolution_note: str | None = None,
+    project_id: str | None = None,
 ) -> ConflictRecord:
     """Resolve an open conflict by explicitly choosing the authoritative source."""
     reviewer = resolved_by.strip()
@@ -783,8 +784,8 @@ def resolve_conflict(
     now = utc_now_iso()
     with db.transaction():
         row = db.fetchone(
-            "SELECT * FROM reconciliation_conflict WHERE id = ?",
-            (conflict_id,),
+            "SELECT * FROM reconciliation_conflict WHERE id = ? AND (? IS NULL OR project_id = ?)",
+            (conflict_id, project_id, project_id),
         )
         if row is None:
             raise CorpusImportError(f"Reconciliation conflict not found: {conflict_id!r}")

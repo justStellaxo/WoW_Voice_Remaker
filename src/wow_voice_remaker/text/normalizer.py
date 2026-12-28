@@ -936,6 +936,34 @@ class TextPreparationService:
             created_at=created_at,
         )
 
+    def select_utterances(
+        self,
+        project_id: str,
+        *,
+        locale: str | None = None,
+        utterance_ids: Sequence[str] | None = None,
+    ) -> list[str]:
+        """Validate the entire selection before creating revisions or calling a provider."""
+        query = "SELECT id FROM utterance WHERE project_id = ?"
+        params = [project_id]
+        if locale is not None:
+            query += " AND locale = ?"
+            params.append(locale)
+        if utterance_ids is None:
+            rows = self.db.fetchall(query + " ORDER BY created_at ASC, id ASC", params)
+            return [str(row["id"]) for row in rows]
+
+        selected = list(dict.fromkeys(utterance_ids))
+        for start in range(0, len(selected), 900):
+            batch = selected[start:start + 900]
+            placeholders = ",".join("?" for _ in batch)
+            rows = self.db.fetchall(
+                f"{query} AND id IN ({placeholders})", [*params, *batch]
+            )
+            if len(rows) != len(batch):
+                raise KeyError("Utterance not found in the selected project and locale")
+        return selected
+
     def prepare_project(
         self,
         project_id: str,
@@ -947,29 +975,7 @@ class TextPreparationService:
         max_chunk_chars: int | None = None,
     ) -> list[PreparedRevision]:
         """Prepare all matching utterances in a project and return created revisions."""
-        if utterance_ids is not None:
-            ids = list(utterance_ids)
-        elif locale is not None:
-            rows = self.db.fetchall(
-                """
-                SELECT id FROM utterance
-                WHERE project_id = ? AND locale = ?
-                ORDER BY created_at ASC, id ASC
-                """,
-                (project_id, locale),
-            )
-            ids = [str(r["id"]) for r in rows]
-        else:
-            rows = self.db.fetchall(
-                """
-                SELECT id FROM utterance
-                WHERE project_id = ?
-                ORDER BY created_at ASC, id ASC
-                """,
-                (project_id,),
-            )
-            ids = [str(r["id"]) for r in rows]
-
+        ids = self.select_utterances(project_id, locale=locale, utterance_ids=utterance_ids)
         return [
             self.prepare_utterance(
                 utt_id,

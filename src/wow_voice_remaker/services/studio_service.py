@@ -453,6 +453,7 @@ class StudioService:
             winning_source_id,
             resolved_by,
             resolution_note=resolution_note,
+            project_id=self.project_id,
         )
 
     def coverage_report(
@@ -534,6 +535,11 @@ class StudioService:
         )
         eff_locale = locale or self.config.locale
 
+        prep_service = TextPreparationService(
+            self.db,
+            default_policy=eff_policy,
+            max_chunk_chars=max_chunk_chars,
+        )
         if use_llm:
             reviser = LLMReviser(
                 self.db,
@@ -541,19 +547,9 @@ class StudioService:
                 policy=eff_policy,
                 max_chunk_chars=max_chunk_chars,
             )
-            if utterance_ids is not None:
-                target_ids = list(utterance_ids)
-            else:
-                rows = self.db.fetchall(
-                    """
-                    SELECT id FROM utterance
-                    WHERE project_id = ? AND locale = ?
-                    ORDER BY created_at ASC, id ASC
-                    """,
-                    (self.project_id, eff_locale),
-                )
-                target_ids = [str(r["id"]) for r in rows]
-
+            target_ids = prep_service.select_utterances(
+                self.project_id, locale=eff_locale, utterance_ids=utterance_ids
+            )
             outcomes = [
                 reviser.propose_revision(uid, policy=eff_policy)
                 for uid in target_ids
@@ -575,11 +571,6 @@ class StudioService:
                 "revision_ids": [o.revision_id for o in outcomes],
             }
 
-        prep_service = TextPreparationService(
-            self.db,
-            default_policy=eff_policy,
-            max_chunk_chars=max_chunk_chars,
-        )
         revisions = prep_service.prepare_project(
             self.project_id,
             policy=eff_policy,
@@ -630,9 +621,11 @@ class StudioService:
                 """
                 UPDATE utterance_revision
                 SET approval_status = ?, reviewed_by = ?, reviewed_at = ?
-                WHERE id = ?
+                WHERE id = ? AND utterance_id IN (
+                    SELECT id FROM utterance WHERE project_id = ?
+                )
                 """,
-                (ApprovalStatus.APPROVED.value, reviewer, now, revision_id),
+                (ApprovalStatus.APPROVED.value, reviewer, now, revision_id, self.project_id),
             )
             if cur.rowcount == 0:
                 raise KeyError(f"Utterance revision not found: {revision_id!r}")
@@ -657,25 +650,25 @@ class StudioService:
             else (ApprovalStatus.DRAFT.value,)
         )
         placeholders = ",".join("?" for _ in allowed_statuses)
-        rows = self.db.fetchall(
-            f"""
-            SELECT ur.id, ur.utterance_id
-            FROM utterance_revision ur
-            JOIN utterance u ON u.id = ur.utterance_id
-            WHERE u.project_id = ?
-              AND ur.approval_status IN ({placeholders})
-              AND ur.revision_number = (
-                  SELECT MAX(ur2.revision_number)
-                  FROM utterance_revision ur2
-                  WHERE ur2.utterance_id = ur.utterance_id
-              )
-            """,
-            [self.project_id, *allowed_statuses],
-        )
-        allowed_utt_set = set(utterance_ids) if utterance_ids is not None else None
-        now = utc_now_iso()
-        approved = 0
         with self.db.transaction():
+            rows = self.db.fetchall(
+                f"""
+                SELECT ur.id, ur.utterance_id
+                FROM utterance_revision ur
+                JOIN utterance u ON u.id = ur.utterance_id
+                WHERE u.project_id = ?
+                  AND ur.approval_status IN ({placeholders})
+                  AND ur.revision_number = (
+                      SELECT MAX(ur2.revision_number)
+                      FROM utterance_revision ur2
+                      WHERE ur2.utterance_id = ur.utterance_id
+                  )
+                """,
+                [self.project_id, *allowed_statuses],
+            )
+            allowed_utt_set = set(utterance_ids) if utterance_ids is not None else None
+            now = utc_now_iso()
+            approved = 0
             for row in rows:
                 if allowed_utt_set is not None and str(row["utterance_id"]) not in allowed_utt_set:
                     continue
@@ -986,9 +979,18 @@ class StudioService:
             reviewed_by=reviewed_by,
         )
 
+    def _require_project_voice(self, profile_id: str) -> None:
+        if self.db.fetchone(
+            "SELECT id FROM voice_profile WHERE id = ? AND project_id = ?",
+            (profile_id, self.project_id),
+        ) is None:
+            raise KeyError(f"Voice profile not found in current project: {profile_id!r}")
+
     def approve_voice_profile(self, profile_id: str, reviewed_by: str) -> dict[str, Any]:
         """Enforce provenance/consent checks and approve a voice profile."""
-        return VoiceRegistry(self.db).approve_profile(profile_id, reviewed_by)
+        with self.db.transaction():
+            self._require_project_voice(profile_id)
+            return VoiceRegistry(self.db).approve_profile(profile_id, reviewed_by)
 
     def bump_voice_profile(
         self,
@@ -999,20 +1001,22 @@ class StudioService:
         **updates: Any,
     ) -> dict[str, Any]:
         """Bump a voice profile version and optionally selectively invalidate stale render jobs."""
-        bumped = VoiceRegistry(self.db).bump_profile(
-            profile_id,
-            retire_previous=retire_previous,
-            **updates,
-        )
-        if invalidate_jobs:
-            inv = InvalidationPlanner(self.db).invalidate_for_profile_change(
-                self.project_id,
-                old_profile_id=profile_id,
-                new_profile_id=str(bumped["id"]),
+        with self.db.transaction():
+            self._require_project_voice(profile_id)
+            bumped = VoiceRegistry(self.db).bump_profile(
+                profile_id,
+                retire_previous=retire_previous,
+                **updates,
             )
-            bumped = dict(bumped)
-            bumped["invalidation"] = inv.to_dict()
-        return bumped
+            if invalidate_jobs and retire_previous:
+                inv = InvalidationPlanner(self.db).invalidate_for_profile_change(
+                    self.project_id,
+                    old_profile_id=profile_id,
+                    new_profile_id=str(bumped["id"]),
+                )
+                bumped = dict(bumped)
+                bumped["invalidation"] = inv.to_dict()
+            return bumped
 
     def add_voice_assignment(
         self,
@@ -1025,15 +1029,22 @@ class StudioService:
         assigned_by: str = "system",
     ) -> str:
         """Create an active voice assignment rule at one of the 5 precedence scopes."""
-        return AssignmentResolver(self.db).add_assignment(
-            self.project_id,
-            scope_type,
-            scope_key,
-            voice_profile_id,
-            priority=priority,
-            reason=reason,
-            assigned_by=assigned_by,
-        )
+        with self.db.transaction():
+            rule_id = AssignmentResolver(self.db).add_assignment(
+                self.project_id,
+                scope_type,
+                scope_key,
+                voice_profile_id,
+                priority=priority,
+                reason=reason,
+                assigned_by=assigned_by,
+            )
+            if self.db.fetchone(
+                "SELECT 1 FROM render_job WHERE project_id = ? AND state != 'cancelled' LIMIT 1",
+                (self.project_id,),
+            ):
+                InvalidationPlanner(self.db).invalidate_for_assignment_change(self.project_id)
+            return rule_id
 
     def assign_voices(self) -> list[AssignmentResolution]:
         """Resolve all NPCs in this project across the 5-tier deterministic fallback hierarchy."""
@@ -1262,7 +1273,9 @@ class StudioService:
 
     def cancel_job(self, job_id: str) -> bool:
         """Cancel a pending, running, or failed render job."""
-        return RenderQueueManager(self.db, self._artifact_store).cancel_job(job_id)
+        return RenderQueueManager(self.db, self._artifact_store).cancel_job(
+            job_id, project_id=self.project_id
+        )
 
     def reclaim_stale_jobs(
         self,

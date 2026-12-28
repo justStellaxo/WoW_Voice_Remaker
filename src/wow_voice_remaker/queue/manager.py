@@ -1069,13 +1069,13 @@ class RenderQueueManager:
     # Control actions: cancel, retry, approve
     # ------------------------------------------------------------------
 
-    def cancel_job(self, job_id: str) -> bool:
+    def cancel_job(self, job_id: str, *, project_id: str | None = None) -> bool:
         """Cancel a `pending`, `running`, or `failed` render job. Returns True if cancelled."""
         now = utc_now_iso()
         with self.db.transaction():
             row = self.db.fetchone(
-                "SELECT state FROM render_job WHERE id = ?",
-                (job_id,),
+                "SELECT state FROM render_job WHERE id = ? AND (? IS NULL OR project_id = ?)",
+                (job_id, project_id, project_id),
             )
             if row is None:
                 return False
