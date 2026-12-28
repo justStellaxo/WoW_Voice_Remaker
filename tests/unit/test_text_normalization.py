@@ -335,6 +335,23 @@ class TestPronunciationDictionary(unittest.TestCase):
 
 
 class TestSixStageNormalizationPipeline(unittest.TestCase):
+    def test_regiment_numerals_preserve_possessives_and_first_person(self) -> None:
+        result = normalize_text(
+            "Regiment VII returned. Find regiment VII's satchels. The regiment I joined."
+        )
+        self.assertEqual(
+            result.spoken_text,
+            "Regiment 7 returned. Find regiment 7's satchels. The regiment I joined.",
+        )
+        self.assertEqual(
+            [
+                step["before"]
+                for step in result.transformation_log
+                if step["rule_id"] == "roman_rank"
+            ],
+            ["Regiment VII", "regiment VII"],
+        )
+
     def test_currency_false_positive_guards_and_variants(self) -> None:
         raw = "Pack 20kg crates in 100sec; reward is 1,200g 50s, or 12g45s8c, or 7s 2c."
         result = normalize_text(raw)

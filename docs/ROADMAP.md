@@ -79,9 +79,15 @@ Exit condition: a versioned TBC module passes automated validation and the in-ga
 - Optional translation workflow kept separate from canonical localized sources.
 - Optional remote GPU workers and API providers.
 
-## Local AI integration & quality ownership (open tasks for next session)
+## Local AI integration & quality ownership
 
-- **Status:** Open for target GPU hardware. The complete model-free application, CLI, 7-view PySide6 shell, synthetic/mock providers, real FFmpeg mastering, signal/ASR QC, VoiceOver exporter, and 244-test verification suite are complete on CPU-only hardware; real local AI inference, weight staging, and hardware measurements remain open.
+The WoW Voice team verified the two Regiment VII lines in the 200-line fixture on
+2026-12-28 on `master`. Normalizer `det-v1.1` prepares “Regiment 7” for speech and
+preserves the source, possessives and first-person “I”. The two reference durations
+come from the synthetic worker and FFmpeg. Pronunciation by neural models still
+needs listening and ASR checks.
+
+- **Status** The model-free pipeline runs on CPU. Testing neural inference, staging weights and measuring GPU usage remain open.
 - **Ownership:** The project team (and delegated implementation/verification subagents) owns local AI inference end-to-end through a usable final voice pack — not just API/IPC wiring. This covers local TTS inference, pronunciation, speaker/voice consistency, text fidelity, audio quality, and crash-safe resume. Rights/consent approvals, final human listening selections, and any explicit external time-boxed batch GPU runs remain explicit user decisions.
 - **Strict execution boundary:** Pure local GPU inference on target hardware and optional explicit time-boxed external batch GPU jobs are strictly separated. There is never an automatic cloud fallback, and every workflow step (deterministic normalization, voice assignment, mastering, signal QC, export) must remain usable without any external AI service.
 

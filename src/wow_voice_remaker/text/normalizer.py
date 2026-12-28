@@ -25,7 +25,7 @@ from wow_voice_remaker.text.wow_tokens import (
     strip_presentation_markup,
 )
 
-RULESET_VERSION: str = "det-v1.0"
+RULESET_VERSION: str = "det-v1.1"
 
 # ---------------------------------------------------------------------------
 # Stage 3: Whitespace and punctuation normalization patterns
@@ -100,6 +100,7 @@ _ROMAN_PREFIX_WORDS: tuple[str, ...] = (
     "Seal",
     "Circle",
     "Legion",
+    "Regiment",
     "Battalion",
     "Company",
     "Cohort",
