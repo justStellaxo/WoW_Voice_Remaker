@@ -498,3 +498,13 @@ duplicate FLAC. The delivery link, preset and canonical cache key now
 change in one transaction. A second check treats pre-existing mismatches
 as missing links while still allowing reuse of the verified master.
 Both cases were reproduced with FFmpeg and are covered by end-to-end tests.
+
+## Changes to approved delivery anchors
+
+Updating a delivery anchor used to leave the prior approval and completed
+jobs in place until a separate invalidation call. A fresh export could
+therefore include audio from an earlier acoustic revision. The registry
+now validates anchor values, clears the profile approval and cancels its
+old jobs in the same transaction. Existing audio remains on disk. Identical
+edits preserve approvals and a subsequent invalidation pass is idempotent.
+A version explicitly approved with inherited anchors retains its reviewer.

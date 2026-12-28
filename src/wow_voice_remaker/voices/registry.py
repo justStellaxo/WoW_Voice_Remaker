@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -730,6 +731,9 @@ class VoiceRegistry:
                         reference_audio_sha256=anchor["reference_audio_sha256"],
                         style_params=anchor["style_params"],
                     )
+                if new_profile["status"] == ProfileStatus.APPROVED:
+                    # The explicit review of a new version includes its copied anchors.
+                    self.approve_profile(new_profile["id"], reviewed_by=new_reviewed_by)
 
             if retire_previous:
                 self.retire_profile(profile_id, replaced_by_profile_id=new_profile["id"])
@@ -744,7 +748,7 @@ class VoiceRegistry:
         reference_audio_sha256: str | None = None,
         style_params: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Set or update a named delivery anchor on a profile and refresh its revision hash."""
+        """Change the acoustic revision and invalidate its previous jobs atomically."""
         with self.db.transaction():
             profile = self.require_profile(profile_id)
             if profile["status"] == ProfileStatus.RETIRED.value:
@@ -760,7 +764,29 @@ class VoiceRegistry:
                 )
 
             norm_ref_sha = _normalize_optional_text(reference_audio_sha256)
+            if norm_ref_sha is not None:
+                if not re.fullmatch(r"[a-fA-F0-9]{64}", norm_ref_sha):
+                    raise ProvenanceError("Delivery anchor reference requires a SHA-256 digest")
+                norm_ref_sha = norm_ref_sha.lower()
             params_dict = dict(style_params or {})
+            for key in ("pace", "energy"):
+                if key not in params_dict:
+                    continue
+                val = params_dict[key]
+                if type(val) not in (int, float) or not math.isfinite(val):
+                    raise ValueError(f"Delivery {key} must be a finite number")
+                if key == "pace" and val <= 0:
+                    raise ValueError("Delivery pace must be positive")
+                if key == "energy" and not 0 <= val <= 1:
+                    raise ValueError("Delivery energy must be between 0 and 1")
+            for key in ("instruction", "style"):
+                if key in params_dict and not isinstance(params_dict[key], str):
+                    raise ValueError(f"Delivery {key} must be text")
+            if "tags" in params_dict and (
+                not isinstance(params_dict["tags"], (list, tuple))
+                or not all(isinstance(tag, str) for tag in params_dict["tags"])
+            ):
+                raise ValueError("Delivery tags must be a list of strings")
             params_json = canonical_json(params_dict)
             anchor_id = f"vda-{uuid.uuid4().hex[:16]}"
 
@@ -789,12 +815,27 @@ class VoiceRegistry:
                 supported_languages=profile["supported_languages"],
                 delivery_anchors=updated_anchors,
             )
-            self.db.execute(
-                "UPDATE voice_profile SET profile_revision_hash = ? WHERE id = ?",
-                (new_rev_hash, profile_id),
-            )
-
-        return self._load_anchors_map(profile_id)[norm_label]
+            if new_rev_hash != profile["profile_revision_hash"]:
+                self.db.execute(
+                    """
+                    UPDATE voice_profile
+                    SET profile_revision_hash = ?, status = 'draft', reviewed_by = NULL,
+                        approved_at = NULL
+                    WHERE id = ?
+                    """,
+                    (new_rev_hash, profile_id),
+                )
+                self.db.execute(
+                    """
+                    UPDATE render_job
+                    SET state = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
+                        error_code = 'E_VOICE_PROFILE_INVALIDATED',
+                        error_message = 'Voice delivery anchor changed', updated_at = ?
+                    WHERE project_id = ? AND voice_profile_id = ? AND state != 'cancelled'
+                    """,
+                    (utc_now_iso(), profile["project_id"], profile_id),
+                )
+        return updated_anchors[norm_label]
 
     def get_delivery_anchors(self, profile_id: str) -> dict[str, dict[str, Any]]:
         self.require_profile(profile_id)

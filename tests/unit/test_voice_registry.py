@@ -506,6 +506,29 @@ class TestVoiceRegistry(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.registry.set_delivery_anchor(profile["id"], "neutral")
 
+    def test_anchor_update_validation_and_explicit_version_approval(self) -> None:
+        profile = self.registry.create_profile(
+            self.project_id, slug="speaker", display_name="Guide",
+            design_instruction="A calm and clear guide.",
+            rights_status="original_design", consent_notes="Original test voice.",
+        )
+        self.registry.set_delivery_anchor(profile["id"], "warm", style_params={"energy": 0.6})
+        approved = self.registry.approve_profile(profile["id"], "director")
+        for invalid in (
+            {"reference_audio_sha256": "not a digest"},
+            {"style_params": {"pace": float("inf")}},
+            {"style_params": {"energy": -0.5}},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises((ValueError, ProvenanceError)):
+                self.registry.set_delivery_anchor(profile["id"], "warm", **invalid)
+        self.assertEqual(self.registry.require_profile(profile["id"]), approved)
+        new = self.registry.bump_profile(
+            profile["id"], status=ProfileStatus.APPROVED, reviewed_by="new director",
+        )
+        self.assertEqual(new["status"], "approved")
+        self.assertEqual(new["reviewed_by"], "new director")
+        self.assertEqual(new["delivery_anchors"]["warm"]["style_params"], {"energy": 0.6})
+
     def test_consent_update_requires_review_and_seed_cannot_approve_an_edited_voice(self) -> None:
         seeded = self.registry.seed_archetype_profiles(
             self.project_id, auto_approve=True, reviewed_by="director"

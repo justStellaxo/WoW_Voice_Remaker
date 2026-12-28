@@ -153,6 +153,30 @@ class TestReviewState(unittest.TestCase):
         self.assertEqual(approved["approved_artifact_ids"], [third])
         self.assertEqual(self.svc.list_render_jobs()[0]["state"], "approved")
 
+    def test_editing_a_voice_anchor_withdraws_existing_approvals_and_linked_jobs(self) -> None:
+        self.svc.approve_artifact(self._checked_delivery(), "listener")
+        (job,) = self.svc.list_render_jobs()
+        profile_id = job["voice_profile_id"]
+        build = self.svc.build_export()
+        registry = VoiceRegistry(self.svc.db)
+        registry.set_delivery_anchor(profile_id, "neutral", style_params={"pace": 1.15})
+        with self.subTest("profile"):
+            current = registry.require_profile(profile_id)
+            self.assertEqual(current["status"], "draft")
+            self.assertIsNone(current["approved_at"])
+            self.assertIsNone(current["reviewed_by"])
+        with self.subTest("previous job"):
+            self.assertEqual(self.svc.list_render_jobs()[0]["state"], "cancelled")
+        registry.approve_profile(profile_id, "director")
+        with self.subTest("new build"), self.assertRaises(ExportValidationError):
+            self.svc.build_export()
+        with self.subTest("previous build"), self.assertRaises(ExportValidationError):
+            self.svc.package_export(build["build_id"], self.svc.paths.root / "old.zip")
+        self.assertEqual(self.svc.build_render_queue().created, 1)
+        registry.set_delivery_anchor(profile_id, "NEUTRAL", style_params={"pace": 1.15})
+        self.assertEqual(registry.require_profile(profile_id)["status"], "approved")
+        self.assertEqual(self.svc.run_render_queue().succeeded, 1)
+
     def test_preset_switch_rekeys_the_job_for_the_actual_delivery(self) -> None:
         self.svc.approve_artifact(self._checked_delivery(), "listener")
         (before,) = self.svc.list_render_jobs()

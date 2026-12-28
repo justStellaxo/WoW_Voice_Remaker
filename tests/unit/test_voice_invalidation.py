@@ -474,6 +474,7 @@ class TestVoiceInvalidation(unittest.TestCase):
             "urgent",
             style_params={"pace": 1.15, "energy": 0.85},
         )
+        self.assertEqual(self._job_state("job-b1"), JobState.CANCELLED.value)
         report = self.planner.invalidate_for_profile_change(
             self.project_id,
             self.prof_b["id"],
@@ -482,7 +483,7 @@ class TestVoiceInvalidation(unittest.TestCase):
 
         self.assertEqual(report.affected_npc_ids, ("npc-3",))
         self.assertEqual(report.affected_utterance_ids, ("utt-b1",))
-        self.assertEqual(report.invalidated_job_ids, ("job-b1",))
+        self.assertEqual(report.invalidated_job_ids, ())
         self.assertEqual(self._job_state("job-b1"), JobState.CANCELLED.value)
 
         # All other profiles remain approved and untouched

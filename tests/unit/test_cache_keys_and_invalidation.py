@@ -569,12 +569,15 @@ class TestSelectiveInvalidationWithQueue(unittest.TestCase):
             "urgent",
             style_params={"pace": 1.2, "energy": 0.85},
         )
+        job_b = self.queue.get_job(initial_jobs["rev-b1"]["id"])
+        self.assertEqual(job_b["state"], JobState.CANCELLED)
+        self.assertEqual(job_b["error_code"], "E_VOICE_PROFILE_INVALIDATED")
         inv_b = self.planner.invalidate_for_profile_change(
             self.project_id,
             self.prof_b["id"],
             new_profile_id=None,
         )
-        self.assertEqual(inv_b.invalidated_job_ids, (initial_jobs["rev-b1"]["id"],))
+        self.assertEqual(inv_b.invalidated_job_ids, ())
 
         rebuild_b = self.queue.build_queue(
             self.project_id,
