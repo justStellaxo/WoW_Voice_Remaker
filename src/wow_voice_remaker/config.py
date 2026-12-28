@@ -520,7 +520,9 @@ def run_doctor(
         )
 
     pyside6_available = importlib.util.find_spec("PySide6") is not None
-    keyring_available = importlib.util.find_spec("keyring") is not None
+    from wow_voice_remaker.security.secrets import KeyringSecretStore
+
+    keyring_available = KeyringSecretStore.is_available()
     wow_candidates = discover_wow_installations(extra_roots=extra_wow_roots)
 
     return DoctorReport(

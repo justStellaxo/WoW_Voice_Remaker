@@ -148,7 +148,7 @@
 
     const hfBadge = $("footer-hf-status");
     if (data.hf_token_configured) {
-      hfBadge.textContent = "Configured";
+      hfBadge.textContent = data.hf_token_persistent ? "OS keyring" : "Configured";
       hfBadge.className = "pill pill-green";
     } else {
       hfBadge.textContent = "Not set";
@@ -455,9 +455,12 @@
       return;
     }
     try {
-      await apiPost("/api/cookbook/hf-token", { token });
+      const result = await apiPost("/api/cookbook/hf-token", { token });
       closeHfModal();
-      showToast("Hugging Face token saved securely to SecretStore.", "success");
+      showToast(
+        result.persistent ? "Token saved in your OS keyring." : "Token set for this session.",
+        "success"
+      );
       refreshCookbook();
     } catch (err) {
       showToast(`Failed to save token: ${err.message}`, "error");

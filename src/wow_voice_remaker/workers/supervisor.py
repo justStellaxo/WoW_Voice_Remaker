@@ -87,7 +87,7 @@ class WorkerSupervisor:
         self._sigterm_grace_s = float(sigterm_grace_s)
         self._stderr_max_lines = max(10, int(stderr_max_lines))
         self._client_version = client_version
-        self._redactor = redactor
+        self._redactor = redactor or LogRedactor()
         self._progress_callback = progress_callback
         self._oom_callback = oom_callback
         self._recommended_batch_size = max(1, int(initial_batch_size))
@@ -172,7 +172,9 @@ class WorkerSupervisor:
         return lines[-n:] if n > 0 else []
 
     def _build_env(self) -> dict[str, str]:
-        child_env = dict(os.environ)
+        child_env = {
+            k: v for k, v in os.environ.items() if not k.upper().startswith("WOW_VR_SECRET_")
+        }
         if self._env:
             child_env.update(self._env)
         child_env.setdefault("PYTHONUNBUFFERED", "1")
@@ -242,8 +244,7 @@ class WorkerSupervisor:
                 if not raw:
                     break
                 line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                if self._redactor is not None:
-                    line = self._redactor.redact_text(line)
+                line = self._redactor.redact_text(line)
                 with self._stderr_lock:
                     self._stderr_ring.append(line)
         except (OSError, ValueError):
@@ -347,7 +348,7 @@ class WorkerSupervisor:
                     return
 
                 if is_progress_event(frame):
-                    data = frame.get("data")
+                    data = self._redactor.redact_fields(frame.get("data"))
                     if isinstance(data, dict):
                         with self._lock:
                             self._progress_events.append(data)
@@ -534,7 +535,7 @@ class WorkerSupervisor:
             raise WorkerError(E_MALFORMED_FRAME, f"Missing response payload for {method!r}")
 
         if not resp.get("ok"):
-            err = error_from_response(resp)
+            err = error_from_response(self._redactor.redact_fields(resp))
             if err.code == E_CUDA_OOM:
                 self._handle_oom_telemetry(err, job_id=job_id)
             raise err
@@ -577,6 +578,7 @@ class WorkerSupervisor:
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
         token = session_token or secrets.token_hex(16)
+        self._redactor.register_secret(token)
         result = self._call(
             "handshake",
             {

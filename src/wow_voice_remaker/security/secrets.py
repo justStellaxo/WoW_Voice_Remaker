@@ -6,13 +6,18 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
+
+from wow_voice_remaker.domain import RemakerError
 
 SERVICE_NAMESPACE = "wow-voice-remaker"
 
 _BEARER_RE = re.compile(r"(?i)(authorization\s*:\s*bearer\s+|bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
 _SK_TOKEN_RE = re.compile(r"\b(sk-[A-Za-z0-9_-]{8,})\b")
-_KEY_PARAM_RE = re.compile(r"(?i)(api[_-]?key|token|secret)\s*([=:])\s*([^\s,'\"};]{6,})")
+_KEY_PARAM_RE = re.compile(
+    r"""(?i)((?:api[_-]?key|token|secret|password)["']?\s*[=:]\s*["']?)([^\s,'"\]};]{6,})"""
+)
+_HF_TOKEN_RE = re.compile(r"\bhf_[A-Za-z0-9_-]{8,}\b")
 
 
 @runtime_checkable
@@ -62,6 +67,25 @@ class EnvSecretStore:
         os.environ.pop(self._env_name(key), None)
 
 
+class _SessionSecretStore:
+    """Read configured environment defaults and keep interactive edits in memory."""
+
+    def __init__(self) -> None:
+        self._env = EnvSecretStore()
+        self._overrides: dict[str, str | None] = {}
+
+    def get_secret(self, key: str) -> str | None:
+        if key in self._overrides:
+            return self._overrides[key]
+        return self._env.get_secret(key)
+
+    def set_secret(self, key: str, value: str) -> None:
+        self._overrides[key] = value
+
+    def delete_secret(self, key: str) -> None:
+        self._overrides[key] = None
+
+
 class KeyringSecretStore:
     """OS keyring backed SecretStore using lazy optional `keyring` import."""
 
@@ -72,9 +96,10 @@ class KeyringSecretStore:
     def is_available() -> bool:
         try:
             import keyring  # type: ignore[import-not-found]
-        except ImportError:
+            return keyring.get_keyring().priority > 0
+        except Exception:
+            # Importable packages may only provide a fail backend on headless systems.
             return False
-        return keyring.get_keyring() is not None
 
     def get_secret(self, key: str) -> str | None:
         import keyring  # type: ignore[import-not-found]
@@ -91,15 +116,16 @@ class KeyringSecretStore:
 
         try:
             keyring.delete_password(self._service_name, key)
-        except Exception:
-            pass
+        except Exception as exc:
+            if self.get_secret(key) is not None:
+                raise RemakerError("The OS keyring could not delete this credential") from exc
 
 
 def get_default_secret_store() -> SecretStore:
-    """Return OS keyring store when installed, falling back safely to EnvSecretStore."""
+    """Use a usable OS keyring or keep new credentials in the current session."""
     if KeyringSecretStore.is_available():
         return KeyringSecretStore()
-    return EnvSecretStore()
+    return _SessionSecretStore()
 
 
 class LogRedactor(logging.Filter):
@@ -136,20 +162,28 @@ class LogRedactor(logging.Filter):
             out = out.replace(path_str, "[REDACTED_PATH]")
         out = _BEARER_RE.sub(r"\1[REDACTED_TOKEN]", out)
         out = _SK_TOKEN_RE.sub("[REDACTED_TOKEN]", out)
-        out = _KEY_PARAM_RE.sub(r"\1\2[REDACTED_SECRET]", out)
+        out = _HF_TOKEN_RE.sub("[REDACTED_TOKEN]", out)
+        out = _KEY_PARAM_RE.sub(r"\1[REDACTED_SECRET]", out)
         return out
 
+    def redact_fields(self, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: self.redact_fields(child) for key, child in value.items()}
+        if isinstance(value, list):
+            return [self.redact_fields(child) for child in value]
+        if isinstance(value, str):
+            return self.redact_text(value)
+        return value
+
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = self.redact_text(record.msg)
-        if record.args:
-            if isinstance(record.args, dict):
-                record.args = {
-                    k: self.redact_text(v) if isinstance(v, str) else v
-                    for k, v in record.args.items()
-                }
-            elif isinstance(record.args, tuple):
-                record.args = tuple(
-                    self.redact_text(a) if isinstance(a, str) else a for a in record.args
-                )
+        # Redact the rendered message so nested arguments and split headers are covered.
+        record.msg = self.redact_text(record.getMessage())
+        record.args = ()
+        if record.exc_info and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = self.redact_text(record.exc_text)
+            record.exc_info = None
+        if record.stack_info:
+            record.stack_info = self.redact_text(record.stack_info)
         return True

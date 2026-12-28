@@ -123,3 +123,12 @@ complete destination list for conflicting names and existing files, and opens
 each new file exclusively. Store writes and cleanup reject linked directories.
 Cleanup is scoped to the store's digest layout and temporary files.
 The archive, storage, model file, queue and batch tests pass together (53 tests).
+
+## Credentials and worker diagnostics
+
+The original fallback saved interactive credentials to the process environment,
+and workers inherited them. The default store now uses a working OS keyring or
+session memory. Environment defaults remain available to the studio. The
+desktop explains which storage was used. The log filter covers interpolated
+fields and exception text. The regression tests use invented placeholder
+values. No native OS keyring was available for a live integration test.

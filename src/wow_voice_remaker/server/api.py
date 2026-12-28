@@ -59,6 +59,7 @@ from wow_voice_remaker.domain import (
 )
 from wow_voice_remaker.recipes.registry import RecipeRegistry
 from wow_voice_remaker.security.secrets import (
+    KeyringSecretStore,
     LogRedactor,
     SecretStore,
     get_default_secret_store,
@@ -490,6 +491,7 @@ class StudioAPIServer:
                 "ok": True,
                 "hardware": hardware.to_dict(),
                 "hf_token_configured": self._is_hf_token_configured(),
+                "hf_token_persistent": isinstance(self._secret_store, KeyringSecretStore),
                 "models_root": str(self._models_root),
                 "active_state": state,
                 "presets": [m.to_dict() for m in preset_matches],
@@ -507,7 +509,10 @@ class StudioAPIServer:
             cleaned = raw_token.strip()
             self._redactor.register_secret(cleaned)
             self._secret_store.set_secret(HF_TOKEN_SECRET_KEY, cleaned)
-            return 200, {"ok": True, "configured": True}
+            return 200, {
+                "ok": True, "configured": True,
+                "persistent": isinstance(self._secret_store, KeyringSecretStore),
+            }
 
         if method == "POST" and path == "/api/cookbook/install":
             return self._handle_cookbook_install(body)
@@ -1200,6 +1205,7 @@ class StudioAPIServer:
         """Bind the underlying loopback ThreadingHTTPServer without blocking."""
         if self._httpd is not None:
             return
+        self._logger.addFilter(self._redactor)
         httpd = http.server.ThreadingHTTPServer(
             (self._host, self._requested_port),
             self._build_handler_cls(),
@@ -1251,6 +1257,7 @@ class StudioAPIServer:
         if self._thread is not None:
             self._thread.join(timeout=5.0)
             self._thread = None
+        self._logger.removeFilter(self._redactor)
 
     def bootstrap_payload(self) -> dict[str, Any]:
         """Return the deterministic JSON bootstrap payload read by Electron `main.js`."""

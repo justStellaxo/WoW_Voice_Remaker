@@ -499,8 +499,8 @@
       </div>
       <div class="modal-body">
         <p class="muted">
-          Optional for public MIT/Apache models; required for gated repositories or higher Hub rate limits.
-          Stored securely in your OS keyring / SecretStore — never written to Git, SQLite, or project JSON.
+          Some repositories require a Hugging Face token. The app uses your OS keyring when
+          available. Otherwise, new tokens stay in memory until you close the app.
         </p>
         <div class="form-group">
           <label for="input-hf-token">Access Token (hf_...)</label>
@@ -511,7 +511,7 @@
         <button class="btn btn-danger" id="btn-clear-hf-token">Clear Token</button>
         <div class="spacer"></div>
         <button class="btn btn-secondary" id="btn-cancel-hf-modal">Cancel</button>
-        <button class="btn btn-primary" id="btn-save-hf-token">Save Securely</button>
+        <button class="btn btn-primary" id="btn-save-hf-token">Save Token</button>
       </div>
     </div>
   </div>
