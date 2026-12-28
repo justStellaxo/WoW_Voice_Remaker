@@ -194,3 +194,13 @@ device and skips a separate denoiser download. The checks use stand-ins for
 [the VoxCPM loader](https://github.com/OpenBMB/VoxCPM/blob/main/src/voxcpm/core.py),
 Qwen and [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py).
 Download receipts for the old ASR model identifier need a fresh installation.
+
+## Worker startup and hardware test harness
+
+The four standard GPU test commands originally named modules missing from
+the distribution. Both Ming commands also pointed to the same environment
+without a variant argument. CPU tests now resolve and start all four bundled
+entrypoints, verify model identity and check clean shutdown without inference.
+A failed text request releases its lease. Failed unload requests and timeouts
+are reported. The default conformance suite still skips the two actual GPU
+tests unless explicitly enabled.

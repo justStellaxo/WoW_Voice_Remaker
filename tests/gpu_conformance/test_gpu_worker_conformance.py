@@ -53,6 +53,7 @@ from wow_voice_remaker.workers.gpu_probe import (
     MockGpuProbe,
     NvidiaSmiGpuProbe,
 )
+from wow_voice_remaker.workers.local_models import worker_spec
 from wow_voice_remaker.workers.protocol import (
     E_CANCELLED,
     E_UNSUPPORTED_CAPABILITY,
@@ -314,6 +315,10 @@ class WorkerConformanceSuite:
         supervisor.start()
         try:
             hs, caps = self._assert_protocol_handshake_and_health(supervisor)
+            spec = worker_spec(worker_id)
+            if spec is not None:
+                self.assertEqual(worker_spec(hs["engine_id"]), spec)
+                self.assertTrue(str(hs["device"]).startswith("cuda"))
             synth_res = self._assert_capabilities_truthfulness(
                 supervisor,
                 caps,

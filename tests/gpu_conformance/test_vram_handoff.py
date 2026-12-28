@@ -15,6 +15,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from tests.gpu_conformance import (
     DEFAULT_VRAM_CLEANUP_TOLERANCE_MB,
@@ -46,6 +47,7 @@ from wow_voice_remaker.workers.gpu_probe import (
     MockGpuProbe,
     NvidiaSmiGpuProbe,
 )
+from wow_voice_remaker.workers.local_models import worker_spec
 from wow_voice_remaker.workers.supervisor import WorkerSupervisor
 from wow_voice_remaker.workers.vram_scheduler import (
     DEFAULT_SAFETY_MARGIN_MB,
@@ -108,45 +110,43 @@ def run_text_to_tts_vram_handoff(
     scheduler = VramScheduler(gpu_probe, safety_margin_mb=safety_margin_mb)
 
     # Phase 1: Acquire exclusive GPU lease for text LLM and execute 1 structured NPC brief
-    scheduler.acquire_gpu(
+    with scheduler.gpu_lease(
         GpuWorkloadKind.TEXT,
         workload_id=text_workload_id,
         required_vram_mb=text_vram_mb,
         unload_callback=unload_text_callback,
-    )
-    if on_text_loaded is not None:
-        on_text_loaded()
-    casting_brief = text_provider.infer_casting_brief(dict(SAMPLE_NPC_FACTS))
+    ):
+        if on_text_loaded is not None:
+            on_text_loaded()
+        casting_brief = text_provider.infer_casting_brief(dict(SAMPLE_NPC_FACTS))
 
-    # Phase 2: Transition exclusive GPU lease to TTS (forces drain -> unload -> VRAM probe)
-    tts_lease = scheduler.acquire_gpu(
+    # Probe after text shutdown. Release the TTS lease even if worker startup fails.
+    with scheduler.gpu_lease(
         GpuWorkloadKind.TTS,
         workload_id=tts_workload_id,
         required_vram_mb=tts_vram_mb,
-    )
-    post_unload = gpu_probe.sample()
-
-    supervisor = WorkerSupervisor(tts_command, default_timeout_s=tts_timeout_s)
-    supervisor.start()
-    try:
-        supervisor.handshake()
-        caps = supervisor.capabilities()
-        locale = "enUS" if "enUS" in caps.supported_languages else caps.supported_languages[0]
-        wav_path = work_dir / "handoff_tts.wav"
-        synth_res = supervisor.synthesize(
-            SynthesisRequest(
-                job_id="handoff-tts-01",
-                text=HANDOFF_LINE,
-                locale=locale,
-                voice_profile_id="handoff-marshal-aldric",
-                output_wav_path=wav_path,
-                delivery=DeliveryPlan(style="neutral", pace=1.0, energy=0.5),
-                seed=42,
+    ):
+        post_unload = gpu_probe.sample()
+        supervisor = WorkerSupervisor(tts_command, default_timeout_s=tts_timeout_s)
+        try:
+            supervisor.start()
+            supervisor.handshake()
+            caps = supervisor.capabilities()
+            locale = "enUS" if "enUS" in caps.supported_languages else caps.supported_languages[0]
+            wav_path = work_dir / "handoff_tts.wav"
+            synth_res = supervisor.synthesize(
+                SynthesisRequest(
+                    job_id="handoff-tts-01",
+                    text=HANDOFF_LINE,
+                    locale=locale,
+                    voice_profile_id="handoff-marshal-aldric",
+                    output_wav_path=wav_path,
+                    delivery=DeliveryPlan(instruction="Calm and deliberate delivery."),
+                    seed=42,
+                )
             )
-        )
-    finally:
-        shutdown_rc = supervisor.shutdown(timeout_s=10.0)
-        scheduler.release_gpu(tts_lease.lease_id, unload=True)
+        finally:
+            shutdown_rc = supervisor.shutdown(timeout_s=10.0)
 
     if cleanup_wait_s > 0.0:
         time.sleep(cleanup_wait_s)
@@ -198,8 +198,8 @@ def _unload_ollama_model_and_wait(
         try:
             with urllib.request.urlopen(req, timeout=15.0) as resp:
                 resp.read()
-        except (urllib.error.URLError, TimeoutError, OSError):
-            pass
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError("Could not request text-model unload") from exc
 
     deadline = time.monotonic() + wait_timeout_s
     while time.monotonic() < deadline:
@@ -207,10 +207,40 @@ def _unload_ollama_model_and_wait(
         if sample.available and sample.vram_free_mb >= required_free_mb:
             return
         time.sleep(0.5)
+    raise TimeoutError("VRAM did not recover after the text-model unload request")
 
 
 class TestVramHandoffHarnessCPU(unittest.TestCase):
     """Non-GPU sanity tests verifying the sequential VRAM handoff harness on CPU."""
+
+    def test_failed_text_request_releases_its_gpu_lease(self) -> None:
+        provider = Mock()
+        provider.infer_casting_brief.side_effect = ValueError("Invalid response")
+        probe = MockGpuProbe(vram_used_mb=500)
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "Invalid"):
+            run_text_to_tts_vram_handoff(
+                text_provider=provider,
+                gpu_probe=probe,
+                on_text_loaded=lambda: probe.allocate_mb(18432),
+                unload_text_callback=lambda: probe.release_mb(18432),
+                tts_command=["unused"],
+                work_dir=Path(tmp),
+            )
+        self.assertEqual(probe.sample().vram_used_mb, 500)
+
+    @patch.dict(os.environ, {"WOW_VR_TEXT_UNLOAD_CMD": ""})
+    def test_unload_requires_a_successful_request_and_vram_recovery(self) -> None:
+        options = dict(
+            base_url="http://127.0.0.1",
+            model_id="test",
+            gpu_probe=MockGpuProbe(vram_used_mb=20000),
+            required_free_mb=18432,
+            wait_timeout_s=0.0,
+        )
+        with patch("urllib.request.urlopen", side_effect=OSError), self.assertRaises(RuntimeError):
+            _unload_ollama_model_and_wait(**options)
+        with patch("urllib.request.urlopen"), self.assertRaises(TimeoutError):
+            _unload_ollama_model_and_wait(**options)
 
     def test_sequential_text_unload_then_tts_handoff_succeeds(self) -> None:
         mock_probe = MockGpuProbe(vram_total_mb=RTX_4090_TOTAL_VRAM_MB, vram_used_mb=512)
@@ -310,12 +340,13 @@ class TestRealGpuVramHandoff(unittest.TestCase):
         text_recipe = registry.get("qwen3.8-27b-q4")
 
         preferred = os.environ.get("WOW_VR_HANDOFF_TTS_WORKER", "").strip()
-        candidates = (preferred,) if preferred else ("ming3-tts-tiny", "voxcpm2")
+        candidates = (preferred,) if preferred else configured_gpu_workers()
         tts_worker_id: str | None = None
         tts_cmd: list[str] | None = None
-        for candidate in (*candidates, *configured_gpu_workers()):
-            if candidate not in GPU_WORKER_SPECS:
-                continue
+        for candidate in candidates:
+            spec = worker_spec(candidate)
+            if spec is not None:
+                candidate = spec.worker_id
             resolved = resolve_worker_command(candidate)
             if resolved is not None:
                 tts_worker_id = candidate

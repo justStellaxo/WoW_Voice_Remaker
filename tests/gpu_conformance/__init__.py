@@ -10,54 +10,26 @@ from __future__ import annotations
 import json
 import os
 import shlex
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from wow_voice_remaker.workers.local_models import (
+    BUNDLED_WORKERS,
+    WORKER_VENVS_DIR_ENV_VAR,
+    worker_spec,
+)
+from wow_voice_remaker.workers.local_models import LocalWorkerSpec as GpuWorkerSpec
 
 GPU_TESTS_ENV_VAR = "WOW_VR_ENABLE_GPU_TESTS"
 GPU_WORKERS_ENV_VAR = "WOW_VR_GPU_WORKERS"
 GPU_WORKER_COMMANDS_ENV_VAR = "WOW_VR_GPU_WORKER_COMMANDS"
-WORKER_VENVS_DIR_ENV_VAR = "WOW_VR_WORKER_VENVS_DIR"
 
 RTX_4090_TOTAL_VRAM_MB = 24_576
 DEFAULT_VRAM_CLEANUP_TOLERANCE_MB = 500
 
 
-@dataclass(frozen=True, slots=True)
-class GpuWorkerSpec:
-    """Mapping between a Layer 7 worker ID, its recipe ID, and isolated venv defaults."""
-
-    worker_id: str
-    recipe_id: str
-    venv_dir_name: str
-    default_module: str
-
-
 GPU_WORKER_SPECS: dict[str, GpuWorkerSpec] = {
-    "ming3-tts-0.5b": GpuWorkerSpec(
-        worker_id="ming3-tts-0.5b",
-        recipe_id="ming-3.0-tts-0.5b",
-        venv_dir_name="ming3-tts",
-        default_module="wow_voice_remaker_worker_ming3",
-    ),
-    "ming3-tts-tiny": GpuWorkerSpec(
-        worker_id="ming3-tts-tiny",
-        recipe_id="ming-3.0-tts-tiny",
-        venv_dir_name="ming3-tts",
-        default_module="wow_voice_remaker_worker_ming3",
-    ),
-    "voxcpm2": GpuWorkerSpec(
-        worker_id="voxcpm2",
-        recipe_id="voxcpm2",
-        venv_dir_name="voxcpm2",
-        default_module="wow_voice_remaker_worker_voxcpm2",
-    ),
-    "qwen3-tts-1.7b": GpuWorkerSpec(
-        worker_id="qwen3-tts-1.7b",
-        recipe_id="qwen3-tts-1.7b-base",
-        venv_dir_name="qwen3-tts",
-        default_module="wow_voice_remaker_worker_qwen3",
-    ),
+    **{spec.worker_id: spec for spec in BUNDLED_WORKERS},
     "moss-tts-local-v1.5": GpuWorkerSpec(
         worker_id="moss-tts-local-v1.5",
         recipe_id="moss-tts-local-v1.5",
@@ -125,6 +97,9 @@ def configured_gpu_workers() -> tuple[str, ...]:
         cleaned = item.strip()
         if not cleaned:
             continue
+        spec = worker_spec(cleaned)
+        if spec is not None:
+            cleaned = spec.worker_id
         if cleaned not in GPU_WORKER_SPECS:
             supported = ", ".join(SUPPORTED_GPU_WORKERS)
             raise ValueError(
@@ -140,24 +115,34 @@ def _load_worker_command_overrides() -> dict[str, list[str]]:
     raw = os.environ.get(GPU_WORKER_COMMANDS_ENV_VAR, "").strip()
     if not raw:
         return {}
-    path_candidate = Path(raw).expanduser()
-    if path_candidate.is_file():
-        payload = json.loads(path_candidate.read_text(encoding="utf-8"))
-    else:
+    if raw.startswith("{"):
         payload = json.loads(raw)
+    else:
+        payload = json.loads(Path(raw).expanduser().read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError(f"{GPU_WORKER_COMMANDS_ENV_VAR} must decode to a JSON object")
     out: dict[str, list[str]] = {}
     for key, val in payload.items():
+        spec = worker_spec(key)
+        name = spec.worker_id if spec else key
+        if name not in GPU_WORKER_SPECS or name in out:
+            raise ValueError(f"Unknown or duplicate worker command: {key}")
         if isinstance(val, list) and all(isinstance(part, str) for part in val) and val:
-            out[str(key)] = list(val)
+            out[name] = list(val)
         elif isinstance(val, str) and val.strip():
-            out[str(key)] = shlex.split(val)
+            out[name] = shlex.split(val)
+        else:
+            raise ValueError(f"Invalid command for GPU worker {key}")
+        if not out[name][0].strip():
+            raise ValueError(f"Missing executable for GPU worker {key}")
     return out
 
 
 def resolve_worker_command(worker_id: str) -> list[str] | None:
     """Resolve the subprocess argv command for a configured real GPU worker, if present."""
+    spec = worker_spec(worker_id)
+    if spec is not None:
+        worker_id = spec.worker_id
     if worker_id not in GPU_WORKER_SPECS:
         raise KeyError(f"Unsupported GPU worker id: {worker_id!r}")
 
@@ -170,19 +155,7 @@ def resolve_worker_command(worker_id: str) -> list[str] | None:
     if per_worker_cmd:
         return shlex.split(per_worker_cmd)
 
-    spec = GPU_WORKER_SPECS[worker_id]
-    venvs_root = Path(
-        os.environ.get(
-            WORKER_VENVS_DIR_ENV_VAR,
-            str(Path.home() / ".local" / "share" / "wow-voice-remaker" / "worker-venvs"),
-        )
-    ).expanduser()
-    venv_dir = venvs_root / spec.venv_dir_name
-    for rel_python in (Path("bin") / "python", Path("Scripts") / "python.exe"):
-        candidate = venv_dir / rel_python
-        if candidate.is_file():
-            return [str(candidate), "-m", spec.default_module, "--worker-id", worker_id]
-    return None
+    return GPU_WORKER_SPECS[worker_id].command()
 
 
 __all__ = [
