@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -954,6 +955,13 @@ class TestDesktopAndReleaseConfig(unittest.TestCase):
         self.assertIn("view-cookbook", index_html)
         self.assertIn(".preset-grid", styles_css)
         self.assertIn("npm run dist:win", readme_md)
+
+    def test_every_workflow_job_has_a_time_limit(self) -> None:
+        for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            jobs = re.split(r"(?m)^  (?=[\w-]+:$)", path.read_text("utf-8").split("\njobs:\n")[1])
+            for job in filter(str.strip, jobs):
+                with self.subTest(workflow=path.name, job=job.split(":")[0]):
+                    self.assertRegex(job, r"(?m)^    timeout-minutes: \d+$")
 
     def test_release_workflow_yaml_and_jobs(self) -> None:
         wf_path = REPO_ROOT / ".github" / "workflows" / "release.yml"

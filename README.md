@@ -213,6 +213,13 @@ optional integrations when their dependencies are missing.
 PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+GitHub runs the full suites on Linux and Windows for every push and pull
+request to `master`. Leave the long runs to it and test locally what you
+changed. Every job needs a `timeout-minutes` limit. Look for the cause of a
+failed run before starting it again. Use standard runners only, larger ones
+cost money even in public repositories. On a shared machine, start a full
+local run or build with `nice -n 19` on at most three cores.
+
 ### Optional local text drafts
 
 Text preparation uses deterministic rules by default. To request speech

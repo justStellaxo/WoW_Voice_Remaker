@@ -18,6 +18,7 @@ jobs:
   verify-core:
     name: Verify Model-Free Python Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     outputs:
       revision: ${{ steps.source.outputs.revision }}
       tag: ${{ steps.source.outputs.tag }}
@@ -78,6 +79,7 @@ jobs:
     name: Build Python Wheel & Sdist
     needs: [verify-core]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -111,6 +113,7 @@ jobs:
     name: Build Electron Desktop (${{ matrix.os }})
     needs: [verify-core]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -178,6 +181,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Download all release artifacts
