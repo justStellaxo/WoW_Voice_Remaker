@@ -32,6 +32,7 @@ from wow_voice_remaker.voices.assignment import (
     AssignmentResolver,
     normalize_race,
     normalize_sex,
+    voice_key,
 )
 
 # Whitelisted NPC columns subject to explicit cross-source conflict detection & resolution.
@@ -1473,9 +1474,11 @@ def generate_coverage_report(
     )
 
     # Resolve each speaker once using the same fallback and replacement rules as rendering.
-    voices = AssignmentResolver(db).resolve_speakers(
-        project_id, {(utt["npc_id"], str(utt["speaker_key"])) for utt in utt_rows}
-    )
+    keys = {
+        utt["id"]: voice_key(utt["npc_id"], utt["speaker_key"], utt["effective_source_text"])
+        for utt in utt_rows
+    }
+    voices = AssignmentResolver(db).resolve_speakers(project_id, set(keys.values()))
 
     # 5. Latest utterance revisions per utterance
     rev_rows = db.fetchall(
@@ -1545,7 +1548,7 @@ def generate_coverage_report(
             ):
                 records_with_factual_race_sex += 1
 
-        if voices[npc_id, str(utt["speaker_key"])] is not None:
+        if voices[keys[utt["id"]]] is not None:
             records_with_voice_assignment += 1
 
         # Revisions & dynamic exclusions

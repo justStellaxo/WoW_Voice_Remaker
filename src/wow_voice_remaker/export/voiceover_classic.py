@@ -52,6 +52,8 @@ from wow_voice_remaker.storage.artifact_store import ArtifactStore
 from wow_voice_remaker.voices.assignment import (
     AssignmentResolutionError,
     AssignmentResolver,
+    VoiceKey,
+    voice_key,
 )
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
 
@@ -177,7 +179,7 @@ def query_approved_export_records(
 
     resolver = AssignmentResolver(db).for_batch(project_id)
     registry = VoiceRegistry(db)
-    resolved_profiles: dict[tuple[str | None, str], dict[str, Any] | None] = {}
+    resolved_profiles: dict[VoiceKey, dict[str, Any] | None] = {}
 
     records: list[ExportRecord] = []
     missing_utterance_ids: list[str] = []
@@ -229,14 +231,10 @@ def query_approved_export_records(
 
         npc_id = utt["npc_id"]
         speaker_key = str(utt["speaker_key"])
-        identity = (npc_id, speaker_key)
+        identity = voice_key(npc_id, speaker_key, utt["source_text"])
         if identity not in resolved_profiles:
             try:
-                resolution = (
-                    resolver.resolve_npc(project_id, str(npc_id))
-                    if npc_id is not None
-                    else resolver.resolve_speaker_key_only(project_id, speaker_key)
-                )
+                resolution = resolver.resolve_line(project_id, identity)
             except AssignmentResolutionError:
                 resolved_profiles[identity] = None
             else:

@@ -909,6 +909,19 @@ available, the script requires review and the variant metadata no longer
 claims a fallback. In a German test project, one static line was approved,
 one player field was flagged, and the coverage report counted that field.
 
+## Stage directions
+
+Quest texts describe what a speaker does in angle brackets, for example
+`<Borin sniffs the jar.>`. Such text was spoken by the character. Of 21,965
+imported lines for Forever, 793 contain at least one. Normalizer `det-v1.5` leaves
+them out, along with sound words such as `*hic*`. If a creature's line has
+nothing else, the narrator reads it. The queue, coverage and export use
+the same rule. `<name>` and similar placeholders still require review, and so do
+counters that only the game server can fill, such as `$2085w`. `|5` becomes
+"a" or "an".
+
+Prepare the text and build the queue again to apply this to an existing project.
+
 ## Multi-file model updates
 
 A refresh could replace the configuration before detecting bad weights.

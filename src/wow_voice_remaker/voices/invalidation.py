@@ -12,6 +12,8 @@ from wow_voice_remaker.voices.assignment import (
     AssignmentResolution,
     AssignmentResolutionError,
     AssignmentResolver,
+    VoiceKey,
+    voice_key,
 )
 from wow_voice_remaker.voices.registry import VoiceRegistry
 
@@ -84,6 +86,7 @@ class InvalidationPlanner:
         )
         resolver = self.resolver.for_batch(project_id)
         npc_resolutions: dict[str, AssignmentResolution] = {}
+        by_key: dict[VoiceKey, AssignmentResolution] = {}
         for row in npc_rows:
             npc_id = str(row["id"])
             try:
@@ -93,8 +96,8 @@ class InvalidationPlanner:
 
         utterance_rows = self.db.fetchall(
             """
-            SELECT id, npc_id, speaker_key
-            FROM utterance
+            SELECT id, npc_id, speaker_key, effective_source_text
+            FROM effective_utterance
             WHERE project_id = ?
             ORDER BY id ASC
             """,
@@ -103,18 +106,13 @@ class InvalidationPlanner:
         utterance_resolutions: dict[str, AssignmentResolution] = {}
         for row in utterance_rows:
             utt_id = str(row["id"])
-            if row["npc_id"] is not None:
-                npc_id = str(row["npc_id"])
-                if npc_id in npc_resolutions:
-                    utterance_resolutions[utt_id] = npc_resolutions[npc_id]
-            else:
+            key = voice_key(row["npc_id"], row["speaker_key"], row["effective_source_text"])
+            if key not in by_key:
                 try:
-                    utterance_resolutions[utt_id] = resolver.resolve_speaker_key_only(
-                        project_id,
-                        str(row["speaker_key"]),
-                    )
+                    by_key[key] = resolver.resolve_line(project_id, key)
                 except AssignmentResolutionError:
                     continue
+            utterance_resolutions[utt_id] = by_key[key]
 
         return npc_resolutions, utterance_resolutions
 

@@ -28,6 +28,15 @@ _PLAYER_CLASS_RE = re.compile(r"\$[Cc]")
 _PLAYER_RACE_RE = re.compile(r"\$[Rr]")
 _DOLLAR_BREAK_RE = re.compile(r"\$[Bb]")
 
+# "<name>" is a placeholder. Any other "<...>" tells what a speaker does or how it sounds.
+_PLACEHOLDER = r"<(?:(?i:name|class|race|target|player\w*|npc\w*)|[A-Za-z][A-Za-z-]*[0-9_][\w-]*)>"
+_DIRECTION_RE = re.compile(rf"(?!{_PLACEHOLDER})<([^<>]+)>")
+_SOUND_RE = re.compile(
+    r"\*(?i:hic|cough|sigh|sniff|snort|sob|gulp|gasp|burp|yawn|groan|whir|click|beep|buzz)\w*\*"
+)
+# "|5traveler" is shown as "a traveler" or "an elf"
+_ARTICLE_RE = re.compile(r"\|5(?=(\w))")
+
 # Unsupported / unknown dynamic variable placeholders
 _FORMAT_FIELD_RE = re.compile(
     r"(?<!%)%(?:\d+\$)?[csdifuxX](?!\w)"
@@ -35,9 +44,8 @@ _FORMAT_FIELD_RE = re.compile(
 )
 _UNSUPPORTED_VAR_RE = re.compile(
     r"\$[Gg][A-Za-z0-9_:-]*;?"
-    r"|\$[A-Za-z]"
-    r"|<[A-Za-z][A-Za-z0-9_-]{0,31}>"
-    r"|\{[A-Za-z_][A-Za-z0-9_-]{0,31}\}"
+    r"|\$\d*[A-Za-z]"
+    r"|\{[A-Za-z_][A-Za-z0-9_-]{0,31}\}|" + _PLACEHOLDER
 )
 
 # Presentation wrapper tags to ignore when checking sentence-initial position
@@ -502,6 +510,27 @@ def resolve_dynamic_tokens(
     )
 
 
+def is_stage_direction(source_text: str) -> bool:
+    """Tell whether a line only describes a scene, such as "<The page is blank.>"."""
+    rest = _DIRECTION_RE.sub(" ", source_text)
+    return rest != source_text and not any(
+        ch.isalnum() for ch in strip_presentation_markup(rest)[0]
+    )
+
+
+def drop_stage_directions(text: str) -> tuple[str, tuple[dict[str, Any], ...]]:
+    """Leave out what a speaker does. A line with nothing else keeps the description."""
+    spoken = _SOUND_RE.sub(" ", _DIRECTION_RE.sub(" ", text))
+    if not any(ch.isalnum() for ch in spoken):
+        spoken = _DIRECTION_RE.sub(r"\1", text)
+    spoken = spoken.replace("*", "")
+    if spoken == text:
+        return text, ()
+    return spoken, ({
+        "stage": 3, "rule_id": "drop_stage_direction", "before": text, "after": spoken,
+    },)
+
+
 def strip_presentation_markup(text: str) -> tuple[str, tuple[dict[str, Any], ...]]:
     """Strip WoW presentation-only markup (|T, |c...|r, |H...|h, $B, |n) while keeping text."""
     logs: list[dict[str, Any]] = []
@@ -566,6 +595,10 @@ def strip_presentation_markup(text: str) -> tuple[str, tuple[dict[str, Any], ...
 
     current = _HYPERLINK_RE.sub(_strip_hyperlink, current)
 
+    current = _ARTICLE_RE.sub(
+        lambda m: "an " if m.group(1).lower() in "aeiou" else "a ", current
+    )
+
     # 4. Line breaks: $B / $b / |n -> newline
     def _replace_break(match: re.Match[str]) -> str:
         logs.append(
@@ -596,6 +629,8 @@ __all__ = [
     "ParsedToken",
     "TokenAnalysis",
     "analyze_tokens",
+    "drop_stage_directions",
+    "is_stage_direction",
     "resolve_dynamic_tokens",
     "strip_presentation_markup",
 ]

@@ -11,6 +11,7 @@ from wow_voice_remaker.domain import ConfigError, ExportValidationError
 from wow_voice_remaker.security.secrets import MemorySecretStore
 from wow_voice_remaker.server.api import StudioAPIServer
 from wow_voice_remaker.services import StudioService
+from wow_voice_remaker.voices import InvalidationPlanner
 
 
 class CorpusReviewTests(unittest.TestCase):
@@ -136,6 +137,49 @@ class CorpusReviewTests(unittest.TestCase):
             (used["id"],),
         )
         self.assertGreater(self.svc.coverage_gaps()["totals"]["missing"]["voice"], 0)
+
+    def test_the_narrator_reads_lines_that_only_describe_a_scene(self) -> None:
+        extract = self.tmp / "scene.json"
+        extract.write_text(json.dumps({
+            "creatures": [{"entry": 5, "name": "Borin", "race": "dwarf", "sex": "male"}],
+            "quests": [{
+                "quest_id": 7, "starter_entity_id": 5,
+                "accept_text": "<Borin looks up.> Sit down, $N.",
+                "complete_text": "<Borin opens the letter and frowns.>",
+            }],
+        }), encoding="utf-8")
+        with StudioService.init_project(self.tmp / "scene", game_flavor="wow_forever") as svc:
+            svc.apply_corpus("cmangos_extract", extract)
+            svc.seed_archetypes(auto_approve=True, reviewed_by="Test")
+            svc.prepare_text(auto_approve_deterministic=True, reviewed_by="Test")
+            svc.build_render_queue()
+            jobs = {row["content_type"]: row for row in svc.db.fetchall(
+                """
+                SELECT u.id, u.content_type, r.spoken_text, j.voice_profile_id AS voice
+                FROM render_job j JOIN utterance_revision r ON r.id = j.utterance_revision_id
+                JOIN utterance u ON u.id = r.utterance_id
+                """
+            )}
+            speaker = svc.explain_voice_assignment("wow_forever:creature:5").voice_profile_id
+            narrator = svc.explain_voice_assignment("wow_forever:gameobject:5").voice_profile_id
+            self.assertNotEqual(speaker, narrator)
+            self.assertEqual(
+                [(jobs[k]["spoken_text"], jobs[k]["voice"]) for k in ("accept", "complete")],
+                [("Sit down, adventurer.", speaker),
+                 ("Borin opens the letter and frowns.", narrator)],
+            )
+            plan = InvalidationPlanner(svc.db)
+            self.assertEqual(
+                plan.find_affected_utterances(svc.project_id, narrator), [jobs["complete"]["id"]]
+            )
+
+            # Coverage and the export must look for the audio under the same voices.
+            svc.run_render_queue()
+            svc.master_succeeded_jobs()
+            svc.run_qc()
+            svc.approve_passing_artifacts("Test", allow_warning=True)
+            self.assertEqual(svc.coverage_gaps()["totals"]["ready"], 2)
+            svc.build_export()  # Raises if a line has no audio under its voice
 
     def test_dynamic_exclusions_are_counted_apart(self) -> None:
         self.svc.prepare_text(policy="omit_dynamic")

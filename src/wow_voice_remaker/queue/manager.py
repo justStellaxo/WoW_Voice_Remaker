@@ -29,7 +29,12 @@ from wow_voice_remaker.providers.contracts import SynthesisRequest, SynthesisRes
 from wow_voice_remaker.queue.cache_key import normalize_generation_params, revision_cache_key
 from wow_voice_remaker.security.secrets import LogRedactor
 from wow_voice_remaker.storage.artifact_store import ArtifactStore
-from wow_voice_remaker.voices.assignment import AssignmentResolution, AssignmentResolver
+from wow_voice_remaker.voices.assignment import (
+    AssignmentResolution,
+    AssignmentResolver,
+    VoiceKey,
+    voice_key,
+)
 from wow_voice_remaker.voices.cultures import culture_delivery
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN, anchored_delivery
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
@@ -319,12 +324,13 @@ class RenderQueueManager:
                 u.locale AS locale,
                 u.npc_id AS npc_id,
                 u.speaker_key AS speaker_key,
+                u.effective_source_text AS source_text,
                 ur.id AS revision_id,
                 ur.spoken_text AS spoken_text,
                 ur.spoken_text_sha256 AS spoken_text_sha256,
                 ur.delivery_plan_json AS delivery_plan_json,
                 ur.dynamic_var_status AS dynamic_var_status
-            FROM utterance u
+            FROM effective_utterance u
             JOIN current_utterance_revision ur ON ur.id = (
                 SELECT ur2.id
                 FROM current_utterance_revision ur2
@@ -344,7 +350,7 @@ class RenderQueueManager:
         skipped_excluded = 0
         total_considered = 0
 
-        npc_res_cache: dict[str, AssignmentResolution] = {}
+        resolutions: dict[VoiceKey, AssignmentResolution] = {}
         profile_cache: dict[str, dict[str, Any]] = {}
         now = utc_now_iso()
 
@@ -360,16 +366,10 @@ class RenderQueueManager:
                     skipped_excluded += 1
                     continue
 
-                npc_id = str(row["npc_id"]) if row["npc_id"] is not None else None
-                if npc_id is not None:
-                    resolution = npc_res_cache.get(npc_id)
-                    if resolution is None:
-                        resolution = resolver.resolve_npc(project_id, npc_id)
-                        npc_res_cache[npc_id] = resolution
-                else:
-                    resolution = resolver.resolve_speaker_key_only(
-                        project_id, str(row["speaker_key"])
-                    )
+                key = voice_key(row["npc_id"], row["speaker_key"], row["source_text"])
+                resolution = resolutions.get(key)
+                if resolution is None:
+                    resolution = resolutions[key] = resolver.resolve_line(project_id, key)
 
                 profile_id = resolution.voice_profile_id
                 profile = profile_cache.get(profile_id)

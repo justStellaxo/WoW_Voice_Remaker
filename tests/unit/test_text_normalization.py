@@ -34,6 +34,7 @@ from wow_voice_remaker.text import (
     split_sentences,
     strip_presentation_markup,
 )
+from wow_voice_remaker.text.wow_tokens import is_stage_direction
 
 
 class TestSamplePronunciationsRecipe(unittest.TestCase):
@@ -163,6 +164,28 @@ class TestWowTokensAndPolicies(unittest.TestCase):
         self.assertTrue(analysis.has_dynamic_vars)
         for token in ("$S", "$Z", "<name>", "%s", "%1$d", "{guild}", "$Gbroken"):
             self.assertIn(token, analysis.unsupported_tokens)
+
+    def test_stage_directions_are_not_spoken(self) -> None:
+        for source, spoken in (
+            ("<Borin sniffs the jar.>$B$BGood, $N. Take a seat.", "Good, adventurer. Take a seat."),
+            ("So you <hic> found it... *hic* my keg!", "So you found it... my keg!"),
+            ("Bring it *before* dusk. <$n nods.>", "Bring it before dusk."),
+            ("<The page is blank.>", "The page is blank."),
+            ("<The cat looks at $n.>$b<It yawns.>", "The cat looks at adventurer. It yawns."),
+            ("You look like |5$r, or |5elf.", "You look like a traveler, or an elf."),
+        ):
+            with self.subTest(source=source):
+                result = normalize_text(source)
+                self.assertEqual(result.spoken_text, spoken)
+                self.assertEqual(result.unsupported_tokens, ())
+        self.assertTrue(is_stage_direction("<The page is blank.>$B <It smells.>"))
+        for line in ("<He nods.> Good.", "Good.", "<name>", "$N..."):
+            self.assertFalse(is_stage_direction(line), line)
+
+    def test_counters_of_the_game_server_need_review(self) -> None:
+        result = normalize_text("We have $2085w out of $2086w bandages.")
+        self.assertEqual(result.unsupported_tokens, ("$2085w", "$2086w"))
+        self.assertEqual(result.dynamic_var_status, "unsupported_dynamic")
 
     def test_plain_text_and_percent_numbers_have_no_false_positive_dynamic_vars(self) -> None:
         raw = "There is a 50% chance the road to Osthaven holds until dusk (5 < 10)."

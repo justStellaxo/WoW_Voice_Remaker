@@ -21,13 +21,14 @@ from wow_voice_remaker.text.pronunciation import PronunciationDictionary
 from wow_voice_remaker.text.wow_tokens import (
     NeutralSubstitutions,
     analyze_tokens,
+    drop_stage_directions,
     resolve_dynamic_tokens,
     strip_presentation_markup,
     unresolved_spoken_fields,
     uses_english_rules,
 )
 
-RULESET_VERSION: str = "det-v1.4"
+RULESET_VERSION: str = "det-v1.5"
 
 # ---------------------------------------------------------------------------
 # Stage 3: Whitespace and punctuation normalization patterns
@@ -674,9 +675,11 @@ class TextNormalizer:
 
         # Stage 3: Strip presentation-only markup & normalize whitespace/punctuation
         stripped, s3a_logs = strip_presentation_markup(text)
-        cleaned, s3b_logs = _normalize_whitespace_and_punctuation(stripped)
+        acted, direction_logs = drop_stage_directions(stripped)
+        cleaned, s3b_logs = _normalize_whitespace_and_punctuation(acted)
         if collect_logs:
             logs.extend(s3a_logs)
+            logs.extend(direction_logs)
             logs.extend(s3b_logs)
 
         # Stage 4: Apply project pronunciation dictionary

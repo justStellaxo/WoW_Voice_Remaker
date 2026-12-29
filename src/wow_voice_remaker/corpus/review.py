@@ -13,7 +13,7 @@ from typing import Any
 from wow_voice_remaker.corpus.reconciliation import ConflictRecord
 from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import ApprovalStatus, ContentType, GameFlavor, JobState
-from wow_voice_remaker.voices.assignment import AssignmentResolver
+from wow_voice_remaker.voices.assignment import AssignmentResolver, voice_key
 from wow_voice_remaker.voices.registry import voice_is_eligible
 
 MAX_PAGE_SIZE = 500
@@ -161,6 +161,7 @@ def _line_states(
     lines = db.fetchall(
         f"""
         SELECT u.id, u.content_type, u.npc_id, u.speaker_key, u.effective_source_id AS source_id,
+               u.effective_source_text AS source_text,
                n.name AS npc_name, n.zones_json
         FROM effective_utterance u LEFT JOIN npc n ON n.id = u.npc_id
         WHERE {scope}
@@ -205,9 +206,11 @@ def _line_states(
             ],
         )
     }
-    voices = AssignmentResolver(db).resolve_speakers(
-        project_id, {(row["npc_id"], row["speaker_key"]) for row in lines}
-    )
+    keys = {
+        row["id"]: voice_key(row["npc_id"], row["speaker_key"], row["source_text"])
+        for row in lines
+    }
+    voices = AssignmentResolver(db).resolve_speakers(project_id, set(keys.values()))
 
     states = []
     for row in lines:
@@ -216,7 +219,7 @@ def _line_states(
             r is not None and r["dynamic_var_status"] == "excluded_dynamic"
             for r in (revision, script)
         )
-        profile = voices[row["npc_id"], row["speaker_key"]]
+        profile = voices[keys[row["id"]]]
         missing = []
         if not excluded:
             has_voice = profile is not None and voice_is_eligible(profile)

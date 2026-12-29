@@ -28,7 +28,11 @@ from wow_voice_remaker.domain import (
 )
 from wow_voice_remaker.export.player import match_text
 from wow_voice_remaker.queue.cache_key import normalize_generation_params, revision_cache_key
-from wow_voice_remaker.voices.assignment import AssignmentResolutionError, AssignmentResolver
+from wow_voice_remaker.voices.assignment import (
+    AssignmentResolutionError,
+    AssignmentResolver,
+    voice_key,
+)
 from wow_voice_remaker.voices.registry import VoiceRegistry, voice_is_eligible
 
 _QUEST_EVENTS = {"accept", "progress", "complete"}
@@ -256,9 +260,8 @@ def carry_over(
             if has_job:
                 continue
             try:
-                voice_id = (
-                    resolver.resolve_npc(project_id, target["npc_id"]) if target["npc_id"]
-                    else resolver.resolve_speaker_key_only(project_id, target["speaker_key"])
+                voice_id = resolver.resolve_line(
+                    project_id, voice_key(target["npc_id"], target["speaker_key"], target["text"])
                 ).voice_profile_id
             except AssignmentResolutionError:
                 voice_id = None

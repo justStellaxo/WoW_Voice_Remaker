@@ -239,6 +239,7 @@ wow-voice-remaker voices cultures --project ./projects/demo --speaker classic_er
 ```
 
 The archetypes provide the narrator and the voices for speakers without a culture.
+The narrator also reads lines that only describe a scene, such as `<The page is blank.>`.
 
 Change one sentence to update all voices of a culture. Cultures that inherit it change as well,
 and only the affected lines need a new recording:

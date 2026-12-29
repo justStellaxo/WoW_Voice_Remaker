@@ -16,6 +16,7 @@ from wow_voice_remaker.domain import (
     sha256_text,
     utc_now_iso,
 )
+from wow_voice_remaker.text.wow_tokens import is_stage_direction
 from wow_voice_remaker.voices.cultures import (
     ANY,
     CultureCatalog,
@@ -176,6 +177,16 @@ _RACE_BY_CREATURE_TYPE = {
 
 # The catalog with its rules by culture and sex: (age band, role, rule).
 _CultureIndex = tuple[CultureCatalog, dict[tuple[str, str], list[tuple[str, str, dict[str, Any]]]]]
+
+
+# The speaker of a line, and whether the line only describes a scene
+VoiceKey = tuple[str | None, str, bool]
+
+
+def voice_key(npc_id: Any, speaker_key: Any, source_text: str) -> VoiceKey:
+    """Return what decides the voice of a line, for `resolve_line`."""
+    npc = str(npc_id) if npc_id is not None else None
+    return npc, str(speaker_key), is_stage_direction(source_text)
 
 
 def culture_rule_id(project_id: str, voice_id: str, role: str) -> str:
@@ -800,33 +811,39 @@ class AssignmentResolver:
     def resolve_utterance(self, project_id: str, utterance_id: str) -> AssignmentResolution:
         """Resolve the effective voice profile for a single utterance."""
         row = self.db.fetchone(
-            "SELECT id, npc_id, speaker_key FROM utterance WHERE project_id = ? AND id = ?",
+            "SELECT npc_id, speaker_key, effective_source_text FROM effective_utterance "
+            "WHERE project_id = ? AND id = ?",
             (project_id, utterance_id),
         )
         if row is None:
             raise KeyError(f"Utterance {utterance_id!r} not found in project {project_id!r}")
-        if row["npc_id"] is not None:
-            return self.resolve_npc(project_id, str(row["npc_id"]))
-        return self.resolve_speaker_key_only(project_id, str(row["speaker_key"]))
+        return self.resolve_line(project_id, voice_key(*row))
+
+    def resolve_line(self, project_id: str, key: VoiceKey) -> AssignmentResolution:
+        """Resolve the voice of a line. The narrator reads what only describes a scene."""
+        npc_id, speaker_key, describes = key
+        if npc_id is None:
+            return self.resolve_speaker_key_only(project_id, speaker_key)
+        if describes and ":creature:" in speaker_key and self._fetch_active_rules_by_scope(
+            project_id, AssignmentScope.NARRATOR
+        ):
+            return self.resolve_speaker_key_only(project_id, "narrator", npc_id=npc_id)
+        return self.resolve_npc(project_id, npc_id)
 
     def resolve_speakers(
-        self, project_id: str, speakers: Iterable[tuple[str | None, str]]
-    ) -> dict[tuple[str | None, str], dict[str, Any] | None]:
-        """Map each `(npc_id, speaker_key)` to its usable voice profile in one pass."""
+        self, project_id: str, speakers: Iterable[VoiceKey]
+    ) -> dict[VoiceKey, dict[str, Any] | None]:
+        """Map each voice key to its usable voice profile in one pass."""
         reader = self.for_batch(project_id)
-        profiles: dict[tuple[str | None, str], dict[str, Any] | None] = {}
-        for npc_id, speaker_key in speakers:
+        profiles: dict[VoiceKey, dict[str, Any] | None] = {}
+        for key in speakers:
             try:
-                resolution = (
-                    reader.resolve_npc(project_id, npc_id)
-                    if npc_id is not None
-                    else reader.resolve_speaker_key_only(project_id, speaker_key)
-                )
+                resolution = reader.resolve_line(project_id, key)
             except AssignmentResolutionError:
-                profiles[npc_id, speaker_key] = None
+                profiles[key] = None
                 continue
             terminal, _ = reader._lineages[str(resolution.original_profile_id)]
-            profiles[npc_id, speaker_key] = None if resolution.needs_reassignment else terminal
+            profiles[key] = None if resolution.needs_reassignment else terminal
         return profiles
 
     def resolve_all_npcs(self, project_id: str) -> list[AssignmentResolution]:
