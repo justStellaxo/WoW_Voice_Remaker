@@ -16,6 +16,7 @@ from tests.helpers import temp_dir, temp_workspace
 from wow_voice_remaker.audio.mastering import (
     AudioMasteringPipeline,
     FFmpegTools,
+    LoudnessStats,
     decode_to_wav,
     measure_loudness,
     probe_audio,
@@ -117,6 +118,39 @@ class TestFFmpegMasteringPipeline(unittest.TestCase):
             with self.assertRaises(AudioMasteringError):
                 AudioMasteringPipeline().master_audio(src, src, CLASSIC_VOICEOVER_MP3_64K)
             self.assertEqual(result.sha256, sha256_file(src))
+
+    def test_peaks_raised_by_the_encoder_are_limited(self) -> None:
+        rate = 48000
+        beats = ((i * 110 / rate) % 1 for i in range(rate * 3))
+        samples = array.array("h", (
+            int(30000 * math.exp(-beat * 30) * math.sin(beat * 60)) for beat in beats
+        ))
+        peaks: list[float] = []
+
+        def measure(path: Path, **options: object) -> LoudnessStats:
+            stats = measure_loudness(path, **options)  # type: ignore[arg-type]
+            if path.suffix == ".mp3":
+                peaks.append(stats.input_tp)
+                if len(peaks) == 2:  # The first encode of the second file
+                    return dataclasses.replace(stats, input_tp=0.5)
+            return stats
+
+        with temp_dir("wvr_peaks_") as tmp:
+            src = tmp / "beats.wav"
+            with wave.open(str(src), "wb") as wav:
+                wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                wav.writeframes(samples.tobytes())
+            with patch("wow_voice_remaker.audio.mastering.measure_loudness", measure):
+                for name in ("fine.mp3", "too_loud.mp3"):
+                    result = AudioMasteringPipeline().master_audio(
+                        src, tmp / name, CLASSIC_VOICEOVER_MP3_64K
+                    )
+        fine, unlimited, limited = peaks  # A file within the limit is encoded only once
+        self.assertEqual(fine, unlimited)
+        # 2 dB above the target of -1.5 dBTP moves the ceiling to -3.5 dBTP.
+        self.assertLess(limited, fine - 1.0)
+        self.assertLess(limited, -2.5)
+        self.assertEqual(result.measured_true_peak_dbtp, limited)
 
     def test_partial_decoder_output_is_never_published(self) -> None:
         def fail(cmd):

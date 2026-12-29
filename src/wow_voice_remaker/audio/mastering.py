@@ -20,6 +20,8 @@ from wow_voice_remaker.storage.artifact_store import ArtifactStore, StoredArtifa
 
 _LOUDNORM_JSON_RE = re.compile(r'\{[^{}]*"input_i"[^{}]*\}', re.DOTALL)
 _DEFAULT_SUBPROCESS_TIMEOUT_S = 120.0
+_MAX_ENCODES = 3
+_PEAK_TOLERANCE_DB = 0.5
 
 
 def _parse_ffmpeg_float(raw: Any, field_name: str) -> float:
@@ -562,6 +564,7 @@ class AudioMasteringPipeline:
         temp_output_path: Path,
         loudnorm_filter: str | None,
         preset: MasteringPreset,
+        peak_ceiling_db: float | None = None,
     ) -> list[str]:
         # Do not publish source or engine names from WAV tags in delivery or blind audio.
         args = [
@@ -573,6 +576,12 @@ class AudioMasteringPipeline:
             af_parts.append(loudnorm_filter)
             # loudnorm upsamples internally to 192 kHz; explicitly resample back inside the
             # filtergraph before encoder setup (avoids FFmpeg 9+ FLAC blocksize overflow).
+            if peak_ceiling_db is not None:
+                # At 192 kHz the limiter also sees the peaks between two samples.
+                limit = min(1.0, max(0.0625, 10 ** (peak_ceiling_db / 20)))
+                af_parts.append(
+                    f"aresample=192000,alimiter=limit={limit:.4f}:attack=2:release=50:level=false"
+                )
             af_parts.append(f"aresample={preset.sample_rate_hz}")
         if preset.codec == "flac":
             af_parts.append("asetnsamples=n=4096:p=0")
@@ -674,15 +683,33 @@ class AudioMasteringPipeline:
                     # Dead-silent input: do not boost silence noise floor.
                     loudnorm_filter = None
 
-                encode_args = self._build_encode_args(
-                    input_path=prepped_wav,
-                    temp_output_path=tmp_output,
-                    loudnorm_filter=loudnorm_filter,
-                    preset=preset,
-                )
-                self._run_ffmpeg_checked(
-                    encode_args, context=f"mastering encode ({preset.preset_id})"
-                )
+                # Lossy encoding can raise peaks again. Measure the result and, if needed,
+                # encode once more with the peaks limited by as much as they were too high.
+                peak_ceiling_db: float | None = None
+                for _ in range(_MAX_ENCODES):
+                    encode_args = self._build_encode_args(
+                        input_path=prepped_wav,
+                        temp_output_path=tmp_output,
+                        loudnorm_filter=loudnorm_filter,
+                        preset=preset,
+                        peak_ceiling_db=peak_ceiling_db,
+                    )
+                    self._run_ffmpeg_checked(
+                        encode_args, context=f"mastering encode ({preset.preset_id})"
+                    )
+                    final_loudness = measure_loudness(
+                        tmp_output,
+                        target_lufs=preset.target_lufs,
+                        true_peak_dbtp=preset.true_peak_dbtp,
+                        loudness_range_lra=preset.loudness_range_lra,
+                        tools=self.tools,
+                    )
+                    excess = final_loudness.input_tp - preset.true_peak_dbtp
+                    if loudnorm_filter is None or not excess > _PEAK_TOLERANCE_DB:
+                        break
+                    if peak_ceiling_db is None:
+                        peak_ceiling_db = preset.true_peak_dbtp
+                    peak_ceiling_db -= excess
 
             # 4. Measure final encoded duration strictly from the encoded file
             final_probe = probe_audio(tmp_output, tools=self.tools)
@@ -700,13 +727,6 @@ class AudioMasteringPipeline:
                     f"Mastered audio failed decode-back verification: {dst_path}"
                 )
 
-            final_loudness = measure_loudness(
-                tmp_output,
-                target_lufs=preset.target_lufs,
-                true_peak_dbtp=preset.true_peak_dbtp,
-                loudness_range_lra=preset.loudness_range_lra,
-                tools=self.tools,
-            )
             measured_lufs = (
                 final_loudness.input_i if math.isfinite(final_loudness.input_i) else None
             )
