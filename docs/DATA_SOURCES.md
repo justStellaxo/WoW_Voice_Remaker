@@ -77,6 +77,21 @@ The desktop importer:
 4. Marks server/client/build provenance.
 5. Never uploads it automatically.
 
+### Public text collections for Forever
+
+The Forever client does not contain quest texts, but two public projects collect them:
+
+- [`rusty-key/spoken-wow`](https://github.com/rusty-key/spoken-wow): quest and gossip
+  lines with the race and sex of each speaker. Its code is under the MIT license.
+- [`JIVESCORP/eg-link-output-wowf`](https://github.com/JIVESCORP/eg-link-output-wowf):
+  texts and positions reported by players, under CC BY 4.0. Credit: Data from
+  Efficient Games.
+
+On 2026-12-29 they gave 21,965 lines by 3,446 speakers. We merged them into the format
+that the `cmangos_extract` source type reads. That conversion is not part of this
+repository. The licenses cover the collections. The texts still belong to the game's
+publisher, so the rules for captured texts apply here as well.
+
 ## Reuse lines of another game version
 
 Many lines are the same in two game versions. If both are in one project, work that is
