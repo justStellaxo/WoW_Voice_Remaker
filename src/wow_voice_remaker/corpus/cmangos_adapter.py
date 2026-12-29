@@ -294,7 +294,9 @@ class CMaNGOSExtractImporter:
             zones.append(entry["zone"].strip())
 
         factual_meta: dict[str, Any] = {}
-        for extra_key in ("role", "profession", "class", "quest_chains", "archetype_hint"):
+        for extra_key in (
+            "role", "age_band", "profession", "class", "quest_chains", "archetype_hint"
+        ):
             if entry.get(extra_key) is not None:
                 factual_meta[extra_key] = entry[extra_key]
 

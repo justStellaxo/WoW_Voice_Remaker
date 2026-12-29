@@ -122,7 +122,7 @@ Optional factual fields:
 - race and sex
 - faction and rank
 - zones and settlements
-- profession/class/role facts
+- profession/class/role facts and age (`role`, `age_band`); they choose among the voices of a culture
 - quest-chain associations
 
 Inferred casting fields remain separate from factual fields.

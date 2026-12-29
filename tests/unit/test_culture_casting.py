@@ -246,6 +246,26 @@ class CultureCastingTests(CultureWorkspace):
                          ("race_missing", 1, 1))
         self.assertEqual(missing["examples"][0]["name"], "Nobody")
 
+    def test_imported_role_and_age_choose_among_the_voices_of_a_culture(self) -> None:
+        extract = self.tmp / "extract.json"
+        dwarf = {"race": "dwarf", "sex": "male"}
+        extract.write_text(json.dumps({"creatures": [
+            {"entry": 21, "name": "Old Dwarf", "age_band": "elderly", **dwarf},
+            {"entry": 22, "name": "Dwarf Child", "age_band": "young", **dwarf},
+            {"entry": 23, "name": "Dwarf Guard", "role": "guard", **dwarf},
+            {"entry": 24, "name": "Dwarf Cook", "role": "cook", **dwarf},
+        ]}), encoding="utf-8")
+        self.svc.apply_corpus("cmangos_extract", extract)
+        self.svc.seed_cultures(used_only=True)
+        rules = {
+            name: self.svc.explain_voice_assignment(f"classic_era:creature:{entry}").rule_id
+            for entry, name in ((21, "elder"), (22, "young"), (23, "guard"), (24, "cook"))
+        }
+        self.assertIn("dwarf.male_elder", rules["elder"])
+        self.assertIn("dwarf.male_young", rules["young"])
+        self.assertRegex(rules["guard"], "dwarf.male_(1|martial)/")
+        self.assertRegex(rules["cook"], "dwarf.male_(2|trade)/")
+
     def test_explanation_names_the_facts(self) -> None:
         self.seed()
         dwarf = self.svc.explain_culture("classic_era:creature:13")
