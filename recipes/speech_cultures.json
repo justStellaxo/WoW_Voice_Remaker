@@ -3073,13 +3073,117 @@
           "id": "skyborne.male_1",
           "name": "Isle Peacekeeper",
           "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
           "character": "An adult man with a light, clear baritone voice, composed and searching."
+        },
+        {
+          "id": "skyborne.male_2",
+          "name": "Kite Rigger",
+          "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult man with a warm, breathy tenor voice, practical and hopeful."
+        },
+        {
+          "id": "skyborne.male_3",
+          "name": "Shrine Tender",
+          "sex": "male",
+          "character": "An adult man with a soft, low-set voice, wistful and patient."
+        },
+        {
+          "id": "skyborne.male_martial",
+          "name": "Cliff Sentry",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a firm, ringing mid-low voice, watchful and courteous."
+        },
+        {
+          "id": "skyborne.male_trade",
+          "name": "Glider Maker",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a bright, easy tenor voice, inventive and obliging."
+        },
+        {
+          "id": "skyborne.male_elder",
+          "name": "Last Wind Listener",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a thin, airy baritone voice, mournful and wise."
+        },
+        {
+          "id": "skyborne.male_young",
+          "name": "Fledgling Glider",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a clear, light voice, restless and full of questions."
         },
         {
           "id": "skyborne.female_1",
           "name": "Windstone Artisan",
           "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
           "character": "An adult woman with an airy, bright mid-range voice, thoughtful and kind."
+        },
+        {
+          "id": "skyborne.female_2",
+          "name": "Cloud Gardener",
+          "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
+          "character": "An adult woman with a warm, low-set airy voice, calm and practical."
+        },
+        {
+          "id": "skyborne.female_3",
+          "name": "Echo Reader",
+          "sex": "female",
+          "character": "An adult woman with a hushed, silvery voice, attentive and a little sad."
+        },
+        {
+          "id": "skyborne.female_martial",
+          "name": "Ridge Ranger",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a clear, firm voice that carries far, alert and fair."
+        },
+        {
+          "id": "skyborne.female_trade",
+          "name": "Feather Trader",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a light, lilting voice, sociable and precise."
+        },
+        {
+          "id": "skyborne.female_elder",
+          "name": "Memory Keeper",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a frail, clear high voice, gentle and unbending."
+        },
+        {
+          "id": "skyborne.female_young",
+          "name": "Breeze Chaser",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a quick, bright and airy voice, brave and curious."
         }
       ]
     },
@@ -3577,25 +3681,117 @@
           "id": "goblin.male_1",
           "name": "Rocket Salesman",
           "sex": "male",
+          "roles": [
+            "*",
+            "martial"
+          ],
           "character": "An adult man of small stature with a scratchy, high voice, pushy and funny."
         },
         {
           "id": "goblin.male_2",
           "name": "Scrap Engineer",
           "sex": "male",
+          "roles": [
+            "*",
+            "trade"
+          ],
           "character": "An adult man with a raspy, nasal tenor voice, reckless and proud."
+        },
+        {
+          "id": "goblin.male_3",
+          "name": "Cartel Accountant",
+          "sex": "male",
+          "character": "An adult man with a dry, pinched mid-range voice, sly and unimpressed."
+        },
+        {
+          "id": "goblin.male_martial",
+          "name": "Harbor Enforcer",
+          "sex": "male",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult man with a gravelly, tough baritone voice, bored and threatening."
+        },
+        {
+          "id": "goblin.male_trade",
+          "name": "Auction Barker",
+          "sex": "male",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult man with a loud, elastic tenor voice, flattering and hurried."
+        },
+        {
+          "id": "goblin.male_elder",
+          "name": "Retired Baron",
+          "sex": "male",
+          "age_band": "elderly",
+          "character": "An elderly man with a hoarse, wheezing voice, greedy and amused."
+        },
+        {
+          "id": "goblin.male_young",
+          "name": "Errand Runner",
+          "sex": "male",
+          "age_band": "young",
+          "character": "A young man with a squeaky, cheeky voice, always looking for a tip."
         },
         {
           "id": "goblin.female_1",
           "name": "Deal Closer",
           "sex": "female",
+          "roles": [
+            "*",
+            "martial"
+          ],
           "character": "An adult woman with a bright, brassy voice, fast and shameless."
         },
         {
           "id": "goblin.female_2",
           "name": "Fuse Tester",
           "sex": "female",
+          "roles": [
+            "*",
+            "trade"
+          ],
           "character": "An adult woman with a scratchy, lively voice, reckless and cheerful."
+        },
+        {
+          "id": "goblin.female_3",
+          "name": "Contract Lawyer",
+          "sex": "female",
+          "character": "An adult woman with a cool, nasal alto voice, sharp and sarcastic."
+        },
+        {
+          "id": "goblin.female_martial",
+          "name": "Bruiser Captain",
+          "sex": "female",
+          "roles": [
+            "martial"
+          ],
+          "character": "An adult woman with a rough, commanding low voice, impatient and fearless."
+        },
+        {
+          "id": "goblin.female_trade",
+          "name": "Bazaar Owner",
+          "sex": "female",
+          "roles": [
+            "trade"
+          ],
+          "character": "An adult woman with a honeyed, slightly raspy voice, charming and calculating."
+        },
+        {
+          "id": "goblin.female_elder",
+          "name": "Old Moneylender",
+          "sex": "female",
+          "age_band": "elderly",
+          "character": "An elderly woman with a cracked, piercing voice, stingy and quick."
+        },
+        {
+          "id": "goblin.female_young",
+          "name": "Apprentice Blaster",
+          "sex": "female",
+          "age_band": "young",
+          "character": "A young woman with a shrill, bubbly voice, eager and careless."
         }
       ]
     },

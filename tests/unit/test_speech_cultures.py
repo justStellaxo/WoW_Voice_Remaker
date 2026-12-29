@@ -102,6 +102,7 @@ class TestShippedCatalog(unittest.TestCase):
     def test_playable_races_have_enough_voices_for_a_capital(self) -> None:
         for culture_id in (
             "human.stormwind", "dwarf", "gnome", "night_elf", "orc", "tauren", "troll", "forsaken",
+            "skyborne", "goblin",
         ):
             voices = self.catalog.cultures[culture_id].voices
             for sex in ("male", "female"):
