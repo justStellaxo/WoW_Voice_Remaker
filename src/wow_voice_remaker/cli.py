@@ -737,11 +737,13 @@ def _cmd_queue_build(args: argparse.Namespace) -> int:
             mastering_preset_id=args.preset,
             only_approved_revisions=args.only_approved_revisions,
             game_flavor=args.flavor,
+            skip_progress=args.skip_progress,
         )
     payload = report.to_dict()
     text = (
         f"Queue build complete: created={report.created}, "
         f"cache_hits={report.cache_hits}, skipped_excluded={report.skipped_excluded}, "
+        f"skipped_progress={report.skipped_progress}, "
         f"total_considered={report.total_considered}"
     )
     _emit(payload, as_json=args.json, text=text)
@@ -1497,6 +1499,10 @@ def build_parser() -> argparse.ArgumentParser:
     q_build.add_argument(
         "--flavor", choices=[f.value for f in GameFlavor], default=None,
         help="Only this game version, if the project holds several.",
+    )
+    q_build.add_argument(
+        "--skip-progress", action="store_true",
+        help="Leave out quest progress lines. The player never plays them.",
     )
     q_build.set_defaults(handler=_cmd_queue_build)
 

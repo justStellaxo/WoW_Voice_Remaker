@@ -151,7 +151,8 @@
       state.conflictOffset = state.gapOffset = 0;
       closeGapLines();
       for (const id of [
-        "use-local-glimmer", "allow-partial-export", "allow-warning-qc", "use-local-asr", "recheck-qc"
+        "use-local-glimmer", "allow-partial-export", "allow-warning-qc", "use-local-asr", "recheck-qc",
+        "skip-progress"
       ]) {
         $(id).checked = false;
       }
@@ -1313,8 +1314,12 @@
     // Queue
     $("btn-build-queue").addEventListener("click", async () => {
       try {
-        const res = await apiPost("/api/queue/build", {});
-        showToast(`Created ${res.report.created} render jobs.`, "success");
+        const { report } = await apiPost("/api/queue/build", {
+          skip_progress: $("skip-progress").checked,
+        });
+        const skipped = report.skipped_progress
+          ? ` Left out ${report.skipped_progress} quest progress lines.` : "";
+        showToast(`Created ${report.created} render jobs.${skipped}`, "success");
         refreshQueue();
       } catch (err) {
         showToast(`Build queue failed: ${err.message}`, "error");

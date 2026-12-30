@@ -175,6 +175,7 @@ class TestProjectAPI(unittest.TestCase):
             ("qc/run", {"use_local_asr": "false"}),
             ("queue/build", {"max_attempts": True}),
             ("queue/build", {"generation_params": []}),
+            ("queue/build", {"skip_progress": "false"}),
             ("queue/run", {"batch_size": 1.5}),
             ("queue/run", {"max_jobs": False}),
             ("export/build", {"known_limitations": "unfinished"}),

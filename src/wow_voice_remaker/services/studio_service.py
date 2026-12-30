@@ -1375,6 +1375,7 @@ class StudioService:
         max_attempts: int = 3,
         only_approved_revisions: bool = False,
         game_flavor: GameFlavor | str | None = None,
+        skip_progress: bool = False,
     ) -> QueueBuildReport:
         """Enqueue pending render jobs with canonical content-addressed cache deduplication."""
         provider_id, model_revision = self._tts_identity(provider_id, model_revision)
@@ -1390,6 +1391,7 @@ class StudioService:
             max_attempts=max_attempts,
             only_approved_revisions=only_approved_revisions,
             game_flavor=GameFlavor(game_flavor).value if game_flavor is not None else None,
+            skip_progress=skip_progress,
         )
 
     def run_render_queue(

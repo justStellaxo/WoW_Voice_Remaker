@@ -896,6 +896,7 @@ class StudioAPIServer:
                     generation_params=body.get("generation_params"),
                     max_attempts=_integer(body, "max_attempts", 3),
                     only_approved_revisions=_boolean(body, "only_approved_revisions"),
+                    skip_progress=_boolean(body, "skip_progress"),
                 ).to_dict()
             )
             return 200, {"ok": True, "report": report}

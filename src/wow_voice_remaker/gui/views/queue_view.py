@@ -89,6 +89,7 @@ class QueuePresenter:
         generation_params: Mapping[str, Any] | None = None,
         max_attempts: int = 3,
         only_approved_revisions: bool = False,
+        skip_progress: bool = False,
     ) -> Any:
         """Enqueue render jobs with content-addressed cache deduplication."""
         svc = self._require_service()
@@ -100,11 +101,13 @@ class QueuePresenter:
             generation_params=generation_params,
             max_attempts=max_attempts,
             only_approved_revisions=only_approved_revisions,
+            skip_progress=skip_progress,
         )
         self.last_build_report = report
         self._append_log(
             f"Built queue: created={report.created}, cache_hits={report.cache_hits}, "
-            f"skipped_excluded={report.skipped_excluded}"
+            f"skipped_excluded={report.skipped_excluded}, "
+            f"skipped_progress={report.skipped_progress}"
         )
         self.refresh()
         return report
@@ -237,6 +240,7 @@ class QueuePresenter:
 
 if pyside6_available():
     from PySide6.QtWidgets import (
+        QCheckBox,
         QHBoxLayout,
         QLabel,
         QListWidget,
@@ -291,6 +295,11 @@ if pyside6_available():
             btn_row.addWidget(self.reclaim_button)
             layout.addLayout(btn_row)
 
+            self.skip_progress_checkbox = QCheckBox(
+                "Leave out quest progress lines (the player never plays them)", self
+            )
+            layout.addWidget(self.skip_progress_checkbox)
+
             layout.addWidget(QLabel("Render Jobs", self))
             self.jobs_list = QListWidget(self)
             self.jobs_list.setMaximumHeight(160)
@@ -324,7 +333,9 @@ if pyside6_available():
 
         def _on_build_clicked(self, _checked: bool = False) -> None:
             try:
-                self.presenter.build_render_queue()
+                self.presenter.build_render_queue(
+                    skip_progress=self.skip_progress_checkbox.isChecked()
+                )
             except Exception as exc:
                 self.presenter.last_error = str(exc)
                 self.status_label.setText(f"Build failed: {exc}")

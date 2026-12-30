@@ -159,6 +159,7 @@ class TestRenderQueue(unittest.TestCase):
         dynamic_var_status: str = "none",
         approval_status: ApprovalStatus = ApprovalStatus.DRAFT,
         delivery_plan: dict[str, Any] | None = None,
+        content_type: str = "accept",
     ) -> str:
         now = utc_now_iso()
         actual_rev_id = rev_id or f"rev-{utt_id}-{revision_number}"
@@ -178,7 +179,7 @@ class TestRenderQueue(unittest.TestCase):
                         self.project_id,
                         GameFlavor.CLASSIC_ERA.value,
                         "enUS",
-                        "accept",
+                        content_type,
                         f"quest:{utt_id}",
                         "npc-1",
                         "classic_era:creature:3001",
@@ -492,6 +493,22 @@ class TestRenderQueue(unittest.TestCase):
         self.assertEqual(self.queue.run_batch(self.project_id, _ScriptedTTSProvider()).processed, 0)
         self.queue.cancel_job(first["id"])
         self.assertEqual(self.queue.run_batch(self.project_id, _ScriptedTTSProvider()).succeeded, 1)
+
+    def test_progress_lines_are_left_out_only_on_request(self) -> None:
+        self._add_utterance("u1", "Carry this lamp to the mill.")
+        self._add_utterance("u2", "Is the lamp still lit?", content_type="progress")
+        self._add_utterance(
+            "u3", "Excluded line for $N.", dynamic_var_status="excluded_dynamic"
+        )
+        self.assertEqual(
+            self._build_default(skip_progress=True),
+            QueueBuildReport(
+                created=1, cache_hits=0, skipped_excluded=1, total_considered=3,
+                skipped_progress=1,
+            ),
+        )
+        report = self._build_default()
+        self.assertEqual((report.created, report.skipped_progress), (1, 0))
 
     def test_build_run_status_and_succeeded_never_auto_approves(self) -> None:
         self._add_utterance(

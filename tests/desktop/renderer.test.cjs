@@ -183,6 +183,7 @@ test("a workspace switch clears the old selection, consents and late responses",
   get("use-local-asr").checked = true;
   get("recheck-qc").checked = true;
   get("allow-partial-export").checked = true;
+  get("skip-progress").checked = true;
   get("corpus-source-path").value = "first.csv";
   get("export-addons-dir").value = "game-one";
   get("export-build-id").value = "old";
@@ -198,11 +199,30 @@ test("a workspace switch clears the old selection, consents and late responses",
   assert.equal(get("use-local-asr").checked, false);
   assert.equal(get("recheck-qc").checked, false);
   assert.equal(get("allow-partial-export").checked, false);
+  assert.equal(get("skip-progress").checked, false);
   assert.equal(get("corpus-source-path").value, "");
   assert.equal(get("export-addons-dir").value, "");
   assert.equal(get("export-build-id").value, "");
   assert.doesNotMatch(get("exports-box").textContent, /late/);
   assert.doesNotMatch(get("utterances-tbody").textContent, /first project/);
+});
+
+test("quest progress lines are left out of the queue only on request", async (t) => {
+  const { get, click, calls } = await render(t, fakeApi((req) => {
+    if (req.endpoint === "/api/project/open") return loaded(req.body.project_root);
+    if (req.endpoint === "/api/queue/build") {
+      return { report: { created: 5, skipped_progress: req.body.skip_progress ? 3 : 0 } };
+    }
+  }));
+  get("open-project-root").value = "first";
+  await click("btn-open-project");
+  await click("btn-build-queue");
+  assert.doesNotMatch(get("toast-container").textContent, /Left out/);
+  get("skip-progress").checked = true;
+  await click("btn-build-queue");
+  assert.match(get("toast-container").textContent, /Left out 3 quest progress lines/);
+  const builds = calls.filter((c) => c.endpoint === "/api/queue/build");
+  assert.deepEqual(builds.map((c) => c.body.skip_progress), [false, true]);
 });
 
 test("cannot switch workspace during a pending mutation", async (t) => {

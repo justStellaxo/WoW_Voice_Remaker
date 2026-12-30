@@ -997,6 +997,32 @@ class TestMainWindowOffscreenQt(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_queue_leaves_out_progress_lines_only_when_checked(self) -> None:
+        assert MainWindow is not None
+        with temp_dir("wvr_qt_queue_") as tmp, StudioService.init_project(tmp / "project") as svc:
+            fixture = tmp / "line.csv"
+            fixture.write_text(
+                "source,quest,text,id,name\naccept,1,Fetch the ladder.,7,Guide\n"
+                "progress,1,Is it too heavy?,7,Guide\n",
+                encoding="utf-8",
+            )
+            svc.apply_corpus("voiceover_csv", fixture)
+            svc.seed_archetypes(auto_approve=True, reviewed_by="tester")
+            svc.prepare_text()
+            window = MainWindow(service=svc)
+            try:
+                view = window.queue_view
+                self.assertFalse(view.skip_progress_checkbox.isChecked())
+                view.skip_progress_checkbox.setChecked(True)
+                view.build_button.click()
+                self.assertEqual(len(svc.list_render_jobs()), 1)
+                self.assertIn("skipped_progress=1", view.log_view.toPlainText())
+                view.skip_progress_checkbox.setChecked(False)
+                view.build_button.click()
+                self.assertEqual(len(svc.list_render_jobs()), 2)
+            finally:
+                window.close()
+
     def test_culture_voices_need_a_preview_and_a_person_who_listened(self) -> None:
         assert MainWindow is not None
         with temp_dir("wvr_qt_culture_") as tmp, StudioService.init_project(tmp / "p") as svc:

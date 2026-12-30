@@ -16,6 +16,7 @@ from wow_voice_remaker.database import ProjectDatabase
 from wow_voice_remaker.domain import (
     ApprovalStatus,
     ConfigError,
+    ContentType,
     DeliveryPlan,
     JobState,
     QCStatus,
@@ -68,12 +69,14 @@ class QueueBuildReport:
     cache_hits: int
     skipped_excluded: int
     total_considered: int
+    skipped_progress: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "created": self.created,
             "cache_hits": self.cache_hits,
             "skipped_excluded": self.skipped_excluded,
+            "skipped_progress": self.skipped_progress,
             "total_considered": self.total_considered,
         }
 
@@ -283,10 +286,12 @@ class RenderQueueManager:
         max_attempts: int = 3,
         only_approved_revisions: bool = False,
         game_flavor: str | None = None,
+        skip_progress: bool = False,
     ) -> QueueBuildReport:
         """Enqueue render jobs for latest active utterance revisions with cache deduplication.
 
         With `game_flavor`, lines of the project's other game versions are left alone.
+        With `skip_progress`, quest progress lines get no job, because the player never plays them.
         """
         if self.db.get_project(project_id) is None:
             raise KeyError(f"Project not found: {project_id!r}")
@@ -322,6 +327,7 @@ class RenderQueueManager:
                 u.id AS utterance_id,
                 u.game_flavor AS game_flavor,
                 u.locale AS locale,
+                u.content_type AS content_type,
                 u.npc_id AS npc_id,
                 u.speaker_key AS speaker_key,
                 u.effective_source_text AS source_text,
@@ -348,6 +354,7 @@ class RenderQueueManager:
         created = 0
         cache_hits = 0
         skipped_excluded = 0
+        skipped_progress = 0
         total_considered = 0
 
         resolutions: dict[VoiceKey, AssignmentResolution] = {}
@@ -358,6 +365,10 @@ class RenderQueueManager:
             resolver = self.resolver.for_batch(project_id) if rows else self.resolver
             for row in rows:
                 total_considered += 1
+
+                if skip_progress and row["content_type"] == ContentType.PROGRESS.value:
+                    skipped_progress += 1
+                    continue
 
                 if (
                     row["dynamic_var_status"] == _EXCLUDED_DYNAMIC_STATUS
@@ -460,6 +471,7 @@ class RenderQueueManager:
             cache_hits=cache_hits,
             skipped_excluded=skipped_excluded,
             total_considered=total_considered,
+            skipped_progress=skipped_progress,
         )
 
     # ------------------------------------------------------------------
