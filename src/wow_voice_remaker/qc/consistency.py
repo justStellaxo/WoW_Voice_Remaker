@@ -13,7 +13,12 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Protocol
 
-from wow_voice_remaker.qc.acoustics import AcousticFinding, AcousticReport
+from wow_voice_remaker.qc.acoustics import (
+    MIN_PACE_CHARACTERS,
+    AcousticFinding,
+    AcousticReport,
+    count_letters,
+)
 
 ACOUSTIC_PROFILE_SPREAD = "ACOUSTIC_PROFILE_SPREAD"
 
@@ -24,7 +29,6 @@ MIN_PROFILE_CLIPS = 6
 _ROBUST_SIGMAS = 3.5
 _MIN_COMPARED_VOICED_MS = 400
 _SHORT_VOICED_MS = 1000
-_MIN_PACE_CHARACTERS = 10
 _QUESTION_RISE_SEMITONES = 3.0
 _QUESTION_MARKS = ("?", "\uff1f")  # Including the full-width form.
 
@@ -184,7 +188,7 @@ def _collect(clips: Sequence[ProfileClip]) -> dict[str, dict[str, float]]:
     for clip in clips:
         report = clip.report
         pace = report.speaking_rate_chars_per_s
-        if pace and sum(c.isalnum() for c in clip.spoken_text) >= _MIN_PACE_CHARACTERS:
+        if pace and count_letters(clip.spoken_text) >= MIN_PACE_CHARACTERS:
             values["speaking_rate_chars_per_s"][clip.clip_id] = math.log2(pace)
         if report.snr_estimate_db is not None:
             # Differences between nearly silent pauses are inaudible.

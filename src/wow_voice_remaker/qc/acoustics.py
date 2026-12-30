@@ -37,6 +37,9 @@ _CLEAR_CONTRAST_DB = 12.0
 _STEADY_NOISE_DB = 1.5
 _SPEECH_RANGE_DB = 45.0
 
+# Fewer letters or digits say little about the speaking rate.
+MIN_PACE_CHARACTERS = 10
+
 PITCH_MIN_HZ = 60.0
 PITCH_MAX_HZ = 500.0
 _PITCH_RATE_HZ = 8000
@@ -224,6 +227,43 @@ def _runs(flags: Sequence[bool], minimum: int) -> list[tuple[int, int]]:
     return [(a, b) for a, b in zip(edges[::2], edges[1::2], strict=True) if b - a >= minimum]
 
 
+def _find_speech(levels: Sequence[float]) -> tuple[list[tuple[int, int]], float]:
+    """Return the frame ranges with speech and the level that separates them from pauses."""
+    loud = _percentile(sorted(levels), 0.95) if levels else DIGITAL_FLOOR_DBFS
+    if loud <= -60.0:
+        return [], DIGITAL_FLOOR_DBFS
+    quiet = max(_quietest_stretch(levels), loud - 75.0)
+    contrast = loud - quiet
+    if contrast < _MIN_CONTRAST_DB:
+        limit = DIGITAL_FLOOR_DBFS  # No visible pause. Treat the whole clip as speech.
+    elif contrast < _CLEAR_CONTRAST_DB:
+        # Loud noise or softly spoken syllables? Only noise keeps a steady level.
+        limit = quiet + contrast / 2
+        soft = sorted(level for level in levels if level < limit)
+        if _percentile(soft, 0.75) - _percentile(soft, 0.25) > _STEADY_NOISE_DB:
+            limit = DIGITAL_FLOOR_DBFS
+    else:
+        limit = max(quiet + 0.25 * contrast, loud - _SPEECH_RANGE_DB)
+    return _runs([level >= limit for level in levels], 3), limit
+
+
+def count_letters(text: str) -> int:
+    """Count the letters and digits that a speaking rate refers to."""
+    return sum(character.isalnum() for character in text)
+
+
+def measure_speech_seconds(path: Path | str) -> tuple[float, float]:
+    """Return the time from first to last speech and the length of the clip.
+
+    This is the time behind `speaking_rate_chars_per_s`, without the slower pitch analysis.
+    """
+    samples, rate, _, full_scale = _read_loudest_channel(Path(path))
+    frame = round(rate * _FRAME_SECONDS)
+    speech, _ = _find_speech(_frame_levels(samples, frame, full_scale))
+    spoken = (speech[-1][1] - speech[0][0]) * frame / rate if speech else 0.0
+    return spoken, len(samples) / rate
+
+
 def _decay_ms(
     levels: Sequence[float], start: int, stop: int, limit: int, noise_dbfs: float
 ) -> float | None:
@@ -377,55 +417,41 @@ def analyze_acoustics(path: Path | str, spoken_text: str = "") -> AcousticReport
     voiced_seconds = 0.0
     pace = None
 
-    loud = _percentile(sorted(levels), 0.95) if levels else DIGITAL_FLOOR_DBFS
-    if loud > -60.0:
-        quiet = max(_quietest_stretch(levels), loud - 75.0)
-        contrast = loud - quiet
-        if contrast < _MIN_CONTRAST_DB:
-            limit = DIGITAL_FLOOR_DBFS  # No visible pause. Treat the whole clip as speech.
-        elif contrast < _CLEAR_CONTRAST_DB:
-            # Loud noise or softly spoken syllables? Only noise keeps a steady level.
-            limit = quiet + contrast / 2
-            soft = sorted(level for level in levels if level < limit)
-            if _percentile(soft, 0.75) - _percentile(soft, 0.25) > _STEADY_NOISE_DB:
-                limit = DIGITAL_FLOOR_DBFS
-        else:
-            limit = max(quiet + 0.25 * contrast, loud - _SPEECH_RANGE_DB)
-        speech = _runs([level >= limit for level in levels], 3)
-        if speech:
-            begin, end = speech[0][0], speech[-1][1]
-            leading = round(begin * frame_ms)
-            trailing = round((len(levels) - end) * frame_ms)
-            active = [False] * len(levels)
-            for a, b in speech:
-                active[a:b] = [True] * (b - a)
-            spoken_levels = [
-                level for level, on in zip(levels, active, strict=True) if on and level >= limit
-            ]
-            pauses = _runs([not on for on in active], _MIN_PAUSE_FRAMES)
-            # Tails belong to the preceding sound. Measure the later half of each pause.
-            background = [
-                level for a, b in pauses for level in levels[(a + b) // 2 if a else a:b]
-            ]
-            speech_level = round(_mean_level(spoken_levels), 1)
-            if background:
-                pause_frames = sum(b - a for a, b in pauses)
-                noise = median(background)
-                clean = 10 ** (_mean_level(spoken_levels) / 10) - 10 ** (noise / 10)
-                snr = round(_to_db(clean) - noise, 1) if clean > 0 else 0.0
-                previous = 0
-                for a, b in pauses:
-                    if a:
-                        value = _decay_ms(levels, previous, a, b, noise)
-                        if value is not None:
-                            decays.append(value * frame_ms)
-                    previous = b
-            pitches, spectrum, harmonicity, voiced_seconds = _pitch_track(
-                samples, rate, active, frame
-            )
-            characters = sum(character.isalnum() for character in spoken_text)
-            if characters:
-                pace = round(characters / ((end - begin) * frame / rate), 1)
+    speech, limit = _find_speech(levels)
+    if speech:
+        begin, end = speech[0][0], speech[-1][1]
+        leading = round(begin * frame_ms)
+        trailing = round((len(levels) - end) * frame_ms)
+        active = [False] * len(levels)
+        for a, b in speech:
+            active[a:b] = [True] * (b - a)
+        spoken_levels = [
+            level for level, on in zip(levels, active, strict=True) if on and level >= limit
+        ]
+        pauses = _runs([not on for on in active], _MIN_PAUSE_FRAMES)
+        # Tails belong to the preceding sound. Measure the later half of each pause.
+        background = [
+            level for a, b in pauses for level in levels[(a + b) // 2 if a else a:b]
+        ]
+        speech_level = round(_mean_level(spoken_levels), 1)
+        if background:
+            pause_frames = sum(b - a for a, b in pauses)
+            noise = median(background)
+            clean = 10 ** (_mean_level(spoken_levels) / 10) - 10 ** (noise / 10)
+            snr = round(_to_db(clean) - noise, 1) if clean > 0 else 0.0
+            previous = 0
+            for a, b in pauses:
+                if a:
+                    value = _decay_ms(levels, previous, a, b, noise)
+                    if value is not None:
+                        decays.append(value * frame_ms)
+                previous = b
+        pitches, spectrum, harmonicity, voiced_seconds = _pitch_track(
+            samples, rate, active, frame
+        )
+        characters = count_letters(spoken_text)
+        if characters:
+            pace = round(characters / ((end - begin) * frame / rate), 1)
 
     p25 = _percentile(pitches, 0.25) if pitches else None
     p75 = _percentile(pitches, 0.75) if pitches else None
@@ -457,5 +483,8 @@ __all__ = [
     "ACOUSTIC_SLOW_DECAY",
     "AcousticFinding",
     "AcousticReport",
+    "MIN_PACE_CHARACTERS",
     "analyze_acoustics",
+    "count_letters",
+    "measure_speech_seconds",
 ]
