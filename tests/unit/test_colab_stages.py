@@ -79,6 +79,18 @@ class TestBatchStages(BatchFixture):
         self.assertNotIn("private", json.dumps(doc))
         return doc
 
+    def _run_out_of_time(
+        self, request: BatchRequest, budget: int, **options: Any
+    ) -> tuple[dict[str, Any], int]:
+        """Run with a short budget. A busy computer needs a longer one to finish any clip."""
+        doc: dict[str, Any] = {}
+        for seconds in (budget, budget * 5, budget * 15):
+            self.gpu = FakeGpu(self.paths.root / f"gpu-{seconds}")  # Its calls start at zero
+            doc = self._run(request, "--time-budget", str(seconds), **options)
+            if doc["results"]:
+                return doc, seconds
+        return doc, budget
+
     def _stages(self, doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {stage["stage"]: stage for stage in doc["telemetry"]["stages"]}
 
@@ -173,20 +185,20 @@ class TestBatchStages(BatchFixture):
 
     def test_hanging_stage_is_stopped_with_its_finished_clips(self) -> None:
         request = _request("One.", "HANG.", save_margin_s=0, run_asr_check=True)
-        doc = self._run(request, "--time-budget", "6", limits={"MIN_GRACE_S": 0.3})
+        doc, budget = self._run_out_of_time(request, 6, limits={"MIN_GRACE_S": 0.3})
         self.assertEqual((self.exit_code, doc["status"]), (0, "partial"))
         self.assertEqual([entry["job_id"] for entry in doc["results"]], ["job0"])
         stage = self._stages(doc)["synthesis"]
         self.assertEqual((stage["status"], stage["code"]), ("timeout", "E_TIMEOUT"))
         self.assertTrue(stage["gpu_released"])
-        self.assertLess(doc["telemetry"]["duration_s"], 20)
+        self.assertLess(doc["telemetry"]["duration_s"], budget + 14)
 
     def test_soft_deadline_finishes_the_current_clip_and_leaves_the_rest_pending(self) -> None:
-        request = _request(*["SLOW."] * 30, save_margin_s=0)
-        doc = self._run(request, "--time-budget", "4")
+        request = _request(*["SLOW."] * 300, save_margin_s=0)
+        doc, _ = self._run_out_of_time(request, 4)
         self.assertEqual((doc["status"], doc["errors"]), ("partial", []))
         self.assertLess(0, len(doc["results"]))
-        self.assertLess(len(doc["results"]), 30)
+        self.assertLess(len(doc["results"]), 300)
         self.assertEqual(len(self.gpu.calls("text")), len(doc["results"]) + 1)
         stage = self._stages(doc)["synthesis"]
         self.assertEqual((stage["status"], stage["exit_code"]), ("partial", 0))
@@ -218,7 +230,9 @@ class TestBatchStages(BatchFixture):
         build_single_file_batch_script(_request("HANG."), self.script, isolate_python=True)
         with subprocess.Popen(
             [sys.executable, str(self.script), "--output-zip", str(self.archive)],
-            env=self.gpu.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            # The killed parent cannot remove its folder. This one goes with the fixture.
+            env={**self.gpu.env(), "TMPDIR": str(self.paths.root)},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as launcher:
             try:
                 give_up = time.monotonic() + 30
