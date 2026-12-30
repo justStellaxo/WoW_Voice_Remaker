@@ -43,6 +43,39 @@ Every voice also has an accent status:
 
 Approving a voice and confirming its accent are separate decisions.
 
+## How a voice is described
+
+An engine that invents a voice reads the accent first, then age and sex, then the character:
+
+> A strong Scottish English accent with tapped and rolled r sounds and short, solid vowels.
+> Adult male. An adult man with a deep, gravelly voice and a broad chest, jovial and stubborn.
+
+Voices without a sex have no "Adult male." or "Adult woman.". The rhythm of a culture is a note for
+listeners. The engine does not receive it.
+
+Earlier descriptions began with the character and ended with accent and rhythm. With VoxCPM2 on a T4
+card, 31 of 60 male voices then had a median pitch above 190 Hz, the range of female voices. One was
+an ogre with a "booming bass voice" at 226 Hz. So we compared four forms with 12 male voices, the
+same spoken text and two random seeds:
+
+| Form of the description | Voices above 190 Hz, seed 101 / 202 | Median pitch, seed 101 / 202 |
+| --- | --- | --- |
+| Character, accent, rhythm (earlier form) | 10 / 5 of 12 | 214 / 185 Hz |
+| "Adult male speaker, clearly masculine voice." before the earlier form | 5 / 2 of 12 | 175 / 168 Hz |
+| "Adult male.", character, accent | 5 / 3 of 12 | 172 / 170 Hz |
+| Accent, "Adult male.", character (form used now) | 4 / 1 of 12 | 167 / 138 Hz |
+
+Speech recognition read every clip without a word error in all four forms. The rhythm sentence did
+not slow the speech in any form. The studio now does that itself, see
+[Fast engines and slow voices](#fast-engines-and-slow-voices).
+
+What this does not show:
+
+- We tested only VoxCPM2, only male voices and only 12 characters. Other engines and female voices
+  may react differently.
+- Some male voices are still too high, and the seed matters a lot.
+- A lower pitch is not a better voice. **Nobody has listened to these clips yet.**
+
 ## Adding an accent to a designed voice
 
 [ZONOS3-Mini](https://github.com/Zyphra/ZONOS3-Mini) (code MIT, weights Apache-2.0) can move an accent
@@ -270,8 +303,8 @@ wow-voice-remaker voices cultures --project ./projects/demo --speaker classic_er
 The archetypes provide the narrator and the voices for speakers without a culture.
 The narrator also reads lines that only describe a scene, such as `<The page is blank.>`.
 
-Change one sentence to update all voices of a culture. Cultures that inherit it change as well,
-and only the affected lines need a new recording:
+Change the accent sentence to update all voices of a culture. Cultures that inherit it change as
+well, and only the affected lines need a new recording:
 
 ```bash
 wow-voice-remaker voices set-accent --project ./projects/demo --culture dwarf --accent "Your new sentence." --preview
@@ -287,3 +320,8 @@ wow-voice-remaker voices approve --project ./projects/demo --voice-id vp-0123456
 The project keeps its own copy of the catalog, so an update of the studio does not change your
 cast. `seed-cultures --update` takes over the new catalog. This replaces your own accent sentences,
 but voices whose description you edited yourself stay as they are.
+
+Voices from an earlier version still have the earlier form of description. `seed-cultures`, with or
+without `--update`, gives them the new form. The preview says how many. Each becomes a new draft, and
+its lines wait until you approve it. Voices with a recording keep their description, recording and
+approval, because the engine copies the recording. `set-accent` changes only the voices it concerns.
