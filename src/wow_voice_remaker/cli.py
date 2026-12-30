@@ -573,6 +573,11 @@ def _culture_change_text(report: dict[str, Any]) -> str:
         f"  Speakers with another voice: {report['speakers_changed']} "
         f"({report['lines_changed']} lines, {report['jobs_cancelled']} render jobs cancelled)",
     ]
+    if report["reworded"]:
+        lines.append(
+            f"  New form of description: {len(report['reworded'])} of the updated voices. It "
+            "names the accent, then age and sex, then the character, and leaves out the rhythm."
+        )
     if report["lines_waiting_for_approval"]:
         lines.append(
             f"  Lines waiting for the approval of a new voice: "
@@ -1434,7 +1439,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_project_and_json_args(v_accent)
     v_accent.add_argument("--culture", required=True, help="Culture ID, for example dwarf.")
     v_accent.add_argument("--accent", default=None, help="New accent sentence.")
-    v_accent.add_argument("--rhythm", default=None, help="New rhythm sentence.")
+    v_accent.add_argument(
+        "--rhythm", default=None,
+        help="New rhythm sentence, a note for listeners. Engines do not receive it.",
+    )
     v_accent.add_argument(
         "--source", choices=ACCENT_SOURCES, default=None,
         help="Where the accent comes from: the description, a short tag, or a recording.",

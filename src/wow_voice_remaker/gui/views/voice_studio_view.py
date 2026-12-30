@@ -561,6 +561,12 @@ if pyside6_available():
                     f"get another voice, {report['lines_waiting_for_approval']} of these lines "
                     "then wait for its approval, and "
                     f"{report['jobs_cancelled']} render jobs are cancelled."
+                    + (
+                        f" {len(report['reworded'])} voices nobody edited become new drafts, "
+                        "because descriptions now name accent, age and sex first. "
+                        "Voices with a recording stay as they are."
+                        if report["reworded"] else ""
+                    )
                 )
 
             self.seed_cultures_button.setEnabled(self._culture_action(preview))
@@ -570,7 +576,10 @@ if pyside6_available():
                 report = self.presenter.seed_cultures()
                 self.refresh()
                 self._load_cultures()
-                return f"Added {len(report['created'])} culture voices as drafts."
+                return (
+                    f"Added {len(report['created'])} culture voices as drafts, "
+                    f"updated {len(report['updated'])}."
+                )
 
             self._culture_action(seed)
 

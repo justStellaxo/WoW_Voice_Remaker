@@ -1214,7 +1214,11 @@
         $("culture-preview").textContent =
           `This adds ${report.created.length} draft voices. ${report.speakers_changed} speakers with ` +
           `${report.lines_changed} lines get another voice, ${report.lines_waiting_for_approval} of these ` +
-          `lines then wait for its approval, and ${report.jobs_cancelled} render jobs are cancelled.`;
+          `lines then wait for its approval, and ${report.jobs_cancelled} render jobs are cancelled.` +
+          (report.reworded.length
+            ? ` ${report.reworded.length} voices nobody edited become new drafts, because descriptions now ` +
+              "name accent, age and sex first. Voices with a recording stay as they are."
+            : "");
         $("btn-seed-cultures").disabled = false;
       } catch (err) {
         showToast(`Preview failed: ${err.message}`, "error");
@@ -1225,7 +1229,7 @@
       try {
         const { report } = await apiPost("/api/voices/cultures/seed", { used_only: true });
         $("culture-preview").replaceChildren();
-        showToast(`Added ${report.created.length} culture voices as drafts.`, "success");
+        showToast(`Added ${report.created.length} culture voices as drafts, updated ${report.updated.length}.`, "success");
         refreshVoices();
         refreshCultures();
       } catch (err) {
