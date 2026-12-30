@@ -91,6 +91,35 @@ example "Och" as "Box".
 A clip of a real person needs `--consent` instead of `--generated-with`. Such a clip never
 leaves your computer in a GPU batch.
 
+## Fast engines and slow voices
+
+Each culture has a pace: slow, measured or brisk. Engines often ignore it. In a test with
+VoxCPM2, tauren and Forsaken spoke as fast as dwarves. The studio therefore slows a clip down
+when it makes the file for the game. The pitch stays the same, and no line is rendered again.
+
+| Pace | Highest speed, in letters per second | About, in words per minute |
+| --- | --- | --- |
+| Slow | 11.5 | 155 |
+| Measured | 14.5 | 200 |
+| Brisk | no limit | |
+
+- A clip is never sped up, and never slowed to less than 80 percent of its speed.
+- Very short lines and tiny differences are left alone.
+- Voices from the archetypes follow the pace of their archetype. Your own voices without a
+  culture or an archetype have no limit.
+
+**These limits come from measurements. Nobody has judged them by ear yet.** Please tell us if a
+slowed voice sounds dragging, blurred or metallic. The quality review shows how much a clip was
+slowed down.
+
+The original recording is kept. You can make the files again at any time, with or without this step.
+Changed files need a new review:
+
+```bash
+wow-voice-remaker audio master --project ./projects/demo --force
+wow-voice-remaker audio master --project ./projects/demo --force --keep-pace
+```
+
 ## How to judge a voice
 
 Listen to at least three lines: a short greeting, a long quest text and an emotional line.
