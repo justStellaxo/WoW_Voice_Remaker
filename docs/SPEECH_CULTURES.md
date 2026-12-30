@@ -104,8 +104,8 @@ We made 44 clips of 22 combinations and rated them with the same two classifiers
 
 The classifiers often confuse Scottish, Irish and English, so this shows that an accent is
 there, not that it is the right one. Listen before you confirm it. Speech recognition got
-every word right in 39 clips and missed one word in each of the other five. ZONOS3-Mini has no control for Caribbean, New York or West African accents, so
-trolls and goblins still need another way.
+every word right in 39 clips and missed one word in each of the other five. ZONOS3-Mini has no
+control for Caribbean, New York or West African accents, see [Accents without a control](#accents-without-a-control).
 
 VoxCPM2 kept these accents when it cloned nine of our voices on a rented T4 card. The 20 new
 lines ranged from one sentence to a paragraph of 20 seconds:
@@ -120,6 +120,48 @@ lines ranged from one sentence to a paragraph of 20 seconds:
 The remaining two lines belong to a troll woman without an added accent. Speech recognition
 understood all 17 lines in plain spelling without an error. It misheard some dialect words, for
 example "Och" as "Box".
+
+### A whole cast
+
+We then designed 80 voices with VoxCPM2 that should sound British, Scottish, Welsh, West Country, Cuban
+or Eastern European, and measured them with two newer classifiers, Voxlect and Vox-Profile. In a test
+with 105 real speakers, 20 of 20 Americans were never rated as foreign by both. The name of the
+accent was often wrong.
+
+- **Measure before you add an accent.** Both classifiers already rated 61 of the 80 clips as not
+  North American. Most British voices needed no second step.
+- We made 108 clips for 41 voices. All of them were rated as not North American, but only 63 also kept
+  the pitch of the character and enough correct words. Deep voices often became higher.
+- 23 voices got a new clip and 6 stayed open. The best of several takes was chosen, so expect worse
+  results from a single take.
+- For 17 of the 74 usable clips, no classifier named the accent we wanted. They have no
+  label for West Country, which explains 5 of them. Every clip with the Welsh control was rated as English.
+
+All of this rests on one sentence per voice. **Nobody has listened to these clips yet.**
+
+### Accents without a control
+
+ZONOS3-Mini accepts phonetic spelling (IPA) for single words when it runs with its edit model
+`backbone-ptq-edit.gguf`. We combined a weak accent control with about four words in IPA and "the"
+written as "de" or "ze". One voice per people, two for the trolls, new sentences for the final check:
+
+| Voices | Accent control | Not North American by both | At most 15% wrong words |
+| --- | --- | --- | --- |
+| Forest troll (Cuban) | Spanish 1.5 | 4 of 4 | 4 of 4 |
+| Draenei (Eastern European) | Polish 2.5 | 4 of 4 | 1 of 4 |
+| Zandalari (West African) | French 1 | 4 of 4 | 2 of 4 |
+| Trolls (Jamaican) | British 0.6 | 1 of 8 | 1 of 8 |
+| Goblin (New York) | British 1 | 3 of 4 | 2 of 4 |
+
+With more forest troll and draenei voices the result was weaker: one of three forest trolls and
+neither of two draenei got a clip that passed. A higher dose or whole sentences in IPA made the
+speech hard to understand.
+
+MOSS-TTS-Local v1.5 accepts whole sentences in IPA. It read American IPA well (6 of 8 clips with at most
+15% wrong words) and normal spelling almost without errors (16 of 16), but none of 16 clips with
+Jamaican or New York sounds was clear enough. **Jamaican trolls and New York goblins are still open.**
+
+### Recordings of people
 
 A clip of a real person needs `--consent` instead of `--generated-with`. Such a clip never
 leaves your computer in a GPU batch.
