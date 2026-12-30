@@ -36,6 +36,10 @@ was added. Existing approved delivery audio can be reused.
   counts as missing. Only explicitly partial builds may omit it. The same
   applies to a recording that another one would hide, such as the second
   speaker who ends a quest.
+- The player never plays quest progress lines. Those without a recording do not
+  count as missing and need no partial build. The manifest states their number
+  as `unplayed_progress_count` and in the known limitations. Use
+  `queue build --skip-progress` to avoid rendering them.
 
 ## Export inputs
 

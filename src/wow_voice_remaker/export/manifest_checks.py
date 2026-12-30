@@ -130,7 +130,11 @@ def check_coverage(manifest: Mapping[str, Any], entries: LookupEntries) -> None:
         "total_utterances", "eligible_utterances", "excluded_dynamic_count",
         "exported_count", "missing_count",
     )
-    if any(type(coverage.get(k)) is not int or coverage[k] < 0 for k in counts):
+    # Older builds count progress lines without a recording as missing.
+    unplayed = coverage.get("unplayed_progress_count", 0)
+    if type(unplayed) is not int or unplayed < 0 or any(
+        type(coverage.get(k)) is not int or coverage[k] < 0 for k in counts
+    ):
         raise ValueError("Invalid coverage counts")
     part = manifest_part(manifest)
     built = part.exported_count if part else len(entries)
@@ -144,7 +148,7 @@ def check_coverage(manifest: Mapping[str, Any], entries: LookupEntries) -> None:
         or coverage["missing_count"] != len(missing)
         or coverage["exported_count"] != len(entries)
         or coverage["eligible_utterances"] != eligible
-        or coverage["total_utterances"] != eligible + coverage["excluded_dynamic_count"]
+        or coverage["total_utterances"] != eligible + coverage["excluded_dynamic_count"] + unplayed
         or type(coverage.get("completion_ratio")) not in (float, int)
         or coverage["completion_ratio"] != round(built / eligible, 4)
     ):

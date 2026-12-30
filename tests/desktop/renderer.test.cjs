@@ -444,7 +444,7 @@ test("a recording limit divides the export and is cleared with the workspace", a
   const { get, click, idle, calls } = await render(t, fakeApi((req) => {
     if (req.endpoint === "/api/project/open") return loaded(req.body.project_root);
     if (req.endpoint === "/api/export/build") {
-      return { build: { build_id: "exp-1", exported_count: 9, missing_count: 0, module_names: ["A_P01", "A_P02"] } };
+      return { build: { build_id: "exp-1", exported_count: 9, missing_count: 0, unplayed_progress_count: 4, module_names: ["A_P01", "A_P02"] } };
     }
     if (req.endpoint === "/api/export/install") {
       return { receipt: { installed_paths: ["/AddOns/A_P01", "/AddOns/A_P02"] } };
@@ -463,7 +463,7 @@ test("a recording limit divides the export and is cleared with the workspace", a
   get("module-clips").value = "500";
   await click("btn-build-export");
   assert.deepEqual(builds()[1], { allow_partial: false, max_module_clips: 500 });
-  assert.match(get("toast-container").textContent, /9 lines in 2 modules/);
+  assert.match(get("toast-container").textContent, /9 lines in 2 modules.* 4 quest progress lines left out/);
   get("export-addons-dir").value = "/AddOns";
   await click("btn-install-export");
   assert.match(get("toast-container").textContent, /A_P01, .*A_P02/);

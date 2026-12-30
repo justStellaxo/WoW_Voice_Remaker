@@ -160,6 +160,7 @@ class StagingResult:
     manifest_sha256: str
     records: tuple[ExportRecord, ...]
     missing_utterance_ids: tuple[str, ...] = ()
+    unplayed_progress_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -171,6 +172,7 @@ class StagingResult:
             "locale": self.locale,
             "exported_count": self.exported_count,
             "missing_count": self.missing_count,
+            "unplayed_progress_count": self.unplayed_progress_count,
             "excluded_dynamic_count": self.excluded_dynamic_count,
             "build_completeness": self.build_completeness,
             "module_names": list(self.module_names),

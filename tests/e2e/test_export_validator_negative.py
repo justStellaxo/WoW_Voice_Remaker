@@ -340,6 +340,8 @@ class TestExportValidatorNegative(unittest.TestCase):
                 (("missing_count",), False),
                 (("build_completeness",), "partial"),
                 (("coverage", "total_utterances"), 20),
+                (("coverage", "unplayed_progress_count"), 1),
+                (("coverage", "unplayed_progress_count"), False),
                 (("coverage", "completion_ratio"), 0.0),
                 (("coverage", "counts_by_content_type"), {"complete": 3}),
                 (("coverage", "counts_by_category"), {"quests": 2, "gossip": 1}),

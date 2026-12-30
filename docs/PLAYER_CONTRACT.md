@@ -52,7 +52,8 @@ information.
 ## Lines the player never asks for
 
 - **Quest progress.** The event is commented out in `VoiceOver.lua`, line 75. We
-  still export these lines and state their number in the manifest.
+  export these lines if they have a recording. `queue build --skip-progress` leaves
+  them out. The manifest states both numbers.
 - **Books, item texts, inscriptions and scripted speech.** No event exists. These
   lines count as missing in an export.
 

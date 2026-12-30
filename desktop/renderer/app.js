@@ -1403,9 +1403,11 @@
         const { build } = await apiPost("/api/export/build", request);
         $("export-build-id").value = build.build_id;
         const count = build.module_names.length;
+        const unplayed = build.unplayed_progress_count
+          ? ` ${build.unplayed_progress_count} quest progress lines left out.` : "";
         showToast(
           `Exported ${build.exported_count} lines in ${count} module${count === 1 ? "" : "s"}. ` +
-          `${build.missing_count} missing.`,
+          `${build.missing_count} missing.${unplayed}`,
           build.missing_count ? "warning" : "success"
         );
         refreshExports();

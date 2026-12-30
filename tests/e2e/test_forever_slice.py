@@ -21,8 +21,12 @@ CAPTURE = fixture_path("forever_slice", "capture_forever.lua")
 CLASSIC_PRESET = "classic_voiceover_mp3_64k"
 
 
-def _render(svc: StudioService, flavor: str, preset: str) -> int:
-    created = svc.build_render_queue(mastering_preset_id=preset, game_flavor=flavor).created
+def _render(
+    svc: StudioService, flavor: str, preset: str, *, skip_progress: bool = False
+) -> int:
+    created = svc.build_render_queue(
+        mastering_preset_id=preset, game_flavor=flavor, skip_progress=skip_progress
+    ).created
     svc.run_render_queue()
     svc.master_succeeded_jobs(max_workers=2)
     svc.run_qc()
@@ -232,6 +236,39 @@ class ForeverSliceTests(unittest.TestCase):
         self.assertEqual(complete, [
             "generated/sounds/quests/q96002_complete_creature_96201.mp3"
         ])
+
+    def test_build_without_progress_lines_is_complete(self) -> None:
+        csv = self.tmp / "lines.csv"
+        lines = (
+            "source,quest,text,id,name\n"
+            "accept,1,Fetch the long ladder.,7,Guide\n"
+            "progress,1,Is it too heavy?,7,Guide\n"
+        )
+        csv.write_text(lines, encoding="utf-8")
+        preset = "forever_voiceover_mp3_64k"
+        with StudioService.init_project(self.tmp / "p", game_flavor="wow_forever") as svc:
+            svc.apply_corpus("voiceover_csv", csv)
+            svc.seed_archetypes(auto_approve=True, reviewed_by="reviewer")
+            _approve_scripts(svc)
+            svc.assign_voices()
+            self.assertEqual(_render(svc, "wow_forever", preset, skip_progress=True), 1)
+            for build in (svc.build_export(), svc.build_export(max_module_clips=1)):
+                self.assertEqual(
+                    (build["build_completeness"], build["exported_count"],
+                     build["missing_count"], build["unplayed_progress_count"]),
+                    ("complete", 1, 0, 1),
+                )
+            manifest = json.loads(
+                (Path(build["staging_dir"]) / "generated/manifest.json").read_text("utf-8")
+            )
+            self.assertEqual(manifest["coverage"]["unplayed_progress_count"], 1)
+            self.assertTrue(any("leaves out 1." in n for n in manifest["known_limitations"]))
+
+            csv.write_text(lines + "accept,2,Bring it back.,7,Guide\n", encoding="utf-8")
+            svc.apply_corpus("voiceover_csv", csv)
+            _approve_scripts(svc)
+            with self.assertRaisesRegex(ExportValidationError, "blocked: 1 utterance"):
+                svc.build_export()
 
     def test_divided_build_installs_into_the_forever_client(self) -> None:
         svc = self._service()

@@ -386,6 +386,7 @@ if pyside6_available():
                 f"Adapter: {res.get('adapter_id')}\n"
                 f"Modules: {', '.join(res.get('module_names', ()))}\n"
                 f"Completeness: {res.get('build_completeness')}\n"
+                f"Quest progress lines left out: {res.get('unplayed_progress_count')}\n"
                 f"Validation: {res.get('validation_status')}\n"
                 f"Staging Dir: {res.get('staging_dir')}"
             )

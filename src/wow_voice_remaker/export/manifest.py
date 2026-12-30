@@ -348,11 +348,13 @@ def build_export_manifest(
     known_limitations: Sequence[str] = (),
     built_at: str | None = None,
     part: ModulePart | None = None,
+    unplayed_progress_count: int = 0,
 ) -> dict[str, Any]:
     """Build provenance-complete `generated/manifest.json` payload per content & export policies.
 
     In a divided build, omitted lines and totals describe the whole build. Files, clip
-    counts, models and voices describe this module.
+    counts, models and voices describe this module. Quest progress lines without a
+    recording are neither eligible nor missing, because the player never plays them.
     """
     missing_count = len(missing_utterance_ids)
     exported_count = len(records)
@@ -376,7 +378,7 @@ def build_export_manifest(
 
     counts_by_content_type = dict(sorted(Counter(rec.content_type for rec in records).items()))
     counts_by_category = dict(sorted(Counter(rec.lookup_category for rec in records).items()))
-    eligible_total = max(0, total_utterances - excluded_dynamic_count)
+    eligible_total = max(0, total_utterances - excluded_dynamic_count - unplayed_progress_count)
     built_count = part.exported_count if part else exported_count
     completion_ratio = round(built_count / eligible_total, 4) if eligible_total > 0 else 1.0
 
@@ -429,6 +431,7 @@ def build_export_manifest(
             "exported_count": exported_count,
             "missing_count": missing_count,
             "excluded_dynamic_count": excluded_dynamic_count,
+            "unplayed_progress_count": unplayed_progress_count,
             "completion_ratio": completion_ratio,
             "counts_by_content_type": counts_by_content_type,
             "counts_by_category": counts_by_category,

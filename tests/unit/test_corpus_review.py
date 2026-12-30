@@ -122,7 +122,9 @@ class CorpusReviewTests(unittest.TestCase):
         self.svc.approve_passing_artifacts("reviewer")
         totals = self.svc.coverage_gaps()["totals"]
         self.assertEqual((totals["ready"], totals["missing"]["audio"]), (5, 9))
-        with self.assertRaisesRegex(ExportValidationError, "9 utterance"):
+        # The player never plays progress lines, so they do not block the export.
+        progress = self.svc.coverage_gap_lines(missing="audio", content_type="progress")["total"]
+        with self.assertRaisesRegex(ExportValidationError, f"blocked: {9 - progress} utterance"):
             self.svc.build_export()
 
         # Lines behind a group carry the same filters and their selected text.

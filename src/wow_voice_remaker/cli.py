@@ -917,6 +917,7 @@ def _cmd_export_build(args: argparse.Namespace) -> int:
     text = (
         f"Built export {result['build_id']} ({', '.join(result['module_names'])}): "
         f"exported={result['exported_count']}, missing={result['missing_count']}, "
+        f"unplayed_progress={result['unplayed_progress_count']}, "
         f"completeness={result['build_completeness']}\n"
         f"  Staging: {result['staging_dir']}"
     )

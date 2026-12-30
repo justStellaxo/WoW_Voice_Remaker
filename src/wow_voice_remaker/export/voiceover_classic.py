@@ -146,12 +146,14 @@ def query_approved_export_records(
     project_id: str,
     spec: ExportAdapterSpec,
     locale: str,
-) -> tuple[list[ExportRecord], list[str], int, int]:
+) -> tuple[list[ExportRecord], list[str], int, int, int]:
     """Pure-build DB query selecting ONLY approved revisions, approved voices, and approved audio.
 
     NEVER invokes TTS or audio mastering. Recordings that the player could not tell apart
-    from an earlier one count as missing. Returns:
-      `(records, missing_utterance_ids, excluded_dynamic_count, total_utterances)`.
+    from an earlier one count as missing. Quest progress lines without a recording are
+    counted separately, because the player never plays them. Returns:
+      `(records, missing_utterance_ids, unplayed_progress_count, excluded_dynamic_count,
+      total_utterances)`.
     """
     utterances = db.fetchall(
         """
@@ -381,19 +383,26 @@ def query_approved_export_records(
     records.sort(key=lambda r: (r.lookup_category, r.lookup_key, r.sound_id))
     records, hidden = select_reachable(records)
     missing_utterance_ids.extend(record.utterance_id for record in hidden)
-    return records, missing_utterance_ids, excluded_dynamic_count, len(utterances)
+    progress = {
+        str(utt["id"]) for utt in utterances if utt["content_type"] == ContentType.PROGRESS.value
+    }
+    missing = [utt_id for utt_id in missing_utterance_ids if utt_id not in progress]
+    unplayed = len(missing_utterance_ids) - len(missing)
+    return records, missing, unplayed, excluded_dynamic_count, len(utterances)
 
 
 def _player_limitations(
-    db: ProjectDatabase, project_id: str, records: Sequence[ExportRecord], missing: Sequence[str]
+    db: ProjectDatabase, project_id: str, records: Sequence[ExportRecord], missing: Sequence[str],
+    unplayed_progress: int,
 ) -> list[str]:
     """Describe what a listener will notice about these recordings in the player."""
     notes = []
     progress = sum(record.content_type == ContentType.PROGRESS.value for record in records)
-    if progress:
+    if progress or unplayed_progress:
         notes.append(
             f"VoiceOver {PLAYER_VERSION} does not play quest progress lines. "
-            f"This build has {progress}."
+            f"This build has {progress}"
+            + (f" and leaves out {unplayed_progress}." if unplayed_progress else ".")
         )
     voiced = {r.speaker_key for r in records if r.lookup_category == "gossip"}
     omitted = set(missing)
@@ -475,7 +484,7 @@ class VoiceOverAdapterBase:
             build_id.strip() if build_id else f"exp-{uuid.uuid4().hex[:12]}"
         )
 
-        records, missing_ids, excluded_dynamic_count, total_utterances = (
+        records, missing_ids, unplayed_progress, excluded_dynamic_count, total_utterances = (
             query_approved_export_records(
                 db=db,
                 artifact_store=artifact_store,
@@ -507,7 +516,7 @@ class VoiceOverAdapterBase:
 
         known_limitations = [
             *known_limitations,
-            *_player_limitations(db, project_id, records, missing_ids),
+            *_player_limitations(db, project_id, records, missing_ids, unplayed_progress),
         ]
         plan = plan_modules(
             records, max_clips=max_module_clips, max_audio_bytes=max_module_audio_bytes
@@ -570,6 +579,7 @@ class VoiceOverAdapterBase:
                 records=module_records,
                 total_utterances=total_utterances,
                 missing_utterance_ids=missing_ids,
+                unplayed_progress_count=unplayed_progress,
                 excluded_dynamic_count=excluded_dynamic_count,
                 staging_dir=module_dir,
                 recipe_registry=recipe_registry,
@@ -597,6 +607,7 @@ class VoiceOverAdapterBase:
             manifest_sha256=staged_digest(staging_dir),
             records=tuple(records),
             missing_utterance_ids=tuple(missing_ids),
+            unplayed_progress_count=unplayed_progress,
         )
 
 

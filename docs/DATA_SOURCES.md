@@ -246,7 +246,8 @@ grouped by zone, NPC, line type or source (`--by zone|npc|type|source`):
 list. `--lines` prints the incomplete lines. An NPC recorded in several zones
 counts in each of them, while the total counts every line once. A line without
 a player event, such as a scripted announcement, can have approved audio and
-still be missing from an export.
+still be missing from an export. The list also shows quest progress lines
+without audio, although an export does not need them.
 
 The app offers the same view under Corpus. Lists hold up to 500 entries per
 page. The API routes are `/api/corpus/conflicts`, `/api/corpus/conflicts/resolve`,

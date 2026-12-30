@@ -257,6 +257,10 @@ wow-voice-remaker text prepare --project ./projects/demo --auto-approve
 wow-voice-remaker queue build --project ./projects/demo
 ```
 
+The VoiceOver player never plays quest progress lines. Add `--skip-progress` to
+`queue build`, or tick the box in **Generation Queue**, to leave them out. An export
+without them still counts as complete. Jobs that are already in the queue stay there.
+
 Choose the number of CPU workers for each step. The Electron app uses
 one setting in **Generation Queue** for all three steps.
 

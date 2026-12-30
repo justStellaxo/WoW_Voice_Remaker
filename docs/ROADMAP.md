@@ -76,7 +76,7 @@ Exit condition: a versioned TBC module passes automated validation and the in-ga
 - Test `WVR_Capture`, the exported module and the chosen player in the real client.
 - Capture the texts. No source with licensed texts is known.
 - Choose the player. VoiceOver 1.4.5 does not run on Forever, see the [player contract](PLAYER_CONTRACT.md).
-- Decide what happens to quest progress lines, which the player never plays.
+- [x] Decide what happens to quest progress lines, which the player never plays. `queue build --skip-progress` leaves them out, and the export still counts as complete.
 
 An original synthetic fixture passes from capture and carry-over to a checked export and bundle.
 
