@@ -821,11 +821,12 @@ def _cmd_audio_master(args: argparse.Namespace) -> int:
         result = svc.master_succeeded_jobs(
             preset_id=args.preset,
             force_remaster=args.force,
+            keep_pace=args.keep_pace,
             max_workers=args.workers,
         )
     text = (
         f"Mastered {result['mastered_count']} job(s) "
-        f"(failed={result['failed_count']})."
+        f"(failed={result['failed_count']}, slowed={result['slowed_count']})."
     )
     _emit(result, as_json=args.json, text=text)
     return 0 if result["failed_count"] == 0 else 1
@@ -1542,6 +1543,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_workers_arg(a_master)
     a_master.add_argument("--preset", default=None)
     a_master.add_argument("--force", action="store_true")
+    a_master.add_argument(
+        "--keep-pace", action="store_true",
+        help="Do not slow down clips that speak faster than the pace of their voice.",
+    )
     a_master.set_defaults(handler=_cmd_audio_master)
 
     # qc {run, approve-passing}

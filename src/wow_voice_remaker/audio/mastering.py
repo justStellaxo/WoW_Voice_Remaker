@@ -177,6 +177,7 @@ class MasteringResult:
     delivery_artifact: StoredArtifact | None = None
     decode_verified: bool = True
     used_two_pass_loudnorm: bool = True
+    tempo: float = 1.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -200,6 +201,7 @@ class MasteringResult:
             ),
             "decode_verified": self.decode_verified,
             "used_two_pass_loudnorm": self.used_two_pass_loudnorm,
+            "tempo": self.tempo,
         }
 
 
@@ -457,7 +459,7 @@ def decode_to_wav(
 
 
 class AudioMasteringPipeline:
-    """Real FFmpeg mastering pipeline: trim, fade, pad, two-pass loudnorm, encode, verify."""
+    """Real FFmpeg mastering pipeline: trim, tempo, fade, pad, two-pass loudnorm, encode, verify."""
 
     def __init__(
         self,
@@ -511,6 +513,17 @@ class AudioMasteringPipeline:
         if trimmed_probe.duration_ms < 20:
             return input_wav, input_duration_ms
         return trimmed_wav, trimmed_probe.duration_ms
+
+    def _slow_down(self, source_wav: Path, slowed_wav: Path, *, tempo: float) -> tuple[Path, int]:
+        """Stretch the clip without changing its pitch. Every FFmpeg build has `atempo`."""
+        self._run_ffmpeg_checked(
+            [
+                "-i", str(source_wav), "-af", f"atempo={tempo:.3f}",
+                "-c:a", "pcm_f32le", str(slowed_wav),
+            ],
+            context="tempo change",
+        )
+        return slowed_wav, probe_audio(slowed_wav, tools=self.tools).duration_ms
 
     def _apply_fades_and_padding(
         self,
@@ -615,8 +628,14 @@ class AudioMasteringPipeline:
         preset: MasteringPreset,
         *,
         archive: bool | None = None,
+        tempo: float = 1.0,
     ) -> MasteringResult:
-        """Run full FFmpeg mastering chain and verify the final encoded output."""
+        """Run full FFmpeg mastering chain and verify the final encoded output.
+
+        A `tempo` below 1.0 slows the delivery down. The archived master stays as it is.
+        """
+        if not 0.5 <= tempo <= 1.0:
+            raise ValueError("tempo must be between 0.5 and 1.0")
         src_path = Path(input_wav)
         dst_path = Path(output_path)
         if src_path.resolve() == dst_path.resolve():
@@ -639,6 +658,10 @@ class AudioMasteringPipeline:
                     input_duration_ms=input_probe.duration_ms,
                     preset=preset,
                 )
+                if tempo < 1.0:
+                    trimmed_wav, trimmed_duration_ms = self._slow_down(
+                        trimmed_wav, tmp_dir / "slowed.wav", tempo=tempo
+                    )
                 prepped_wav = self._apply_fades_and_padding(
                     trimmed_wav,
                     tmp_dir / "prepped.wav",
@@ -770,6 +793,7 @@ class AudioMasteringPipeline:
             delivery_artifact=delivery_artifact,
             decode_verified=decode_ok,
             used_two_pass_loudnorm=used_two_pass,
+            tempo=tempo,
         )
 
 

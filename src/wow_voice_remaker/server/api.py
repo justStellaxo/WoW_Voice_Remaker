@@ -936,6 +936,7 @@ class StudioAPIServer:
                     preset_id=body.get("preset_id"),
                     job_ids=_strings(body, "job_ids"),
                     force_remaster=_boolean(body, "force_remaster"),
+                    keep_pace=_boolean(body, "keep_pace"),
                     max_workers=body.get("max_workers"),
                 )
             )

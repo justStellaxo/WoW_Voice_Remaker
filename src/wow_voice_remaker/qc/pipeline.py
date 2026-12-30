@@ -270,7 +270,7 @@ class QCPipeline:
                     next_approval = ApprovalStatus.NEEDS_REVIEW.value
                 self._withdraw_job_approval(artifact_id)
 
-            for key in ("approval", "rejection"):
+            for key in ("approval", "rejection", "pace", "tempo"):
                 if key in previous:
                     summary[key] = previous[key]
 

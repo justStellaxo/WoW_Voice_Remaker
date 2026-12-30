@@ -1014,7 +1014,7 @@
           <tr>
             <td>${escapeHtml(a.id)}</td>
             <td>${escapeHtml(a.format)}</td>
-            <td>${escapeHtml(a.duration_ms ?? "—")}</td>
+            <td>${escapeHtml(a.duration_ms ?? "—")}${a.qc_summary?.tempo ? `<br><small>Slowed to ${Math.round(a.qc_summary.tempo * 100)}%</small>` : ""}</td>
             <td><span class="pill ${a.qc_status === "passed" ? "pill-green" : a.qc_status === "failed" ? "pill-red" : "pill-amber"}">${escapeHtml(a.qc_status)}</span></td>
             <td>${a.qc_status === "pending" ? "Pending" : renderTranscript(a.qc_summary)}</td>
             <td><span class="pill pill-blue">${escapeHtml(a.approval_status)}</span></td>

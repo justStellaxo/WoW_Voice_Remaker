@@ -172,6 +172,15 @@ class CultureCatalog:
             current = self.cultures[current].parent
         return tuple(found)
 
+    def culture_of_voice(self, slug: str) -> SpeechCulture | None:
+        """Return the culture named in a slug such as `culture.dwarf.wildhammer.male_1`."""
+        name = slug.removeprefix(CULTURE_VOICE_PREFIX)
+        while name and name != slug:
+            name = name.rpartition(".")[0]
+            if name in self.cultures:
+                return self.cultures[name]
+        return None
+
     def roles_for(self, role: str | None) -> tuple[str, ...]:
         """Return a role and the wider group that shares a starter voice with it."""
         if not role:

@@ -101,6 +101,7 @@ from wow_voice_remaker.providers.contracts import (
 from wow_voice_remaker.providers.synthetic_tts import SyntheticTTSProvider
 from wow_voice_remaker.providers.text_openai import local_glimmer_provider
 from wow_voice_remaker.qc.acoustic_report import build_acoustic_report
+from wow_voice_remaker.qc.pace import tempo_for_pace
 from wow_voice_remaker.qc.pipeline import QCPipeline
 from wow_voice_remaker.qc.signal_qc import (
     QC_DECODE_FAILED,
@@ -129,7 +130,7 @@ from wow_voice_remaker.voices.cultures import CATALOG_FILE
 from wow_voice_remaker.voices.delivery import SELECTED_ANCHOR_JOIN
 from wow_voice_remaker.voices.invalidation import InvalidationPlanner
 from wow_voice_remaker.voices.recordings import attach_recording
-from wow_voice_remaker.voices.registry import VoiceRegistry
+from wow_voice_remaker.voices.registry import VoiceRegistry, load_archetypes_catalog
 from wow_voice_remaker.workers.local_models import local_asr_session, local_tts_session, worker_spec
 from wow_voice_remaker.workers.supervisor import SubprocessTTSProvider, WorkerSupervisor
 
@@ -1566,16 +1567,39 @@ class StudioService:
     # Audio mastering & automated QC
     # ------------------------------------------------------------------
 
+    def _job_paces(self, jobs: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+        """Return the pace of each job's voice from the project's cultures or the archetypes."""
+        catalog = self._culture_casting().catalog()
+        own = self._recipes_dir / "archetypes.json" if self._recipes_dir is not None else None
+        archetypes = {
+            item.id: item.pace
+            for item in load_archetypes_catalog(own if own and own.is_file() else None)
+        }
+        paces: dict[str, str] = {}
+        for job_id, job in jobs.items():
+            for name in (str(job["slug"]), str(job["archetype_id"] or "")):
+                culture = catalog.culture_of_voice(name)
+                pace = culture.pace if culture is not None else archetypes.get(name)
+                if pace is not None:
+                    paces[job_id] = pace
+                    break
+        return paces
+
     def master_succeeded_jobs(
         self,
         preset_id: str | None = None,
         *,
         job_ids: Sequence[str] | None = None,
         force_remaster: bool = False,
+        keep_pace: bool = False,
         max_workers: int | None = None,
         tools: FFmpegTools | None = None,
     ) -> dict[str, Any]:
-        """Master succeeded render jobs via real FFmpeg and persist delivery artifacts."""
+        """Master succeeded render jobs via real FFmpeg and persist delivery artifacts.
+
+        Clips that speak faster than the pace of their voice are slowed down, unless
+        `keep_pace` is set. The masters stay as the engine made them.
+        """
         workers = cpu_worker_count(max_workers)
         resolved_tools = tools or FFmpegTools.resolve()
         override_preset: MasteringPreset | None = (
@@ -1598,7 +1622,8 @@ class StudioService:
                 rj.master_artifact_id AS master_artifact_id,
                 rj.delivery_artifact_id, rj.state, rj.cache_key,
                 rj.provider_id, rj.model_revision, rj.generation_params_json,
-                ur.spoken_text_sha256, ur.delivery_plan_json, vp.profile_revision_hash,
+                ur.spoken_text, ur.spoken_text_sha256, ur.delivery_plan_json,
+                vp.profile_revision_hash, vp.slug, vp.archetype_id,
                 u.game_flavor, u.locale,
                 a.rel_path AS master_rel_path,
                 a.sha256 AS master_sha256
@@ -1632,11 +1657,13 @@ class StudioService:
         if not work_items:
             return {
                 "mastered_count": 0,
+                "slowed_count": 0,
                 "failed_count": 0,
                 "delivery_artifact_ids": [],
                 "errors": [],
             }
 
+        paces = {} if keep_pace else self._job_paces(snapshots)
         mastered_results: list[tuple[str, MasteringResult, Path]] = []
         errors: list[dict[str, str]] = []
 
@@ -1651,7 +1678,12 @@ class StudioService:
                     raise RemakerError("Master SHA-256 differs from the recorded artifact")
                 out_file = tmp_dir / f"{uuid.uuid4().hex}.{preset.format}"
                 pipeline = AudioMasteringPipeline(artifact_store=None, tools=resolved_tools)
-                res = pipeline.master_audio(master_path, out_file, preset, archive=False)
+                tempo = tempo_for_pace(
+                    master_path, str(snapshots[jid]["spoken_text"]), paces.get(jid)
+                )
+                res = pipeline.master_audio(
+                    master_path, out_file, preset, archive=False, tempo=tempo
+                )
                 return jid, res, out_file
 
             if workers == 1 or len(work_items) == 1:
@@ -1671,6 +1703,7 @@ class StudioService:
 
             # Persist all delivery artifacts and render_job links on the main SQLite thread
             delivery_artifact_ids: list[str] = []
+            slowed_count = 0
             now = utc_now_iso()
             with self.db.transaction():
                 for jid, res, out_file in mastered_results:
@@ -1711,7 +1744,7 @@ class StudioService:
                             id, project_id, kind, rel_path, sha256, byte_size, format,
                             sample_rate_hz, channels, duration_ms,
                             qc_status, qc_summary_json, approval_status, created_at
-                        ) VALUES (?, ?, 'delivery', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                        ) VALUES (?, ?, 'delivery', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             art_id,
@@ -1724,6 +1757,8 @@ class StudioService:
                             res.channels,
                             res.duration_ms,
                             QCStatus.PENDING.value,
+                            canonical_json({"pace": paces[jid], "tempo": res.tempo})
+                            if res.tempo < 1.0 else None,
                             ApprovalStatus.DRAFT.value,
                             now,
                         ),
@@ -1741,9 +1776,11 @@ class StudioService:
                         (art_id, res.preset_id, cache_key, JobState.SUCCEEDED.value, now, jid),
                     )
                     delivery_artifact_ids.append(art_id)
+                    slowed_count += res.tempo < 1.0
 
         return {
             "mastered_count": len(delivery_artifact_ids),
+            "slowed_count": slowed_count,
             "failed_count": len(errors),
             "delivery_artifact_ids": delivery_artifact_ids,
             "errors": errors,

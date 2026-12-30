@@ -321,6 +321,10 @@ if pyside6_available():
                 if art.get("id") != self.presenter.selected_artifact_id:
                     continue
                 summary = art.get("qc_summary") or {}
+                if summary.get("tempo") is not None:
+                    lines.insert(
+                        0, f"Slowed to {summary['tempo']:.0%} for a {summary.get('pace')} voice"
+                    )
                 if summary.get("wer") is not None:
                     lines[:0] = [
                         f"WER {summary['wer']:.1%} | {summary.get('asr_model_id') or 'Unknown'}",
