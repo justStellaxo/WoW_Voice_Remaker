@@ -53,12 +53,11 @@ class _PreviewDone(Exception):
     """Leaves the transaction of a preview so that nothing is kept."""
 
 
-def _owned(profile: Mapping[str, Any], design: str | None) -> bool:
+def _owned(profile: Mapping[str, Any], *designs: str) -> bool:
     """True while a voice is still exactly what the catalog made, apart from auditions."""
     return (
-        design is not None
-        and profile["creation_method"] == CreationMethod.VOICE_DESIGN
-        and profile["design_instruction"] == design
+        profile["creation_method"] == CreationMethod.VOICE_DESIGN
+        and profile["design_instruction"] in designs
     )
 
 
@@ -124,6 +123,7 @@ class CultureCasting:
         """Create missing culture voices and rules, and update the ones already there.
 
         New versions are always drafts, because nobody has heard whether the accent works.
+        Untouched voices with the old form of description move to the new one.
         The project keeps its own catalog copy. `use_shipped` or `catalog_path` replaces it.
         `cultures` and `used_only` limit which cultures receive new voices.
         """
@@ -155,11 +155,16 @@ class CultureCasting:
         self, culture_id: str, *, accent: str | None = None, rhythm: str | None = None,
         source: str | None = None, preview: bool = False,
     ) -> dict[str, Any]:
-        """Change the shared sentence or accent source of a culture in all of its voices."""
+        """Change the shared sentence or accent source of a culture in all of its voices.
+
+        Voices that this does not concern stay as they are, also in the old form.
+        """
         payload = with_way_of_speaking(
             self._current_payload(), culture_id, accent=accent, rhythm=rhythm, source=source
         )
-        return self._apply(payload, parse_catalog(payload), set(), preview=preview)
+        return self._apply(
+            payload, parse_catalog(payload), set(), preview=preview, renew_form=False
+        )
 
     def _apply(
         self,
@@ -168,18 +173,20 @@ class CultureCasting:
         wanted: Collection[str],
         *,
         preview: bool,
+        renew_form: bool = True,
         provider_id: str = "synthetic-tts-local",
         model_revision: str = "synthetic-v1",
         reviewed_by: str = "system",
     ) -> dict[str, Any]:
         previous = self.catalog()
         old_designs = {
-            voice.slug: culture.design_prompt(voice)
+            voice.slug: (culture.design_prompt(voice), culture.old_design_prompt(voice))
             for culture in previous.cultures.values() for voice in culture.voices
         }
         report: dict[str, Any] = {
-            "preview": preview, "created": [], "updated": [], "kept_edited": [],
-            "kept_recordings": [], "recordings_dropped": [], "rules_added": 0, "rules_removed": 0,
+            "preview": preview, "created": [], "updated": [], "reworded": [],
+            "kept_edited": [], "kept_recordings": [], "recordings_dropped": [],
+            "rules_added": 0, "rules_removed": 0,
         }
         try:
             with self.db.transaction():
@@ -189,8 +196,9 @@ class CultureCasting:
                 for culture in catalog.cultures.values():
                     for voice in culture.voices:
                         profile = self._sync_voice(
-                            culture, voice, old_designs.get(voice.slug), report,
-                            create=culture.id in wanted, identity=(provider_id, model_revision),
+                            culture, voice, old_designs.get(voice.slug, ()), report,
+                            create=culture.id in wanted, renew_form=renew_form,
+                            identity=(provider_id, model_revision),
                         )
                         age = ANY if voice.age_band == "adult" else voice.age_band
                         for role in voice.roles:
@@ -232,14 +240,17 @@ class CultureCasting:
         self,
         culture: SpeechCulture,
         voice: StarterVoice,
-        old_design: str | None,
+        old_designs: tuple[str, ...],
         report: dict[str, Any],
         *,
         create: bool,
+        renew_form: bool,
         identity: tuple[str, str],
     ) -> dict[str, Any] | None:
         """Create or update one catalog voice. A voice edited by the user stays as it is."""
         design = culture.design_prompt(voice)
+        # The catalog still says the same, so at most the form of the description is old.
+        only_form = design in old_designs
         existing = self.registry.get_profile_by_slug(self.project_id, voice.slug)
         if existing is None and not create:
             return None
@@ -248,14 +259,19 @@ class CultureCasting:
                 return existing
             if _owned(existing, design):
                 return existing
-            if not _owned(existing, old_design):
+            if not renew_form and _owned(existing, culture.old_design_prompt(voice)):
+                return existing
+            if not _owned(existing, *old_designs):
                 report["kept_edited"].append(voice.slug)
                 return existing
-            if _has_recording(existing) and culture.source_for(voice) == "reference":
+            recorded = _has_recording(existing) or bool(existing["delivery_anchors"])
+            if recorded and only_form or (
+                _has_recording(existing) and culture.source_for(voice) == "reference"
+            ):
                 # The recording is the accent here. A new sentence does not make it wrong.
                 report["kept_recordings"].append(voice.slug)
                 return existing
-            if _has_recording(existing) or existing["delivery_anchors"]:
+            if recorded:
                 report["recordings_dropped"].append(voice.slug)
             identity = (str(existing["provider_id"]), str(existing["model_revision"]))
         # Auditions made from the old description carry the old way of speaking.
@@ -279,6 +295,8 @@ class CultureCasting:
         else:
             self.registry.retire_profile(existing["id"], replaced_by_profile_id=profile["id"])
             report["updated"].append(voice.slug)
+            if only_form:
+                report["reworded"].append(voice.slug)
         return profile
 
     def _sync_rule(

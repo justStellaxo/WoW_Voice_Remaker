@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import unittest
 from typing import Any
+from unittest import mock
 
 from tests.helpers import temp_dir
 from tests.unit.test_speech_cultures import small_catalog
 from wow_voice_remaker.domain import RecipeValidationError
 from wow_voice_remaker.services import StudioService
 from wow_voice_remaker.voices.assignment import AssignmentResolver
-from wow_voice_remaker.voices.cultures import CATALOG_FILE, load_catalog
+from wow_voice_remaker.voices.cultures import CATALOG_FILE, SpeechCulture, load_catalog
 from wow_voice_remaker.voices.registry import VoiceRegistry
 
 SPEAKERS = """source,quest,text,id,name,locale,race,sex,faction,zone
@@ -95,7 +96,7 @@ class CultureCastingTests(CultureWorkspace):
         self.assertEqual(dwarf["status"], "draft")
         self.assertEqual(
             dwarf["design_instruction"],
-            "Character of dwarf.male_1. Way of speaking: A rolling accent. Bouncing.",
+            "A rolling accent. Adult male. Character of dwarf.male_1.",
         )
         again = self.seed()
         self.assertEqual((again["created"], again["rules_added"]), ([], 0))
@@ -143,7 +144,9 @@ class CultureCastingTests(CultureWorkspace):
                          {k for k in states if k.startswith("Dwarf Man")})
         dwarf = self.voice("dwarf.male_1")
         self.assertEqual((dwarf["version"], dwarf["status"]), (2, "draft"))
-        self.assertIn("Way of speaking: A new accent. Bouncing.", dwarf["design_instruction"])
+        self.assertEqual(
+            dwarf["design_instruction"], "A new accent. Adult male. Character of dwarf.male_1."
+        )
         self.assertEqual(self.voice("human.city.male_1")["id"], human["id"])
         # The rule still leads to the voice through its new version.
         self.assertEqual(
@@ -162,7 +165,10 @@ class CultureCastingTests(CultureWorkspace):
         self.seed()
         dwarf = self.voice("dwarf.male_1")
         self.registry.bump_profile(dwarf["id"], reference_audio_sha256="a" * 64)
+        # The rhythm is not part of the description, so it changes no voice.
         report = self.svc.set_culture_speech("dwarf", rhythm="Slower.")
+        self.assertEqual((report["updated"], report["recordings_dropped"]), ([], []))
+        report = self.svc.set_culture_speech("dwarf", accent="A new accent.")
         self.assertEqual(report["recordings_dropped"], ["culture.dwarf.male_1"])
         self.assertIsNone(self.voice("dwarf.male_1")["reference_audio_sha256"])
 
@@ -188,6 +194,64 @@ class CultureCastingTests(CultureWorkspace):
         self.assertEqual(
             self.voice("dwarf.male_1")["design_instruction"], "My own description."
         )
+
+    def _with_old_descriptions(self) -> dict[str, str]:
+        """Give the project the voices of an earlier version, approved and with render jobs."""
+        with mock.patch.object(SpeechCulture, "design_prompt", SpeechCulture.old_design_prompt):
+            self.seed()
+        self.registry.bump_profile(
+            self.voice("dwarf.male_1")["id"], reference_audio_sha256="a" * 64,
+            reference_transcript="Aye.",
+        )
+        self.registry.bump_profile(
+            self.voice("human.farm.female_1")["id"],
+            design_instruction="My farmer. Way of speaking: A rural accent. Even pacing.",
+        )
+        self.approve_all()
+        self.svc.add_voice_assignment(
+            "narrator", "narrator", self.voice("human.neutral_1")["id"]
+        )
+        self.svc.prepare_text()
+        return self.queue()
+
+    def test_untouched_old_descriptions_take_the_new_form(self) -> None:
+        jobs = self._with_old_descriptions()
+        self.assertEqual(
+            self.voice("human.city.male_1")["design_instruction"],
+            "Character of human.city.male_1. Way of speaking: A plain accent. Even pacing.",
+        )
+        same = {name: self.voice(name) for name in ("dwarf.male_1", "human.farm.female_1")}
+        before = self.state()
+        preview = self.seed(preview=True)
+        self.assertEqual(self.state(), before)
+        report = self.seed()
+        self.assertEqual(report, {**preview, "preview": False})
+        self.assertEqual(len(report["reworded"]), 9)
+        self.assertEqual(report["reworded"], report["updated"])
+        self.assertEqual(report["kept_recordings"], ["culture.dwarf.male_1"])
+        self.assertEqual(report["kept_edited"], ["culture.human.farm.female_1"])
+        self.assertEqual(report["recordings_dropped"], [])
+        city = self.voice("human.city.male_1")
+        self.assertEqual((city["version"], city["status"]), (2, "draft"))
+        self.assertEqual(
+            city["design_instruction"],
+            "A plain accent. Adult male. Character of human.city.male_1.",
+        )
+        # A recording and an edited description keep voice, approval and finished lines.
+        for name, profile in same.items():
+            self.assertEqual(self.voice(name), profile)
+        cancelled = {k for k, v in self.job_states().items() if v == "cancelled"}
+        self.assertEqual(cancelled, {k for k in jobs if k.startswith(("City Man", "Nobody"))})
+        self.assertEqual(self.seed()["updated"], [])
+
+    def test_an_accent_changes_old_descriptions_of_its_culture_only(self) -> None:
+        self._with_old_descriptions()
+        report = self.svc.set_culture_speech("dwarf", rhythm="Slower.")
+        self.assertEqual(report["updated"], ["culture.dwarf.female_1"])
+        self.assertEqual(report["kept_recordings"], ["culture.dwarf.male_1"])
+        report = self.svc.set_culture_speech("dwarf", accent="A new accent.")
+        self.assertEqual(report["updated"], ["culture.dwarf.female_1"])
+        self.assertEqual(self.voice("human.city.male_1")["version"], 1)
 
     def test_rules_follow_the_catalog_but_respect_the_user(self) -> None:
         self.seed()

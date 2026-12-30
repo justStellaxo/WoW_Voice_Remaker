@@ -28,10 +28,12 @@ PITCHES: frozenset[str] = frozenset({"low", "mid", "high"})
 TEXTURES: frozenset[str] = frozenset({"smooth", "rough", "breathy", "resonant"})
 PACES: frozenset[str] = frozenset({"slow", "measured", "brisk"})
 
-# Marks profiles created from this catalog. The part of their design instruction behind
-# SPEECH_MARKER belongs to the culture and is identical for all of its voices.
+# Marks profiles created from this catalog.
 CULTURE_VOICE_PREFIX = "culture."
+# Older descriptions name the character first. Accent and rhythm follow this marker.
 SPEECH_MARKER = "Way of speaking:"
+_AGE_WORDS = {"young": "Young adult", "adult": "Adult", "elderly": "Elderly"}
+_SEX_WORDS = {"male": "male", "female": "woman"}
 ANY = "*"
 
 _CULTURE_ID_RE = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*")
@@ -56,7 +58,7 @@ def place_key(name: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class StarterVoice:
-    """One original voice design. The culture supplies its accent and rhythm."""
+    """One original voice design. The culture supplies its accent."""
 
     id: str
     name: str
@@ -70,6 +72,12 @@ class StarterVoice:
     @property
     def slug(self) -> str:
         return CULTURE_VOICE_PREFIX + self.id
+
+    @property
+    def own_description(self) -> str:
+        """The part of a description that belongs to this voice: age, sex and character."""
+        sex = _SEX_WORDS.get(self.sex)
+        return f"{_AGE_WORDS[self.age_band]} {sex}. {self.character}" if sex else self.character
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,11 +109,21 @@ class SpeechCulture:
         return f"{self.accent} {self.rhythm}".strip()
 
     def design_prompt(self, voice: StarterVoice) -> str:
-        """Join the character of one voice with the sentences shared by the culture."""
-        tag = f"{self.accent_tag.capitalize()}. " if (
-            self.accent_tag and self.source_for(voice) == "tag"
-        ) else ""
-        return f"{voice.character} {SPEECH_MARKER} {tag}{self.way_of_speaking}"
+        """Join the accent shared by the culture with the description of one voice.
+
+        The rhythm is left out, see "How a voice is described" in docs/SPEECH_CULTURES.md.
+        """
+        return f"{self._tag_for(voice)}{self.accent} {voice.own_description}"
+
+    def old_design_prompt(self, voice: StarterVoice) -> str:
+        """The form of earlier versions, to recognize voices that nobody edited since."""
+        return (
+            f"{voice.character} {SPEECH_MARKER} {self._tag_for(voice)}{self.way_of_speaking}"
+        )
+
+    def _tag_for(self, voice: StarterVoice) -> str:
+        by_tag = self.accent_tag and self.source_for(voice) == "tag"
+        return f"{self.accent_tag.capitalize()}. " if by_tag else ""
 
     def source_for(self, voice: StarterVoice) -> str:
         return voice.accent_source or self.accent_source
@@ -145,13 +163,6 @@ class CultureMatch:
             "basis": self.basis,
             "explanation": self.explanation,
         }
-
-
-def culture_delivery(archetype_id: object, design_instruction: object) -> str:
-    """Return the accent and rhythm stored in a catalog voice, or an empty string."""
-    if not str(archetype_id or "").startswith(CULTURE_VOICE_PREFIX):
-        return ""
-    return str(design_instruction or "").partition(SPEECH_MARKER)[2].strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,6 +533,22 @@ def load_project_catalog(db_path: Path | str) -> CultureCatalog:
     """Load the project's copy, or the shipped catalog before any culture was added."""
     own = project_catalog_path(db_path)
     return load_catalog(own if own.is_file() else None)
+
+
+def culture_delivery(
+    db_path: Path | str, archetype_id: object, design_instruction: object
+) -> str:
+    """Return the part of a catalog voice that belongs to its culture, or an empty string."""
+    slug, design = str(archetype_id or ""), str(design_instruction or "")
+    if not slug.startswith(CULTURE_VOICE_PREFIX):
+        return ""
+    if SPEECH_MARKER in design:
+        return design.partition(SPEECH_MARKER)[2].strip()
+    culture = load_project_catalog(db_path).culture_of_voice(slug)
+    for voice in culture.voices if culture else ():
+        if voice.slug == slug and design.endswith(voice.own_description):
+            return design.removesuffix(voice.own_description).strip()
+    return ""
 
 
 __all__ = [

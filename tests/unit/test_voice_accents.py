@@ -73,9 +73,9 @@ class AccentSupportTests(unittest.TestCase):
         data["cultures"][4].update(accent_tag="scottish accent", accent_source="tag")
         data["cultures"][4]["voices"][1]["accent_source"] = "prompt"
         culture = parse_catalog(data).cultures["dwarf"]
-        self.assertIn(
-            "Way of speaking: Scottish accent. A rolling accent.",
+        self.assertEqual(
             culture.design_prompt(culture.voices[0]),
+            "Scottish accent. A rolling accent. Adult male. Character of dwarf.male_1.",
         )
         self.assertNotIn("Scottish", culture.design_prompt(culture.voices[1]))
 

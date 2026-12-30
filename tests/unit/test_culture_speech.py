@@ -78,10 +78,10 @@ class TextModelTests(CultureWorkspace):
 
 
 class DeliveryTests(CultureWorkspace):
-    def _instruction(self, **changes: Any) -> str:
-        """Return the style text a real engine receives for the dwarf."""
+    def _instruction(self, slug: str = "dwarf.male_1", **changes: Any) -> str:
+        """Return the style text a real engine receives for one voice."""
         queue = RenderQueueManager(self.svc.db, self.svc.artifact_store)
-        design = self.voice("dwarf.male_1")
+        design = self.voice(slug)
         context = {
             "project_id": self.svc.project_id, "generation_params_json": "{}",
             "delivery_plan_json": "{}", "archetype_id": design["archetype_id"],
@@ -99,7 +99,7 @@ class DeliveryTests(CultureWorkspace):
 
     def test_accent_is_sent_with_a_description_and_beside_a_recording(self) -> None:
         self.seed()
-        accent = "A rolling accent. Bouncing."
+        accent = "A rolling accent."
         self.assertIn(accent, self._instruction())
         recording = {"reference_audio_sha256": "a" * 64}
         self.assertEqual(self._instruction(**recording), accent)
@@ -108,6 +108,13 @@ class DeliveryTests(CultureWorkspace):
         self.assertEqual(self._instruction(**exact), "")
         styled = {**exact, "delivery_plan_json": '{"instruction": "Whisper."}'}
         self.assertEqual(self._instruction(**styled), f"{accent} Whisper.")
+        self.assertEqual(self._instruction("human.neutral_1", **recording), "A plain accent.")
+        # Descriptions from earlier versions and those of users.
+        old = "A man. Way of speaking: A rolling accent. Bouncing."
+        self.assertEqual(
+            self._instruction(**recording, design_instruction=old), f"{accent} Bouncing."
+        )
+        self.assertEqual(self._instruction(**recording, design_instruction="My own."), "")
         # Other voices keep the behaviour they had.
         self.assertEqual(self._instruction(**recording, archetype_id="dwarf_male"), "")
 

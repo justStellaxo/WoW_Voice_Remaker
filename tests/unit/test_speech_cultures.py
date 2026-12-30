@@ -6,12 +6,12 @@ import copy
 import json
 import re
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from wow_voice_remaker.domain import RecipeValidationError
 from wow_voice_remaker.voices.cultures import (
     SPEECH_MARKER,
-    culture_delivery,
     load_catalog,
     parse_catalog,
 )
@@ -193,13 +193,20 @@ class TestIdentify(unittest.TestCase):
             self.catalog.chain("human.outlaw"), ("human.outlaw", "human.farm", "human")
         )
 
-    def test_delivery_is_the_shared_part_of_the_prompt(self) -> None:
+    def test_a_description_names_accent_then_age_and_sex_then_character(self) -> None:
         culture = self.catalog.cultures["dwarf"]
-        prompt = culture.design_prompt(culture.voices[0])
-        self.assertEqual(
-            culture_delivery("culture.dwarf.male_1", prompt), "A rolling accent. Bouncing."
-        )
-        self.assertEqual(culture_delivery("human_male_guard", prompt), "")
+        for sex, age_band, words in (
+            ("male", "adult", "Adult male. "), ("female", "adult", "Adult woman. "),
+            ("male", "elderly", "Elderly male. "), ("female", "elderly", "Elderly woman. "),
+            ("male", "young", "Young adult male. "), ("female", "young", "Young adult woman. "),
+            ("neutral", "adult", ""), ("neutral", "elderly", ""),
+        ):
+            starter = replace(culture.voices[0], sex=sex, age_band=age_band)
+            with self.subTest(sex=sex, age_band=age_band):
+                self.assertEqual(
+                    culture.design_prompt(starter),
+                    f"A rolling accent. {words}Character of dwarf.male_1.",
+                )
 
 
 class TestValidation(unittest.TestCase):

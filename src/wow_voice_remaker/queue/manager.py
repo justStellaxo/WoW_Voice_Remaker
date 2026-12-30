@@ -778,7 +778,7 @@ class RenderQueueManager:
             # The recording already carries the accent. Engines that clone from its transcript
             # would lose that by receiving a style text, so only remind the others.
             design = (
-                culture_delivery(job_ctx.get("archetype_id"), design)
+                culture_delivery(self.db.db_path, job_ctx.get("archetype_id"), design)
                 if style or not job_ctx.get("reference_transcript") else ""
             )
         if design and job_ctx["provider_id"] != "synthetic-tts-local":
